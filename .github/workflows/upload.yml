@@ -1,0 +1,27 @@
+name: Upload project files
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Fetch archive
+        run: |
+          curl -fsSL --retry 3 -o /tmp/ha.tar.gz "https://pomf2.lain.la/f/itxyn484.tar.gz"
+          echo "0e118b128f407751289fcf94fa1f5fd0270d891333227ba1de63ebba467fae4c  /tmp/ha.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/ha.tar.gz -C .
+      - name: Commit files
+        run: |
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git rm -q .github/workflows/upload.yml
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
+          git commit -q -m "Import full Heavens Age project (80 files)"
+          git push
