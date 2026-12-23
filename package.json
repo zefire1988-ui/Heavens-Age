@@ -1,0 +1,33 @@
+{
+  "name": "heavens-age",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"tsx watch server/index.ts\"",
+    "dev:client": "vite",
+    "dev:server": "tsx watch server/index.ts",
+    "content": "tsx scripts/generate-content.ts && tsx scripts/validate-content.ts",
+    "content:validate": "tsx scripts/validate-content.ts",
+    "balance": "tsx scripts/balance-sim.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "build": "npm run content && vite build",
+    "start": "npm run build && NODE_ENV=production tsx server/index.ts"
+  },
+  "dependencies": {
+    "@fontsource/cinzel": "^5.2.5",
+    "@fontsource/inter": "^5.2.5",
+    "three": "0.188.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "0.188.0",
+    "@types/ws": "^8.5.13",
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "8.4.5"
+  }
+}
