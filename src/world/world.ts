@@ -1,0 +1,1017 @@
+// Open world: streaming terrain, sky, water, weather, instanced scenery, landmarks, towns, NPCs and dungeon portals.
+import * as THREE from 'three';
+import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
+import { TOWN_FLATS, worldHeight, slopeAt, continentAt, fbm2, hexToLinear } from '../../shared/world-data';
+import { hash2, clamp, smoothstep } from '../../shared/rng';
+import type { ContinentDef } from '../../shared/types-extra';
+import type { DungeonDef, LandmarkDef, TownDef } from '../../shared/types';
+import type { Content } from '../data';
+import { getTextures } from '../core/textures';
+import type { EngineRenderer } from '../core/renderer';
+import { stdMat, glowSpriteMat, basicMat } from '../core/materials';
+import { buildCitadel } from './citadel';
+
+const CHUNK = 200;
+const MAX_TREES = 1600;
+const MAX_ROCKS = 900;
+const MAX_GRASS = 8000;
+const _dummy = new THREE.Object3D();
+const _col = new THREE.Color();
+
+export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday'; x: number; y: number; z: number; townId: string; group: THREE.Group; }
+export interface PortalInfo { id: string; name: string; x: number; y: number; z: number; tier: number; def: DungeonDef; }
+export interface TownInfo { id: string; name: string; x: number; z: number; y: number; capital: boolean; }
+
+interface ChunkEntry { mesh: THREE.Mesh; cx: number; cz: number; }
+interface ChunkReq { key: string; gen: number; x0: number; z0: number; size: number; seg: number; cx: number; cz: number; dist: number; }
+interface PendingEntry { cx: number; cz: number; }
+
+const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_Position.z = gl_Position.w; }`;
+const SKY_FRAG = `uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform float uTime; varying vec3 vDir;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
+void main(){
+  vec3 d = normalize(vDir);
+  float h = clamp(d.y, 0.0, 1.0);
+  vec3 col = mix(uHorizon, uTop, pow(h, 0.52));
+  float sd = max(dot(d, normalize(uSunDir)), 0.0);
+  col += uSunColor * (pow(sd, 420.0) * 3.0 + pow(sd, 20.0) * 0.35 + pow(sd, 3.0) * 0.14);
+  vec2 cp = d.xz / (abs(d.y) + 0.28) * 1.7 + vec2(uTime * 0.003, 0.0);
+  float c = noise(cp) * 0.6 + noise(cp * 2.6 + 4.0) * 0.4;
+  c = smoothstep(0.55, 0.86, c) * smoothstep(0.0, 0.28, d.y);
+  col = mix(col, mix(uHorizon, vec3(1.0, 0.98, 0.94), 0.55), c * 0.3);
+  if (d.y < 0.0) col = mix(uHorizon, uHorizon * 0.5, clamp(-d.y * 3.0, 0.0, 1.0));
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const WATER_VERT = `varying vec3 vWorld; varying vec2 vUv; void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
+const WATER_FRAG = `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform float uTime; varying vec3 vWorld; varying vec2 vUv;
+float wave(vec2 p){ return sin(p.x*0.09 + uTime*0.8) * 0.5 + sin(p.y*0.13 - uTime*0.6) * 0.5 + sin((p.x+p.y)*0.21 + uTime*1.3) * 0.25; }
+void main(){
+  vec2 p = vWorld.xz;
+  float h0 = wave(p); float e = 2.0;
+  float hx = wave(p + vec2(e, 0.0)); float hz = wave(p + vec2(0.0, e));
+  vec3 n = normalize(vec3(h0 - hx, 1.0, h0 - hz));
+  vec3 v = normalize(cameraPosition - vWorld);
+  float fres = pow(1.0 - max(dot(n, v), 0.0), 3.2);
+  vec3 col = mix(uDeep, uShallow, 0.35 + 0.35 * h0);
+  col = mix(col, uSky, clamp(fres * 0.85, 0.0, 0.85));
+  vec3 hv = normalize(v + normalize(uSunDir));
+  col += uSunColor * pow(max(dot(n, hv), 0.0), 180.0) * 1.8;
+  float foam = smoothstep(0.86, 0.98, sin(p.x*0.07 + p.y*0.05 + uTime*0.4) * 0.5 + 0.5) * 0.12;
+  col += vec3(foam);
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+const WEATHER_VERT = `attribute vec3 aOffset; attribute float aSeed; uniform float uTime; uniform vec3 uCenter; uniform vec3 uBox; uniform vec3 uDrift; uniform float uSize; varying float vAlpha;
+void main(){
+  vec3 p = aOffset + uDrift * uTime;
+  p.x += sin(uTime * 0.7 + aSeed * 6.28) * 1.5;
+  p.z += cos(uTime * 0.5 + aSeed * 6.28) * 1.5;
+  p = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5 + uCenter;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp(uSize * (260.0 / max(1.0, -mv.z)), 1.0, 14.0);
+  vAlpha = smoothstep(0.0, 3.0, -mv.z) * (0.55 + 0.45 * sin(aSeed * 30.0 + uTime));
+}`;
+const WEATHER_FRAG = `uniform vec3 uColor; uniform float uOpacity; varying float vAlpha;
+void main(){ float d = length(gl_PointCoord - vec2(0.5)); float a = smoothstep(0.5, 0.08, d) * vAlpha * uOpacity; if (a < 0.01) discard; gl_FragColor = vec4(uColor, a); }`;
+
+function mat(key: string, color: number, roughness = 0.8, metalness = 0.1, emissive = 0x000000, emissiveIntensity = 0, extra: Partial<THREE.MeshStandardMaterialParameters> = {}): THREE.MeshStandardMaterial {
+  return stdMat(`w_${key}_${color}_${roughness}_${metalness}_${emissive}_${emissiveIntensity}`, { color, roughness, metalness, emissive, emissiveIntensity, envMapIntensity: 0.8, ...extra });
+}
+function glowSprite(parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.8): THREE.Sprite {
+  const s = new THREE.Sprite(glowSpriteMat(color, opacity));
+  s.position.set(x, y, z); s.scale.set(scale, scale, 1);
+  parent.add(s);
+  return s;
+}
+function box(parent: THREE.Object3D, m: THREE.Material, w: number, h: number, d: number, x: number, y: number, z: number, ry = 0, rx = 0, rz = 0, shadow = true): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+  mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); mesh.castShadow = shadow; mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+function cyl(parent: THREE.Object3D, m: THREE.Material, rt: number, rb: number, h: number, x: number, y: number, z: number, seg = 12, rx = 0, ry = 0, rz = 0, shadow = true): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), m);
+  mesh.position.set(x, y, z); mesh.rotation.set(rx, ry, rz); mesh.castShadow = shadow; mesh.receiveShadow = true;
+  parent.add(mesh);
+  return mesh;
+}
+function sphere(parent: THREE.Object3D, m: THREE.Material, r: number, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, shadow = true): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 10), m);
+  mesh.position.set(x, y, z); mesh.scale.set(sx, sy, sz); mesh.castShadow = shadow;
+  parent.add(mesh);
+  return mesh;
+}
+
+export class World {
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  renderer: EngineRenderer;
+  content: Content;
+  quality: QualityName;
+  continentId = -1;
+  ready = false;
+
+  sun!: THREE.DirectionalLight;
+  hemi!: THREE.HemisphereLight;
+  sky!: THREE.Mesh;
+  skyMat!: THREE.ShaderMaterial;
+  water!: THREE.Mesh;
+  waterMat!: THREE.ShaderMaterial;
+  weather: THREE.Points | null = null;
+  weatherMat: THREE.ShaderMaterial | null = null;
+  weatherGen = 0;
+  sunDir = new THREE.Vector3(0.45, 0.62, 0.35).normalize();
+  private sunTarget = new THREE.Object3D();
+  private pmrem: THREE.PMREMGenerator | null = null;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private time = 0;
+
+  terrainMat!: THREE.MeshStandardMaterial;
+  private chunks = new Map<string, ChunkEntry>();
+  private pending = new Map<string, PendingEntry>();
+  private queue: ChunkReq[] = [];
+  private workers: Worker[] = [];
+  private workerBusy: boolean[] = [];
+  private generation = 0;
+  private lastChunkKey = '';
+  private chunkRoot = new THREE.Group();
+
+  private trunkMesh!: THREE.InstancedMesh;
+  private coneMesh!: THREE.InstancedMesh;
+  private roundMesh!: THREE.InstancedMesh;
+  private rockMesh!: THREE.InstancedMesh;
+  private grassMesh!: THREE.InstancedMesh;
+  private sceneryKey = '';
+
+  private landmarkGroup = new THREE.Group();
+  private townGroup = new THREE.Group();
+  private portalGroup = new THREE.Group();
+  private backdrop = new THREE.Group();
+  private spin: { obj: THREE.Object3D; sx: number; sy: number; sz: number; baseY: number; bob: number }[] = [];
+  npcs: NpcInfo[] = [];
+  portals: PortalInfo[] = [];
+  townInfos: TownInfo[] = [];
+  private ownedTownId = '';
+  private citadelOwners: Record<number, { guildName: string; tax: number }> = {};
+  private holidayEvent: { id: string; name: string; icon: string; palette: number[] } | null = null;
+
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera, renderer: EngineRenderer, content: Content, quality: QualityName) {
+    this.scene = scene;
+    this.camera = camera;
+    this.renderer = renderer;
+    this.content = content;
+    this.quality = quality;
+    scene.fog = new THREE.FogExp2(0x9fbcd9, 0.0014);
+    this.buildLights();
+    this.buildSky();
+    this.buildWater();
+    this.buildPools();
+    scene.add(this.chunkRoot, this.landmarkGroup, this.townGroup, this.portalGroup, this.backdrop);
+    this.initWorkers();
+    this.pmrem = new THREE.PMREMGenerator(renderer.gl);
+    this.pmrem.compileCubemapShader();
+  }
+
+  private buildLights(): void {
+    this.hemi = new THREE.HemisphereLight(0xa8c8e8, 0x4a5a4a, 0.85);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xfff1d0, 3.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.camera.left = -55; this.sun.shadow.camera.right = 55;
+    this.sun.shadow.camera.top = 55; this.sun.shadow.camera.bottom = -55;
+    this.sun.shadow.camera.near = 20; this.sun.shadow.camera.far = 340;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.05;
+    this.scene.add(this.sun, this.sunTarget);
+    this.sun.target = this.sunTarget;
+  }
+
+  private buildSky(): void {
+    this.skyMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT, fragmentShader: SKY_FRAG,
+      uniforms: {
+        uTop: { value: new THREE.Color(0x173f70) }, uHorizon: { value: new THREE.Color(0xb8d4ee) },
+        uSunColor: { value: new THREE.Color(0xfff1d0) }, uSunDir: { value: this.sunDir },
+        uTime: { value: 0 }
+      },
+      side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false
+    });
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), this.skyMat);
+    this.sky.scale.setScalar(3500);
+    this.sky.renderOrder = -100;
+    this.sky.frustumCulled = false;
+    this.scene.add(this.sky);
+  }
+
+  private buildWater(): void {
+    this.waterMat = new THREE.ShaderMaterial({
+      vertexShader: WATER_VERT, fragmentShader: WATER_FRAG,
+      uniforms: {
+        uDeep: { value: new THREE.Color(0x0e2a4a) }, uShallow: { value: new THREE.Color(0x3b7aa8) },
+        uSky: { value: new THREE.Color(0xb8d4ee) }, uSunColor: { value: new THREE.Color(0xfff1d0) },
+        uSunDir: { value: this.sunDir }, uTime: { value: 0 }
+      }
+    });
+    const geo = new THREE.PlaneGeometry(5200, 5200, 1, 1);
+    geo.rotateX(-Math.PI / 2);
+    this.water = new THREE.Mesh(geo, this.waterMat);
+    this.water.position.y = 1.4;
+    this.water.renderOrder = 1;
+    this.water.frustumCulled = false;
+    this.scene.add(this.water);
+  }
+
+  private buildPools(): void {
+    const tex = getTextures();
+    this.terrainMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.93, metalness: 0.02, envMapIntensity: 0.5,
+      normalMap: tex.terrainNormal, normalScale: new THREE.Vector2(0.65, 0.65)
+    });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6a5038, roughness: 0.9, metalness: 0.02 });
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02, flatShading: true });
+    const roundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.02, flatShading: true });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.04, flatShading: true });
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide });
+    const trunkGeo = new THREE.CylinderGeometry(0.7, 1, 1, 6); trunkGeo.translate(0, 0.5, 0);
+    const coneGeo = new THREE.ConeGeometry(1, 1, 7); coneGeo.translate(0, 0.5, 0);
+    const roundGeo = new THREE.IcosahedronGeometry(1, 1);
+    const rockGeo = new THREE.DodecahedronGeometry(1, 0);
+    const grassGeo = new THREE.ConeGeometry(0.09, 0.62, 4); grassGeo.translate(0, 0.31, 0);
+    this.trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, MAX_TREES + 300);
+    this.coneMesh = new THREE.InstancedMesh(coneGeo, foliageMat, MAX_TREES);
+    this.roundMesh = new THREE.InstancedMesh(roundGeo, roundMat, MAX_TREES + 300);
+    this.rockMesh = new THREE.InstancedMesh(rockGeo, rockMat, MAX_ROCKS);
+    this.grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, MAX_GRASS);
+    for (const m of [this.trunkMesh, this.coneMesh, this.roundMesh, this.rockMesh, this.grassMesh]) {
+      m.frustumCulled = false; m.castShadow = false; m.receiveShadow = false; m.count = 0;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.scene.add(m);
+    }
+    this.trunkMesh.castShadow = true; this.coneMesh.castShadow = true; this.roundMesh.castShadow = true;
+  }
+
+  private initWorkers(): void {
+    const count = Math.min(3, Math.max(2, (navigator.hardwareConcurrency || 4) - 2));
+    for (let i = 0; i < count; i++) {
+      try {
+        const w = new Worker(new URL('./terrain.worker.ts', import.meta.url), { type: 'module' });
+        w.onmessage = (ev) => this.onChunk(ev.data);
+        this.workers.push(w);
+        this.workerBusy.push(false);
+      } catch { /* fall back to synchronous terrain below */ }
+    }
+    if (this.workers.length === 0) this.pending.set('__noworker__', { cx: 0, cz: 0 });
+  }
+
+  setQuality(q: QualityName): void {
+    this.quality = q;
+    const preset = QUALITY_PRESETS[q];
+    this.sun.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
+    if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    if (this.weatherMat) this.weatherMat.uniforms.uSize.value = Math.max(1.4, CONTINENTS[Math.max(0, this.continentId)].weather.size);
+    this.sceneryKey = '';
+    this.lastChunkKey = '';
+    this.updateWeatherCount();
+    if (this.continentId >= 0) {
+      this.scene.fog = new THREE.FogExp2(CONTINENTS[this.continentId].sky.fog, CONTINENTS[this.continentId].sky.fogDensity);
+    }
+  }
+
+  /** Sets citadel owners and the active holiday event, then rebuilds the current continent's towns. */
+  setCitadelState(owners: Record<number, { guildName: string; tax: number }> | undefined, event: { id: string; name: string; icon: string; palette: number[] } | null): void {
+    const nextOwners = owners ?? {};
+    const prev = this.citadelOwners;
+    const evKey = (e: typeof this.holidayEvent): string => (e ? e.id : '');
+    let changed = evKey(prev && this.holidayEvent) !== evKey(event);
+    if (!changed) {
+      const keys = new Set([...Object.keys(prev ?? {}), ...Object.keys(nextOwners)]);
+      for (const k of keys) { const a = prev[Number(k)], b = nextOwners[Number(k)]; if (!a || !b || a.guildName !== b.guildName || a.tax !== b.tax) { changed = true; break; } }
+    }
+    this.citadelOwners = nextOwners; this.holidayEvent = event;
+    if (changed && this.continentId >= 0) this.buildTowns(CONTINENTS[this.continentId]);
+  }
+  setOwnedTown(townId: string): void {
+    if (this.ownedTownId === townId) return;
+    this.ownedTownId = townId;
+    if (this.continentId >= 0) this.buildTowns(CONTINENTS[this.continentId]);
+  }
+
+  setContinent(id: number): void {
+    id = clamp(id, 0, 8);
+    if (id === this.continentId) return;
+    this.continentId = id;
+    this.generation++;
+    const c = CONTINENTS[id];
+    // Sky and fog.
+    const s = c.sky;
+    (this.skyMat.uniforms.uTop.value as THREE.Color).setHex(s.top);
+    (this.skyMat.uniforms.uHorizon.value as THREE.Color).setHex(s.horizon);
+    (this.skyMat.uniforms.uSunColor.value as THREE.Color).setHex(s.sun);
+    (this.waterMat.uniforms.uDeep.value as THREE.Color).setHex(s.waterDeep);
+    (this.waterMat.uniforms.uShallow.value as THREE.Color).setHex(s.waterShallow);
+    (this.waterMat.uniforms.uSky.value as THREE.Color).setHex(s.horizon);
+    (this.waterMat.uniforms.uSunColor.value as THREE.Color).setHex(s.sun);
+    this.scene.fog = new THREE.FogExp2(s.fog, s.fogDensity);
+    this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI;
+    this.sun.color.setHex(s.sun); this.sun.intensity = s.sunI;
+    const az = 0.65 + id * 0.72, el = 0.62 + 0.08 * Math.sin(id * 1.9);
+    this.sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+    this.scene.environmentIntensity = 0.85;
+
+    // Environment reflections for PBR materials.
+    try {
+      if (this.pmrem) {
+        const envScene = new THREE.Scene();
+        const envSky = new THREE.Mesh(new THREE.SphereGeometry(40, 24, 12), this.skyMat);
+        envScene.add(envSky);
+        const rt = this.pmrem.fromScene(envScene, 0.03);
+        if (this.envRT) this.envRT.dispose();
+        this.envRT = rt;
+        this.scene.environment = rt.texture;
+      }
+    } catch { /* env reflections are optional */ }
+
+    this.clearChunks();
+    this.sceneryKey = '';
+    this.lastChunkKey = '';
+    this.ready = false;
+    this.buildWeather(c);
+    this.buildBackdrop(c);
+    this.buildLandmarks(c);
+    this.buildTowns(c);
+    this.buildPortals(c);
+    this.updateWeatherCount();
+  }
+
+  // ---------------- Weather ----------------
+  private updateWeatherCount(): void {
+    if (!this.weather || !this.weatherMat) return;
+    const total = CONTINENTS[Math.max(0, this.continentId)].weather.count;
+    const preset = QUALITY_PRESETS[this.quality];
+    const count = Math.min(total, Math.round(preset.weather * Math.min(1.25, total / 380)));
+    this.weather.geometry.setDrawRange(0, count);
+  }
+
+  private buildWeather(c: ContinentDef): void {
+    this.weatherGen++;
+    if (this.weather) {
+      this.scene.remove(this.weather);
+      this.weather.geometry.dispose();
+      (this.weather.material as THREE.Material).dispose();
+      this.weather = null;
+    }
+    const max = 640;
+    const offsets = new Float32Array(max * 3);
+    const seeds = new Float32Array(max);
+    for (let i = 0; i < max; i++) {
+      offsets[i * 3] = Math.random() * 64; offsets[i * 3 + 1] = Math.random() * 36; offsets[i * 3 + 2] = Math.random() * 64;
+      seeds[i] = Math.random();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(max * 3), 3));
+    geo.setAttribute('aOffset', new THREE.BufferAttribute(offsets, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    const w = c.weather;
+    const fall = w.type === 'rain' ? w.speed : w.type === 'snow' ? w.speed * 0.45 : w.type === 'ember' ? -w.speed * 0.35 : w.type === 'star' ? w.speed * 0.3 : w.speed * 0.25;
+    this.weatherMat = new THREE.ShaderMaterial({
+      vertexShader: WEATHER_VERT, fragmentShader: WEATHER_FRAG,
+      uniforms: {
+        uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(64, 36, 64) },
+        uDrift: { value: new THREE.Vector3(w.dirX, -fall, w.dirZ) }, uSize: { value: w.size },
+        uColor: { value: new THREE.Color(w.color) }, uOpacity: { value: w.type === 'rain' ? 0.55 : w.type === 'dust' || w.type === 'sand' ? 0.3 : 0.8 }
+      },
+      transparent: true, depthWrite: false, blending: w.type === 'rain' || w.type === 'dust' || w.type === 'sand' ? THREE.NormalBlending : THREE.AdditiveBlending, fog: false
+    });
+    this.weather = new THREE.Points(geo, this.weatherMat);
+    this.weather.frustumCulled = false;
+    this.weather.renderOrder = 10;
+    this.scene.add(this.weather);
+  }
+
+  // ---------------- Backdrop mountains ----------------
+  private buildBackdrop(c: ContinentDef): void {
+    this.disposeGroup(this.backdrop);
+    const rockC = new THREE.Color(c.ground.rock); const fogC = new THREE.Color(c.sky.fog);
+    const m = new THREE.MeshBasicMaterial({ color: fogC.clone().lerp(rockC, 0.35), fog: false, transparent: true, opacity: 0.92, depthWrite: false });
+    const geos: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2 + hash2(i, 3, c.seed) * 0.2;
+      const rad = 1700 + hash2(i, 5, c.seed) * 700;
+      const h = 260 + hash2(i, 9, c.seed) * 560;
+      const w = 300 + hash2(i, 11, c.seed) * 320;
+      const g = new THREE.ConeGeometry(w, h, 5, 1);
+      const mesh = new THREE.Mesh(g, m);
+      mesh.position.set(Math.cos(a) * rad, -110 + h * 0.5, Math.sin(a) * rad);
+      mesh.rotation.y = hash2(i, 13, c.seed) * 3;
+      mesh.renderOrder = -20;
+      this.backdrop.add(mesh);
+      geos.push(g);
+    }
+    this.backdrop.userData.dispose = () => { for (const g of geos) g.dispose(); m.dispose(); };
+  }
+
+  // ---------------- Landmarks + ruins ----------------
+  private buildLandmarks(c: ContinentDef): void {
+    this.disposeGroup(this.landmarkGroup);
+    this.spin.length = 0;
+    const list = this.content.landmarks.filter((l) => l.continent === c.id);
+    for (const l of list) {
+      if (l.type === 'ruin') this.buildRuin(l, c);
+      else this.buildMainLandmark(l, c);
+    }
+  }
+  private groundAt(x: number, z: number): number { return worldHeight(x, z); }
+
+  private buildRuin(l: LandmarkDef, c: ContinentDef): void {
+    const g = new THREE.Group();
+    const y = this.groundAt(l.x, l.z);
+    g.position.set(l.x, y - 0.4, l.z);
+    const stone = mat('ruin', c.ground.rock, 0.9, 0.05);
+    const stone2 = mat('ruin2', new THREE.Color(c.ground.rock).lerp(new THREE.Color(c.ground.high), 0.35).getHex(), 0.86, 0.05);
+    const rune = mat('ruin_rune', c.ground.accent, 0.4, 0.3, c.ground.accent, 1.6);
+    const seed = hash2(l.x | 0, l.z | 0, c.seed);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.7 + seed * 3;
+      const r = 7 + i * 1.5;
+      const h = 5 + hash2(i, 2, c.seed) * 6;
+      box(g, i % 2 ? stone : stone2, 1.8, h, 1.8, Math.cos(a) * r, h / 2, Math.sin(a) * r, a, (hash2(i, 7, c.seed) - 0.5) * 0.15, (hash2(i, 8, c.seed) - 0.5) * 0.15);
+      box(g, stone, 2.3, 0.5, 2.3, Math.cos(a) * r, h + 0.2, Math.sin(a) * r, a);
+    }
+    box(g, stone, 7, 1.0, 1.8, 0, 5.5, 0, 0.5);
+    box(g, stone2, 7, 1.0, 1.8, 0, 5.5, 0, 0.5 + Math.PI / 2);
+    cyl(g, rune, 1.1, 1.3, 0.5, 0, 0.3, 0, 8);
+    glowSprite(g, c.ground.accent, 8, 0, 2.0, 0, 0.5);
+    this.landmarkGroup.add(g);
+  }
+
+  private buildMainLandmark(l: LandmarkDef, c: ContinentDef): void {
+    const g = new THREE.Group();
+    const y = this.groundAt(l.x, l.z);
+    g.position.set(l.x, y - 0.5, l.z);
+    const stone = mat('lm_stone', 0x8a8f98, 0.82, 0.08);
+    const stoneDark = mat('lm_stone_d', 0x4d5560, 0.86, 0.08);
+    const gold = mat('lm_gold', 0xffc23a, 0.22, 0.95, 0x4a2c00, 0.35);
+    const accent = mat('lm_acc', c.ground.accent, 0.35, 0.3, c.ground.accent, 2.2);
+    const ice = mat('lm_ice', 0xcfeaff, 0.14, 0.25, 0x7ac8ff, 0.7, { transparent: true, opacity: 0.92 });
+    switch (l.type) {
+      case 'titan_bridge': {
+        for (const sx of [-1, 1]) {
+          box(g, stone, 11, 58, 11, sx * 26, 29, 0);
+          box(g, gold, 13, 2.4, 13, sx * 26, 58, 0);
+          box(g, gold, 13, 2.4, 13, sx * 26, 8, 0);
+          box(g, accent, 1.4, 34, 11.6, sx * 26, 33, 0);
+          box(g, stoneDark, 14, 5, 14, sx * 26, 0.5, 0);
+          glowSprite(g, 0xffd24a, 16, sx * 26, 60, 0, 0.6);
+        }
+        box(g, stone, 66, 4.2, 12, 0, 46, 0);
+        box(g, gold, 66, 0.8, 12.8, 0, 48.4, 0);
+        box(g, stoneDark, 66, 1.6, 1.2, 0, 52.5, 5.6); box(g, stoneDark, 66, 1.6, 1.2, 0, 52.5, -5.6);
+        for (let i = -3; i <= 3; i++) { box(g, stoneDark, 1.4, 4.5, 1.4, i * 9, 50.8, 5.4); box(g, stoneDark, 1.4, 4.5, 1.4, i * 9, 50.8, -5.4); }
+        for (const sx of [-1, 0, 1]) { box(g, accent, 9, 0.6, 12.4, sx * 17, 44.0, 0); }
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(9, 0.6, 8, 36), accent); ring.position.set(0, 60, 0); ring.rotation.x = Math.PI / 2; g.add(ring); this.spin.push({ obj: ring, sx: 0, sy: 0.18, sz: 0, baseY: 60, bob: 0 });
+        glowSprite(g, 0xffe6a0, 30, 0, 64, 0, 0.55);
+        break;
+      }
+      case 'world_tree': {
+        cyl(g, mat('tree_bark', 0x4a3a2a, 0.95, 0.0), 5.5, 10, 96, 0, 48, 0, 12);
+        for (let i = 0; i < 7; i++) { const a = i * 0.9; cyl(g, mat('tree_bark', 0x4a3a2a, 0.95, 0.0), 2.2, 4.6, 30, Math.cos(a) * 13, 4, Math.sin(a) * 13, 8, Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); }
+        const leafC = 0x3f8a46, leafD = 0x2c6a3a;
+        for (let i = 0; i < 9; i++) {
+          const a = i * 2.3; const rr = i === 0 ? 0 : 26 + (i % 3) * 8;
+          sphere(g, mat('leaf' + (i % 2), i % 2 ? leafC : leafD, 0.9, 0.0), 25 + (i % 3) * 5, Math.cos(a) * rr, 92 + (i % 4) * 13, Math.sin(a) * rr, 1.15, 0.72, 1.15);
+        }
+        for (let i = 0; i < 8; i++) { const a = i * 1.9; glowSprite(g, i % 2 ? 0xa8ff9a : 0xfff0a0, 9 + (i % 3) * 3, Math.cos(a) * (25 + i * 3), 80 + (i % 5) * 14, Math.sin(a) * (25 + i * 2), 0.75); }
+        box(g, accent, 2.2, 24, 1.2, 9.0, 30, 7.5, 0, 0, -0.1);
+        break;
+      }
+      case 'colossus': {
+        const bodyM = mat('col_body', 0x4a5652, 0.88, 0.1);
+        box(g, bodyM, 34, 15, 22, 0, 4, 0, 0.2, 0, 0.14);
+        sphere(g, bodyM, 9, 23, 9, 2, 1, 0.95, 1.05);
+        box(g, bodyM, 8, 6, 8, 29, 8, 3, 0.2, 0, -0.3);
+        box(g, bodyM, 28, 7, 8, -24, 2, 10, 0.5, 0.2, 0.1);
+        box(g, bodyM, 18, 6, 7, -12, -1, 22, 0.9, 0, 0.1);
+        for (const sx of [-1, 1]) { const e = sphere(g, mat('col_eye', 0x9affd8, 0.2, 0.4, 0x6affd0, 2.8), 1.2, 26 + sx * 2.4, 11, 8.6, 1, 0.6, 0.6, false); void e; }
+        glowSprite(g, 0x7affd8, 26, 25, 11, 8, 0.55);
+        for (let i = 0; i < 6; i++) sphere(g, mat('col_moss', 0x5a7a4a, 0.95, 0), 3 + (i % 3), -16 + i * 7, 12.5 + (i % 2) * 2, -6 + (i % 4) * 4, 1.3, 0.45, 1.2);
+        break;
+      }
+      case 'sunspire': {
+        cyl(g, stone, 6, 12, 8, 0, 4, 0, 8);
+        cyl(g, gold, 2.2, 5.6, 86, 0, 50, 0, 4, 0, Math.PI / 4, 0);
+        cyl(g, mat('spire_dark', 0x6a4a1a, 0.35, 0.9), 4.6, 6.2, 6, 0, 95, 0, 4, 0, Math.PI / 4, 0);
+        for (let i = 0; i < 4; i++) { box(g, accent, 0.8, 62, 0.6, Math.sin(i * Math.PI / 2 + 0.78) * 3.4, 50, Math.cos(i * Math.PI / 2 + 0.78) * 3.4, i * Math.PI / 2 + 0.78); }
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(13, 0.9, 10, 40), gold); ring.position.set(0, 112, 0); ring.rotation.x = 1.1; g.add(ring); this.spin.push({ obj: ring, sx: 0, sy: 0.35, sz: 0.05, baseY: 112, bob: 0 });
+        sphere(g, accent, 5.5, 0, 112, 0, 1, 1, 1, false);
+        glowSprite(g, 0xffe0a0, 56, 0, 112, 0, 0.7);
+        break;
+      }
+      case 'leviathan': {
+        const bone = mat('bone', 0xe6eef8, 0.55, 0.1, 0x6a9ad0, 0.12);
+        const boneD = mat('bone_d', 0x9ab4d0, 0.65, 0.12);
+        for (let i = 0; i < 7; i++) {
+          const z = -36 + i * 12; const h = 20 + Math.sin(i * 0.6) * 9;
+          for (const sx of [-1, 1]) {
+            const rib = new THREE.Mesh(new THREE.TorusGeometry(15 + h * 0.3, 1.5, 8, 22, Math.PI * 0.78), i % 2 ? bone : boneD);
+            rib.position.set(sx * 15, 4, z); rib.rotation.set(0, sx > 0 ? 0 : Math.PI, Math.PI * 0.12); rib.scale.set(1, 1.15, 1); rib.castShadow = true; g.add(rib);
+          }
+        }
+        box(g, bone, 7, 5, 66, 0, 2, -8);
+        sphere(g, bone, 7.5, 0, 6, -46, 1, 0.8, 1.25);
+        for (const sx of [-1, 1]) { sphere(g, accent, 1.0, sx * 3.2, 8, -52, 1, 1, 1, false); glowSprite(g, 0x8ad8ff, 11, sx * 3.2, 8, -52.5, 0.7); }
+        glowSprite(g, 0x8ad8ff, 46, 0, 22, -10, 0.35);
+        break;
+      }
+      case 'caldera': {
+        const lava = mat('lava', 0xff7a2a, 0.3, 0.0, 0xff5a1a, 3.2);
+        const basalt = mat('basalt', 0x2a2222, 0.92, 0.08);
+        cyl(g, stoneDark, 62, 132, 58, 0, 29, 0, 18);
+        cyl(g, basalt, 42, 56, 10, 0, 56, 0, 18);
+        cyl(g, lava, 36, 40, 4, 0, 60.5, 0, 18, 0, 0, 0, false);
+        glowSprite(g, 0xff8a3a, 120, 0, 72, 0, 0.8);
+        for (let i = 0; i < 5; i++) { const a = i * 1.3; box(g, lava, 3.5, 1.2, 26, Math.cos(a) * 64, 24, Math.sin(a) * 64, -a, 0, 0, false); }
+        for (let i = 0; i < 4; i++) { const a = i * 1.7 + 0.3; glowSprite(g, 0xffb050, 22, Math.cos(a) * 68, 56, Math.sin(a) * 68, 0.6); }
+        break;
+      }
+      case 'sky_anchor': {
+        const rockM = mat('sky_rock', 0x4a5866, 0.9, 0.08);
+        const anchorG = mat('anchor_gold', 0xffc23a, 0.25, 0.95, 0x4a2c00, 0.3);
+        for (let i = 0; i < 3; i++) {
+          const a = i * 2.1 + 0.4, rad = 24 + i * 8, yy = 70 + i * 16;
+          const isle = new THREE.Group(); isle.position.set(Math.cos(a) * rad, yy, Math.sin(a) * rad); g.add(isle);
+          const rock = new THREE.Mesh(new THREE.ConeGeometry(13 + i * 2, 20, 7), rockM); rock.rotation.x = Math.PI; rock.position.y = -6; isle.add(rock);
+          cyl(isle, anchorG, 1.2, 3.2, 34 + i * 6, 0, 16, 0, 6);
+          cyl(isle, accent, 0.8, 0.8, 0.8, 0, 34 + i * 6, 0, 8);
+          glowSprite(isle, i === 1 ? 0x9ad8ff : 0xffd24a, 22, 0, 36 + i * 6, 0, 0.7);
+          cyl(g, mat('chain', 0x2e3842, 0.5, 0.85), 0.5, 0.5, yy - 6, Math.cos(a) * rad, (yy - 6) / 2, Math.sin(a) * rad, 6, 0, 0, 0, false);
+          if (i === 0) this.spin.push({ obj: isle, sx: 0, sy: 0.12, sz: 0, baseY: yy, bob: 2.2 });
+        }
+        cyl(g, anchorG, 7, 11, 14, 0, 7, 0, 8);
+        glowSprite(g, 0x9ad8ff, 44, 0, 22, 0, 0.5);
+        break;
+      }
+      case 'pyramid': {
+        const sandM = mat('pyr', 0xd2a45a, 0.82, 0.06);
+        const sandD = mat('pyrD', 0xa8783e, 0.86, 0.06);
+        for (let i = 0; i < 5; i++) { const w = 78 - i * 14; box(g, i % 2 ? sandM : sandD, w, 11, w, 0, 5.5 + i * 11, 0, i % 2 ? 0.04 : 0); }
+        box(g, gold, 14, 2.2, 14, 0, 58.2, 0);
+        sphere(g, accent, 4.6, 0, 65, 0, 1, 1.2, 1, false);
+        glowSprite(g, 0xffe0a0, 42, 0, 65, 0, 0.7);
+        for (const sx of [-1, 1]) box(g, accent, 2.2, 42, 1.4, sx * 24, 21, 39 - 7, 0, -0.28, 0);
+        break;
+      }
+      case 'shattered_moon':
+      default: {
+        const moonM = mat('moon', 0x9a8ae8, 0.2, 0.55, 0x7a6ae0, 1.6);
+        const moonD = mat('moonD', 0x3a3470, 0.4, 0.5);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(34, 4.2, 12, 48, Math.PI * 1.55), moonM); ring.position.set(0, 58, 0); ring.rotation.set(0.5, 0.3, 0.2); ring.castShadow = true; g.add(ring);
+        this.spin.push({ obj: ring, sx: 0.02, sy: 0.16, sz: 0, baseY: 58, bob: 0 });
+        const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(15, 0), moonM); crystal.position.set(0, 58, 0); crystal.scale.set(1, 1.5, 1); g.add(crystal);
+        this.spin.push({ obj: crystal, sx: 0.05, sy: 0.22, sz: 0.03, baseY: 58, bob: 2.6 });
+        for (let i = 0; i < 7; i++) {
+          const a = i * 1.9; const sh = new THREE.Mesh(new THREE.OctahedronGeometry(2.4 + (i % 3), 0), i % 2 ? moonM : moonD);
+          sh.position.set(Math.cos(a) * (34 + i * 3), 38 + (i % 5) * 11, Math.sin(a) * (30 + i * 2)); g.add(sh);
+          this.spin.push({ obj: sh, sx: 0.2, sy: 0.5, sz: 0.1, baseY: sh.position.y, bob: 2 + (i % 3) });
+        }
+        glowSprite(g, 0xbca8ff, 110, 0, 58, 0, 0.75);
+        glowSprite(g, 0x8fe8ff, 44, -30, 35, 20, 0.5);
+        box(g, moonD, 34, 4, 34, 0, 2, 0);
+        box(g, accent, 4, 20, 4, 0, 12, 22);
+        break;
+      }
+    }
+    this.landmarkGroup.add(g);
+  }
+
+  // ---------------- Towns + NPCs ----------------
+  private buildTowns(c: ContinentDef): void {
+    this.disposeGroup(this.townGroup);
+    this.npcs = [];
+    this.townInfos = [];
+    const towns = this.content.towns.filter((t) => t.continent === c.id);
+    for (const t of towns) {
+      if (t.capital) {
+        // Capitals are unique biome citadels: one per continent, with every service NPC housed inside the walls.
+        const g = new THREE.Group();
+        g.position.set(t.x, t.y, t.z);
+        this.townGroup.add(g);
+        this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
+        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent });
+      } else this.buildTown(t, c);
+    }
+  }
+
+  private buildTown(t: TownDef, c: ContinentDef): void {
+    const g = new THREE.Group();
+    g.position.set(t.x, t.y, t.z);
+    this.townGroup.add(g);
+    this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: t.capital });
+    const isWinter = c.id === 0 || c.id === 4;
+    const roofColor = c.id === 5 ? 0x3a2a2c : c.id === 8 ? 0x4a4480 : c.id === 7 ? 0x9a6238 : isWinter ? 0x5a3a2a : 0x4a3a34;
+    const wallM = mat('town_wall', c.id === 4 ? 0xc8d8e8 : c.id === 7 ? 0xd8b888 : 0x8a7458, 0.88, 0.02);
+    const beamM = mat('town_beam', 0x3a2a1e, 0.85, 0.05);
+    const roofM = mat('town_roof', roofColor, 0.7, 0.12, 0x000000, 0, isWinter ? { normalMap: getTextures().terrainNormal, normalScale: new THREE.Vector2(0.4, 0.4) } : {});
+    const stoneM = mat('town_stone', c.ground.rock, 0.9, 0.04);
+    const goldM = mat('town_gold', 0xffc23a, 0.25, 0.95, 0x4a2c00, 0.25);
+    const winM = mat('town_win', 0xffd58a, 0.4, 0.0, 0xffb050, 2.4);
+    const glowCol = c.id === 8 ? 0xbca8ff : c.id === 0 || c.id === 4 ? 0x8fd8ff : 0xffd58a;
+
+    // Plaza disc slightly raised.
+    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), stoneM);
+    plaza.position.y = 0.25; plaza.receiveShadow = true; g.add(plaza);
+    const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), mat('town_plaza2', new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex(), 0.8, 0.08));
+    plazaInner.position.y = 0.62; plazaInner.receiveShadow = true; g.add(plazaInner);
+
+    // Buildings around the plaza.
+    const seed = hash2(t.x | 0, t.z | 0, c.seed);
+    const buildingAngles = [0.35, 1.15, 1.95, 2.75, 3.55, 4.35, 5.15, 5.95];
+    let bi = 0;
+    for (const ang of buildingAngles) {
+      const special = bi === 1 ? 'forge' : bi === 3 ? 'bank' : bi === 5 ? 'guild' : bi === 7 ? 'inn' : 'house';
+      const rad = 29 + hash2(bi, 4, seed * 1000) * 5;
+      const bx = Math.cos(ang + 0.1) * rad, bz = Math.sin(ang + 0.1) * rad;
+      const house = new THREE.Group();
+      house.position.set(bx, 0.5, bz); house.rotation.y = -ang - Math.PI / 2; g.add(house);
+      const w = special === 'house' ? 10 + (bi % 2) * 2 : 13, d = 9, h = special === 'house' ? 5.4 : 6.2;
+      box(house, stoneM, w + 1.2, 1.2, d + 1.2, 0, 0.6, 0);
+      box(house, wallM, w, h, d, 0, 1.2 + h / 2, 0);
+      for (const sx of [-1, 1]) {
+        box(house, beamM, 0.5, h, 0.5, sx * (w / 2 - 0.1), 1.2 + h / 2, d / 2 + 0.1);
+        box(house, beamM, 0.5, h, 0.5, sx * (w / 2 - 0.1), 1.2 + h / 2, -d / 2 - 0.1);
+      }
+      box(house, beamM, w + 0.3, 0.5, d + 0.3, 0, 1.2 + h, 0);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), roofM);
+      roof.scale.set(w * 0.82, 4.4, d * 0.82); roof.position.y = 1.2 + h + 2.2; roof.rotation.y = Math.PI / 4; roof.castShadow = true; roof.receiveShadow = true; house.add(roof);
+      // Door + windows.
+      box(house, beamM, 1.7, 2.6, 0.25, 0, 1.2 + 1.3, d / 2 + 0.02);
+      box(house, winM, 1.0, 1.4, 0.18, w / 2 - 2.2, 1.2 + 2.4, d / 2 + 0.03, 0, 0, 0, false);
+      box(house, winM, 1.0, 1.4, 0.18, -w / 2 + 2.2, 1.2 + 2.4, d / 2 + 0.03, 0, 0, 0, false);
+      glowSprite(house, glowCol, 4.5, 0, 3.2, d / 2 + 0.7, 0.5);
+      // Roof ridge beams.
+      box(house, beamM, w * 0.86, 0.3, 0.3, 0, 1.2 + h + 0.15, 0, 0, 0, 0, false);
+      if (special === 'forge') {
+        box(house, stoneM, 3.4, 4.2, 3.0, w / 2 + 1.2, 2.3, -1.2);
+        box(house, mat('forge_glow', 0xff7a2a, 0.4, 0.10, 0xff5a1a, 3.2), 1.6, 1.4, 0.3, w / 2 + 1.2, 2.4, 0.35, 0, 0, 0, false);
+        glowSprite(house, 0xff8a3a, 9, w / 2 + 1.2, 3.4, 1.2, 0.8);
+      } else if (special === 'bank') {
+        box(house, goldM, 12.8, 0.45, 9.8, 0, 1.2 + h - 0.25, 0);
+        for (let k = -2; k <= 2; k++) { box(house, stoneM, 1.1, 5.4, 1.1, k * 3, 3.9, d / 2 + 1.4); box(house, goldM, 1.4, 0.4, 1.4, k * 3, 6.8, d / 2 + 1.4); }
+        box(house, goldM, 12.4, 0.6, 1.4, 0, 7.1, d / 2 + 1.4);
+      } else if (special === 'guild') {
+        box(house, goldM, 2.0, 0.5, 0.3, 0, 7.4, d / 2 + 1.5, 0, 0, 0.6);
+        box(house, goldM, 2.0, 0.5, 0.3, 0, 7.4, d / 2 + 1.5, 0, 0, -0.6);
+      }
+      bi++;
+    }
+
+    // Waypoint stone with glowing rune ring.
+    const way = new THREE.Group(); way.position.set(9, 0.6, 9); g.add(way);
+    box(way, stoneM, 2.4, 0.8, 2.4, 0, 0.4, 0); box(way, mat('way_stone', 0x4a5866, 0.6, 0.2, c.ground.accent, 0.5), 1.5, 4.8, 1.5, 0, 3.0, 0);
+    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.13, 8, 28), mat('way_rune', c.ground.accent, 0.3, 0.3, c.ground.accent, 2.5));
+    runeRing.position.set(0, 3.2, 0); runeRing.rotation.x = Math.PI / 2; way.add(runeRing);
+    this.spin.push({ obj: runeRing, sx: 0, sy: 0.9, sz: 0, baseY: 3.2, bob: 0 });
+    glowSprite(way, glowCol, 12, 0, 4.4, 0, 0.7);
+
+    // Forge anvil by the plaza.
+    const forge = new THREE.Group(); forge.position.set(-14, 0.62, 8); g.add(forge);
+    box(forge, stoneM, 4.2, 1.4, 3.2, 0, 0.7, 0);
+    box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 1.8, 0.8, 0.8, 0, 1.9, 0);
+    box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 0.9, 0.6, 1.5, 0, 2.3, 0);
+    box(forge, mat('forge_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 3.4), 2.2, 0.6, 1.8, 0, 1.6, -2.8, 0, 0, 0, false);
+    glowSprite(forge, 0xff8a3a, 11, 0, 3, -2.2, 0.85);
+
+    // Banner poles.
+    for (const [px, pz] of [[-20, -10], [20, -10], [-22, 18], [22, 18]] as [number, number][]) {
+      cyl(g, beamM, 0.16, 0.2, 9, px, 5.1, pz, 6);
+      box(g, mat('banner', c.id === 0 ? 0x1e3a6a : c.ground.mid), 0.8, 1.5, 2.6, px, 6.9, pz + 1.2);
+      box(g, goldM, 1.1, 0.2, 2.9, px, 8.0, pz + 1.2);
+      glowSprite(g, glowCol, 3.4, px, 9.4, pz + 1.2, 0.45);
+    }
+
+    // Town NPCs with markers.
+    const defs: { type: NpcInfo['type']; title: string; name: string; x: number; z: number; color: number }[] = [
+      { type: 'job', title: 'Job Master', name: t.capital ? 'Jarl Hallvard' : 'Warden Sigrun', x: 0, z: -9, color: 0xffd24a },
+      { type: 'forge', title: 'Forge Master', name: 'Smith Brokk', x: -12, z: 7.5, color: 0xff8a3a },
+      { type: 'bank', title: 'Banker', name: 'Keeper Yrsa', x: 10, z: 8, color: 0x9ad8ff },
+      { type: 'shop', title: 'Merchant', name: 'Trader Orin', x: -6.5, z: 13, color: 0x9cff8a },
+      { type: 'healer', title: 'Healer', name: 'Mender Astrild', x: 6.5, z: -13, color: 0x9cffb0 },
+      { type: 'guild', title: 'Guildhouse Steward', name: 'Steward Eir', x: 17, z: -4, color: 0xc8a8ff },
+      { type: 'quest', title: 'Quest Giver', name: 'Saga Keeper Inga', x: -10, z: -15, color: 0xffe08a },
+      { type: 'mailbox', title: 'Postmaster', name: 'Courier Vifil', x: 13, z: -11, color: 0x9ae8f0 },
+      { type: 'daily', title: 'Daily Quest Herald', name: 'Herald Dagmar', x: -15, z: 0, color: 0xffc86a },
+      { type: 'holiday', title: 'Holiday Handler', name: 'Festival Keeper Sol', x: 15, z: 1, color: 0xff8ac8 }
+    ];
+    for (let i = 0; i < defs.length; i++) {
+      const d = defs[i];
+      const ng = new THREE.Group(); ng.position.set(d.x, 0.62, d.z); g.add(ng);
+      const robe = mat('npc_' + d.type, 0x3a4a5e, 0.8, 0.1);
+      cyl(ng, robe, 0.34, 0.46, 1.35, 0, 0.9, 0, 8);
+      sphere(ng, mat('npc_skin', 0xe8b894, 0.6, 0), 0.2, 0, 1.82, 0, 1, 1.08, 1);
+      cyl(ng, mat('npc_trim', d.color, 0.5, 0.3, 0x000000, 0), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
+      sphere(ng, mat('npc_trim2', d.color, 0.4, 0.3, d.color, 0.4), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
+      glowSprite(ng, d.color, 4.2, 0, 2.5, 0, 0.55);
+      ng.rotation.y = Math.atan2(-d.x, -d.z);
+      this.npcs.push({ id: `${t.id}_${d.type}`, name: `${d.title} ${d.name}`, type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng });
+    }
+    // Owned guildhouse door.
+    if (this.ownedTownId === t.id) {
+      const gh = new THREE.Group(); gh.position.set(-25, 0.5, -3); gh.rotation.y = 1.2; g.add(gh);
+      box(gh, wallM, 11, 6, 8, 0, 3.2, 0); box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); box(gh, beamM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); box(gh, goldM, 11.4, 0.5, 8.4, 0, 6.25, 0);
+      glowSprite(gh, 0xffd58a, 7, 0, 3.4, 5, 0.6);
+    }
+  }
+
+  // ---------------- Dungeon portals ----------------
+  private buildPortals(c: ContinentDef): void {
+    this.disposeGroup(this.portalGroup);
+    this.portals = [];
+    const colors = [0x6ad8ff, 0xb07aff, 0xffd75a];
+    for (const d of this.content.dungeonsByContinent[c.id]) {
+      const y = this.groundAt(d.pos.x, d.pos.z);
+      const g = new THREE.Group(); g.position.set(d.pos.x, y, d.pos.z);
+      const stone = mat('portal_stone', 0x555e6a, 0.7, 0.2);
+      const col = colors[d.tier];
+      const frame = mat('portal_frame_' + d.tier, col, 0.3, 0.5, col, 1.4);
+      box(g, stone, 2.0, 6.4, 2.0, -3.1, 3.2, 0); box(g, stone, 2.0, 6.4, 2.0, 3.1, 3.2, 0);
+      box(g, stone, 8.6, 1.2, 2.2, 0, 6.6, 0); box(g, frame, 6.2, 0.55, 2.3, 0, 6.1, 0);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.24, 10, 36), frame); ring.position.set(0, 3.1, 0); g.add(ring);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.25, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.42, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+      disc.position.set(0, 3.1, 0.02); g.add(disc);
+      glowSprite(g, col, 13, 0, 3.4, 0.6, 0.7);
+      box(g, stone, 7.2, 0.7, 5.2, 0, 0.35, 0);
+      this.portalGroup.add(g);
+      this.portals.push({ id: d.id, name: d.name, x: d.pos.x, y, z: d.pos.z, tier: d.tier, def: d });
+    }
+  }
+
+  // ---------------- Terrain streaming ----------------
+  private clearChunks(): void {
+    for (const [, c] of this.chunks) { this.chunkRoot.remove(c.mesh); c.mesh.geometry.dispose(); }
+    this.chunks.clear();
+    this.pending.clear();
+    this.queue.length = 0;
+    this.lastChunkKey = '';
+  }
+
+  private requestChunk(key: string, gen: number, cx: number, cz: number, seg: number, dist: number, x0: number, z0: number): void {
+    this.pending.set(key, { cx, cz });
+    this.queue.push({ key, gen, x0, z0, size: CHUNK, seg, cx, cz, dist });
+  }
+
+  private pumpQueue(): void {
+    if (this.queue.length === 0) return;
+    // Fallback: no workers available — build synchronously (still tiny first sector count).
+    if (this.workers.length === 0) {
+      const req = this.queue.shift()!;
+      const n = req.seg + 1; const step = req.size / req.seg;
+      const pos = new Float32Array(n * n * 3), col = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2);
+      const rgb: [number, number, number] = [0, 0, 0], t1: [number, number, number] = [0, 0, 0], t2: [number, number, number] = [0, 0, 0];
+      for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
+        const wx = req.x0 + ix * step, wz = req.z0 + iz * step; const vi = iz * n + ix; const h = worldHeight(wx, wz);
+        pos[vi * 3] = ix * step; pos[vi * 3 + 1] = h; pos[vi * 3 + 2] = iz * step;
+        hexToLinear(0, t1); void t1; void t2;
+        col[vi * 3] = 0.25; col[vi * 3 + 1] = 0.3; col[vi * 3 + 2] = 0.25;
+        uv[vi * 2] = wx / 26; uv[vi * 2 + 1] = wz / 26;
+      }
+      const idx = new Uint32Array(req.seg * req.seg * 6); let k = 0;
+      for (let iz = 0; iz < req.seg; iz++) for (let ix = 0; ix < req.seg; ix++) { const a = iz * n + ix, b = a + 1, c = a + n, d = c + 1; idx[k++] = a; idx[k++] = c; idx[k++] = b; idx[k++] = b; idx[k++] = c; idx[k++] = d; }
+      this.onChunk({ key: req.key, gen: req.gen, x0: req.x0, z0: req.z0, positions: pos, colors: col, uvs: uv, indices: idx });
+      return;
+    }
+    for (let i = 0; i < this.workers.length; i++) {
+      if (!this.workerBusy[i] && this.queue.length > 0) {
+        const req = this.queue.shift()!;
+        this.workerBusy[i] = true;
+        this.workers[i].postMessage({ key: req.key, gen: req.gen, x0: req.x0, z0: req.z0, size: req.size, seg: req.seg });
+      }
+    }
+  }
+
+  private onChunk(data: { key: string; gen: number; x0: number; z0: number; positions: Float32Array; colors: Float32Array; uvs: Float32Array; indices: Uint32Array }): void {
+    // Mark the least busy worker free (messages arrive in order per worker; a simple free flag is enough).
+    for (let i = 0; i < this.workerBusy.length; i++) if (this.workerBusy[i]) { this.workerBusy[i] = false; break; }
+    const p = this.pending.get(data.key);
+    if (data.gen !== this.generation || !p) { this.pumpQueue(); return; }
+    this.pending.delete(data.key);
+    // Skip chunks that fell out of range while building.
+    const preset = QUALITY_PRESETS[this.quality];
+    const pcx = Math.floor(this.camera.position.x / CHUNK), pcz = Math.floor(this.camera.position.z / CHUNK);
+    if (Math.max(Math.abs(p.cx - pcx), Math.abs(p.cz - pcz)) > preset.viewChunks + 1) { this.pumpQueue(); return; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, this.terrainMat);
+    mesh.position.set(data.x0, 0, data.z0);
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+    this.chunkRoot.add(mesh);
+    this.chunks.set(data.key, { mesh, cx: p.cx, cz: p.cz });
+    this.pumpQueue();
+  }
+
+  private updateTerrain(px: number, pz: number): void {
+    const preset = QUALITY_PRESETS[this.quality];
+    const R = preset.viewChunks;
+    const pcx = Math.floor(px / CHUNK), pcz = Math.floor(pz / CHUNK);
+    const ckey = `${this.continentId}_${pcx}_${pcz}_${R}`;
+    if (ckey !== this.lastChunkKey) {
+      this.lastChunkKey = ckey;
+      const gen = this.generation;
+      // Evict far chunks.
+      for (const [key, entry] of this.chunks) {
+        if (Math.max(Math.abs(entry.cx - pcx), Math.abs(entry.cz - pcz)) > R + 1) {
+          this.chunkRoot.remove(entry.mesh); entry.mesh.geometry.dispose(); this.chunks.delete(key);
+        }
+      }
+      // Queue missing chunks sorted by distance.
+      const want: ChunkReq[] = [];
+      for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+        const cx = pcx + dx, cz = pcz + dz;
+        const key = `${cx}_${cz}`;
+        if (this.chunks.has(key) || this.pending.has(key)) continue;
+        const dist = Math.max(Math.abs(dx), Math.abs(dz));
+        const seg = dist <= 1 ? 32 : dist <= 2 ? 20 : 12;
+        want.push({ key, gen, x0: cx * CHUNK, z0: cz * CHUNK, size: CHUNK, seg, cx, cz, dist });
+        this.pending.set(key, { cx, cz });
+      }
+      want.sort((a, b) => a.dist - b.dist);
+      // Drop stale queued requests, then append the new nearest ones first.
+      this.queue.length = 0;
+      this.queue.push(...want);
+    }
+    this.pumpQueue();
+    if (!this.ready) {
+      let near = 0;
+      for (const [, c] of this.chunks) if (Math.abs(c.cx - pcx) <= 1 && Math.abs(c.cz - pcz) <= 1) near++;
+      if (near >= Math.min(9, (2 * R + 1) * (2 * R + 1))) this.ready = true;
+    }
+  }
+
+  // ---------------- Instanced scenery ----------------
+  private rebuildScenery(px: number, pz: number): void {
+    const c = CONTINENTS[Math.max(0, this.continentId)];
+    const preset = QUALITY_PRESETS[this.quality];
+    const R = preset.sceneryRadius;
+    const CELL = 100;
+    const ccx = Math.floor(px / CELL), ccz = Math.floor(pz / CELL);
+    const key = `${c.id}_${ccx}_${ccz}_${R}`;
+    if (key === this.sceneryKey) return;
+    this.sceneryKey = key;
+    let nTrunk = 0, nCone = 0, nRound = 0, nRock = 0, nGrass = 0;
+    const maxTrunk = MAX_TREES + 300;
+    const groundLow = new THREE.Color(c.ground.low), groundMid = new THREE.Color(c.ground.mid), groundHigh = new THREE.Color(c.ground.high);
+    const groundRock = new THREE.Color(c.ground.rock), accent = new THREE.Color(c.ground.accent);
+    const seed = c.seed;
+    const treeKind = c.tree;
+    const treeCount = Math.round(2 + c.treeDensity * 5);
+    const grassCount = Math.round(c.grassDensity * 26);
+    const rockCount = Math.round(1 + c.rockDensity * 3);
+
+    const nearTown = (x: number, z: number): boolean => {
+      for (let i = 0; i < TOWN_FLATS.length; i++) { const t = TOWN_FLATS[i]; const dx = x - t.x, dz = z - t.z; if (dx * dx + dz * dz < 90 * 90) return true; }
+      return false;
+    };
+
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const cx = ccx + dx, cz = ccz + dz;
+        const ox = cx * CELL, oz = cz * CELL;
+        // Trees.
+        for (let i = 0; i < treeCount; i++) {
+          const h1 = hash2(cx * 7 + i, cz * 13 + i * 3, seed + 21), h2 = hash2(cx * 11 + i * 5, cz * 5 + i, seed + 22), h3 = hash2(cx + i * 17, cz + i * 23, seed + 23);
+          const tx = ox + h1 * CELL, tz = oz + h2 * CELL;
+          if (nearTown(tx, tz)) continue;
+          const th = worldHeight(tx, tz);
+          if (th < 2.5 || th > c.baseHeight + c.hillAmp * 0.9 + c.ridgeAmp * 0.5) continue;
+          if (slopeAt(tx, tz) > 0.6) continue;
+          if (nCone + nRound + nTrunk > MAX_TREES * 2) break;
+          const isCone = treeKind === 'conifer' || treeKind === 'crystal';
+          const isDead = treeKind === 'dead';
+          const isRound = !isCone && !isDead;
+          // Trunk.
+          if (nTrunk < maxTrunk) {
+            const h = isCone ? 4.5 + h3 * 4 : isDead ? 4 + h3 * 5 : 3 + h3 * 2.6;
+            _dummy.position.set(tx, th - 0.2, tz); _dummy.rotation.set(0, h1 * 6.28, 0); _dummy.scale.set(isDead ? 0.38 : 0.42, h, isDead ? 0.38 : 0.42); _dummy.updateMatrix();
+            this.trunkMesh.setMatrixAt(nTrunk, _dummy.matrix);
+            _col.copy(groundLow).lerp(groundRock, 0.35).multiplyScalar(0.7 + h3 * 0.3);
+            this.trunkMesh.setColorAt(nTrunk, _col); nTrunk++;
+          }
+          if (isCone && nCone < MAX_TREES) {
+            const s = (treeKind === 'crystal' ? 1.1 : 1.7) + h3 * 0.7;
+            _dummy.position.set(tx, isCone ? th + 2.4 + h3 * 2.4 : 0, tz); _dummy.rotation.set(0, h2 * 6.28, 0.05); _dummy.scale.set(s, isCone ? 4.2 + h3 * 2.8 : 5, s); _dummy.updateMatrix();
+            this.coneMesh.setMatrixAt(nCone, _dummy.matrix);
+            if (treeKind === 'crystal') _col.copy(accent).lerp(new THREE.Color(0xb46aff), 0.45).multiplyScalar(0.8 + h1 * 0.35);
+            else _col.copy(groundLow).lerp(groundMid, 0.5).multiplyScalar(0.65 + h1 * 0.35);
+            this.coneMesh.setColorAt(nCone, _col); nCone++;
+          } else if (isRound && nRound < MAX_TREES + 300) {
+            const flat = treeKind === 'acacia' || treeKind === 'palm';
+            _dummy.position.set(tx, th + (flat ? 3.2 + h3 * 2 : 3.2 + h3 * 2.2), tz); _dummy.rotation.set(h1, h2 * 6.28, h3 * 0.5); _dummy.scale.set(flat ? 3.1 : 2.2 + h3, flat ? 1.25 : 2.1 + h1 * 0.8, flat ? 3.1 : 2.2 + h3); _dummy.updateMatrix();
+            this.roundMesh.setMatrixAt(nRound, _dummy.matrix);
+            _col.copy(groundMid).lerp(groundHigh, 0.3).multiplyScalar(0.7 + h2 * 0.35);
+            this.roundMesh.setColorAt(nRound, _col); nRound++;
+          }
+        }
+        // Rocks.
+        for (let i = 0; i < rockCount; i++) {
+          if (nRock >= MAX_ROCKS) break;
+          const h1 = hash2(cx * 19 + i * 3, cz * 7 + i, seed + 51), h2 = hash2(cx * 3 + i * 11, cz * 17 + i * 5, seed + 52), h3 = hash2(cx + i * 29, cz + i * 31, seed + 53);
+          const rx = ox + h1 * CELL, rz = oz + h2 * CELL;
+          if (nearTown(rx, rz)) continue;
+          const rh = worldHeight(rx, rz); if (rh < 1.2) continue;
+          const s = 0.5 + h3 * 1.8;
+          _dummy.position.set(rx, rh + s * 0.25, rz); _dummy.rotation.set(h1 * 3, h2 * 6.28, h3 * 2); _dummy.scale.set(s * (0.8 + h1 * 0.5), s * (0.6 + h2 * 0.5), s); _dummy.updateMatrix();
+          this.rockMesh.setMatrixAt(nRock, _dummy.matrix);
+          _col.copy(groundRock).lerp(groundHigh, h2 * 0.35).multiplyScalar(0.85 + h3 * 0.25);
+          this.rockMesh.setColorAt(nRock, _col); nRock++;
+        }
+        // Grass tufts (skip for high quality ultra? keep, instanced).
+        if (grassCount > 0) {
+          for (let i = 0; i < grassCount; i++) {
+            if (nGrass >= MAX_GRASS) break;
+            const h1 = hash2(cx * 23 + i, cz * 29 + i * 7, seed + 71), h2 = hash2(cx * 31 + i * 3, cz * 13 + i, seed + 72), h3 = hash2(cx + i * 37, cz + i * 41, seed + 73);
+            const gx = ox + h1 * CELL, gz = oz + h2 * CELL;
+            if (nearTown(gx, gz)) continue;
+            const gh = worldHeight(gx, gz); if (gh < 2) continue;
+            const s = 0.7 + h3 * 1.3;
+            _dummy.position.set(gx, gh, gz); _dummy.rotation.set(0, h1 * 6.28, 0); _dummy.scale.set(s * 1.5, s, s * 1.5); _dummy.updateMatrix();
+            this.grassMesh.setMatrixAt(nGrass, _dummy.matrix);
+            _col.copy(accent).lerp(groundMid, 0.55 - c.grassDensity * 0.2).multiplyScalar(0.75 + h2 * 0.3);
+            this.grassMesh.setColorAt(nGrass, _col); nGrass++;
+          }
+        }
+      }
+    }
+    this.trunkMesh.count = nTrunk; this.trunkMesh.instanceMatrix.needsUpdate = true; if (this.trunkMesh.instanceColor) this.trunkMesh.instanceColor.needsUpdate = true;
+    this.coneMesh.count = nCone; this.coneMesh.instanceMatrix.needsUpdate = true; if (this.coneMesh.instanceColor) this.coneMesh.instanceColor.needsUpdate = true;
+    this.roundMesh.count = nRound; this.roundMesh.instanceMatrix.needsUpdate = true; if (this.roundMesh.instanceColor) this.roundMesh.instanceColor.needsUpdate = true;
+    this.rockMesh.count = nRock; this.rockMesh.instanceMatrix.needsUpdate = true; if (this.rockMesh.instanceColor) this.rockMesh.instanceColor.needsUpdate = true;
+    this.grassMesh.count = nGrass; this.grassMesh.instanceMatrix.needsUpdate = true; if (this.grassMesh.instanceColor) this.grassMesh.instanceColor.needsUpdate = true;
+  }
+
+  // ---------------- Per-frame update ----------------
+  update(dt: number, time: number, px: number, py: number, pz: number, playerContin: number): void {
+    this.time = time;
+    if (playerContin !== this.continentId) this.setContinent(playerContin);
+    this.sky.position.set(px, py, pz);
+    this.skyMat.uniforms.uTime.value = time;
+    this.water.position.x = px; this.water.position.z = pz;
+    this.waterMat.uniforms.uTime.value = time;
+    this.sunTarget.position.set(px, py, pz);
+    this.sun.position.set(px + this.sunDir.x * 150, py + this.sunDir.y * 150, pz + this.sunDir.z * 150);
+    this.backdrop.position.set(px, 0, pz);
+    if (this.weather && this.weatherMat) {
+      this.weatherMat.uniforms.uTime.value = time;
+      (this.weatherMat.uniforms.uCenter.value as THREE.Vector3).set(px, py + 16, pz);
+    }
+    for (let i = 0; i < this.spin.length; i++) {
+      const s = this.spin[i];
+      s.obj.rotation.x += s.sx * dt; s.obj.rotation.y += s.sy * dt; s.obj.rotation.z += s.sz * dt;
+      if (s.bob > 0) s.obj.position.y = s.baseY + Math.sin(time * 0.8 + i) * s.bob;
+    }
+    this.updateTerrain(px, pz);
+    this.rebuildScenery(px, pz);
+  }
+
+  updateEnvironment(time: number): void {
+    this.skyMat.uniforms.uTime.value = time;
+  }
+
+  // ---------------- Queries ----------------
+  nearestNpc(x: number, z: number, maxDist = 3.6): NpcInfo | null {
+    let best: NpcInfo | null = null; let bd = maxDist * maxDist;
+    for (let i = 0; i < this.npcs.length; i++) { const n = this.npcs[i]; const dx = n.x - x, dz = n.z - z; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = n; } }
+    return best;
+  }
+  nearestPortal(x: number, z: number, maxDist = 5.5): PortalInfo | null {
+    let best: PortalInfo | null = null; let bd = maxDist * maxDist;
+    for (let i = 0; i < this.portals.length; i++) { const n = this.portals[i]; const dx = n.x - x, dz = n.z - z; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = n; } }
+    return best;
+  }
+  nearestTown(x: number, z: number, maxDist = 46): TownInfo | null {
+    let best: TownInfo | null = null; let bd = maxDist * maxDist;
+    for (let i = 0; i < this.townInfos.length; i++) { const t = this.townInfos[i]; const dx = t.x - x, dz = t.z - z; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = t; } }
+    return best;
+  }
+
+  private disposeGroup(g: THREE.Group): void {
+    const custom = g.userData.dispose as (() => void) | undefined;
+    for (let i = g.children.length - 1; i >= 0; i--) {
+      const child = g.children[i];
+      child.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.geometry && !(mesh.geometry as any).__keep) mesh.geometry.dispose?.();
+      });
+    }
+    g.clear();
+    if (custom) custom();
+    // Remove any spin entries that referenced objects inside this group.
+    this.spin = this.spin.filter((s) => s.obj.parent !== null);
+  }
+}

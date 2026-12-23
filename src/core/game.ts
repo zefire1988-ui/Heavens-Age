@@ -1,0 +1,2211 @@
+// Core game loop and player state.
+import * as THREE from 'three';
+import type { EngineRenderer } from './renderer';
+import type { Input } from './input';
+import type { GameAudio } from './audio';
+import { World } from '../world/world';
+import { createDungeon, type DungeonRuntime } from '../world/dungeon';
+import { Effects } from '../vfx/effects';
+import { HeroRig } from '../entities/rig';
+import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
+import type { Content } from '../data';
+import type { BossDef, DungeonDef, ItemBase, ItemInstance, MonsterDef, PlayerSave, QuestDef, Slot, WorldBossDef } from '../../shared/types';
+import {
+  CONTINENTS, QUALITY_PRESETS, OMEGA_PER_DIAMOND, K_SCROLL, V_SCROLL, GEAR_STONES, ACC_STONES, GEAR_MAX, ACC_MAX,
+  EMPTY_ATTRS, type QualityName, type AttrBlock, jobLine, jobFor, JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL,
+  RARE_DROP_BASE, RARE_DROP_AMP, ITEM_AMP_MS, levelFromXp, xpForLevel, xpToNext, jobGateFor, clampXpForGates,
+  INVENTORY_SIZE, BANK_SIZE, TRIAL_RENEW_PRICE
+} from '../../shared/constants';
+import { computeStats, playerDamage, monsterDamage, planUpgrade, formatCoins, xpRewardForLevel, isAccessorySlot, RARITY_COLORS, slotAccepts } from '../../shared/formulas';
+import type { DerivedStats } from '../../shared/formulas';
+import { BASIC_ATTACKS, skillsFor } from '../../shared/jobs';
+import { worldHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
+import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
+import { FASHION_SETS, findFashion } from '../../shared/fashion';
+import { clamp, lerp, makeUid } from '../../shared/rng';
+import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInventory, hasCelestialGear, weaponPlus, addToBag, countCarried, findInstance } from '../systems/inventory';
+import { addXp as addXpPure, chooseJob as chooseJobPure, advanceJob as advanceJobPure, performRebirth as performRebirthPure, restatAttributes, allocateAttr, canRestatNow, canRebirth, jobGate, levelOf, rebirthBonusPercent } from '../systems/progression';
+import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
+import { getTextures } from './textures';
+import { activeEvent } from '../../shared/events';
+
+export interface GameUi {
+  toast(msg: string, kind?: string): void;
+  log(msg: string, channel?: string): void;
+  flash(color: number, strength: number): void;
+  banner(title: string, sub: string): void;
+  prompt(text: string | null): void;
+  openService(npcType: string, npcName: string, townId: string): void;
+  openDungeonPortal(def: DungeonDef): void;
+  panelDirty(): void;
+  partyHudUpdate(): void;
+  hudDirty(): void;
+  arenaResult(result: 'win' | 'lose', text: string): void;
+  lootToast(msg: string, rarity: string): void;
+  closeTopPanel(): void;
+  showDuelPrompt(from: string, name: string): void;
+  duelHudUpdate(): void;
+}
+export interface PerfMetrics { frameMs: number; avgFrameMs: number; fps: number; loadMs: number; quality: QualityName; drawCalls: number; triangles: number; chunks: number; }
+export interface InteractTarget { type: 'npc' | 'portal' | 'exit'; label: string; npcType?: string; npcName?: string; townId?: string; portal?: DungeonDef; }
+
+interface MobAbility { name: string; kind: string; pct: number; cd: number; range: number; radius: number; color: number; vfx: string; }
+interface Mob {
+  uid: string; kind: 'monster' | 'worldboss' | 'dungeonboss' | 'arena'; defId: string; name: string; level: number;
+  hp: number; maxHp: number; atk: number; def: number; xp: number; radius: number;
+  group: THREE.Group; refs: CreatureRefs | null; rig: HeroRig | null;
+  x: number; y: number; z: number; homeX: number; homeZ: number; yaw: number;
+  dead: boolean; aggro: boolean; state: 'idle' | 'chase' | 'attack'; attackCd: number; abilityCd: number[];
+  abilities: MobAbility[]; drops: { baseId: string; chance: number; count?: number }[]; special?: { kind: 'dungeon'; def: DungeonDef } | { kind: 'worldboss'; def: WorldBossDef };
+  attackAnim: number; castAnim: number; aiTimer: number; stagger: number; wanderT: number; wanderA: number; deathT: number; hitT: number; damageDealt: number; phase: number; enraged: boolean; sizeScale: number;
+}
+interface DropEntity { group: THREE.Group; baseId: string; count: number; x: number; y: number; z: number; t: number; pulling: boolean; vx: number; vy: number; vz: number; size: number; }
+interface PartyMember { token: string; name: string; ai: boolean; role: 'tank' | 'healer' | 'dps'; lineId: string | null; tier: number; level: number; maxHp: number; }
+interface PartyAlly { token: string; name: string; role: 'tank' | 'healer' | 'dps'; rig: HeroRig; maxHp: number; level: number; x: number; z: number; yaw: number; cd: number; tauntCd: number; healCd: number; attackAnim: number; phase: number; }
+interface PetEntity { defId: string; visual: PetVisual; x: number; y: number; z: number; yaw: number; phase: number; }
+interface SummonEntity { visual: THREE.Group; glows: THREE.Sprite | null; x: number; y: number; z: number; until: number; cd: number; power: number; color: number; ringT: number; }
+interface Buff { stat: 'attack' | 'defense' | 'crit' | 'haste'; pct: number; until: number; }
+interface RemotePlayer { token: string; name: string; rig: HeroRig; lineId: string | null; tier: number; fashion: string | null; x: number; z: number; y: number; yaw: number; tx: number; tz: number; tyaw: number; }
+interface ArenaState { scene: THREE.Scene; root: THREE.Group; bot: Mob; botRig: HeroRig; botName: string; returnPos: { x: number; y: number; z: number; yaw: number }; over: boolean; bracket: string; timeLeft: number; pvp?: boolean; foeToken?: string; foeHp?: number; foeMaxHp?: number; }
+interface BossSnapshot { hp: number; maxHp: number; phase: number; alive: boolean; }
+
+const _move = { x: 0, y: 0 };
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+
+export class Game {
+  ui!: GameUi;
+  metrics: PerfMetrics = { frameMs: 16.7, avgFrameMs: 16.7, fps: 60, loadMs: 0, quality: 'high', drawCalls: 0, triangles: 0, chunks: 0 };
+  renderer: EngineRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  input: Input;
+  audio: GameAudio;
+  content!: Content;
+  world!: World;
+  effects!: Effects;
+  save!: PlayerSave;
+  started = false;
+  paused = false;
+
+  rig!: HeroRig;
+  private mobRoot = new THREE.Group();
+  private lootRoot = new THREE.Group();
+  private petRoot = new THREE.Group();
+  private mountRoot = new THREE.Group();
+  private remoteRoot = new THREE.Group();
+
+  // Player runtime
+  level = 1; jobId = 'adventurer'; stats!: DerivedStats;
+  hp = 100; mp = 50; xp = 0;
+  pos = new THREE.Vector3(); yaw = 0; camYaw = 0; camPitch = 0.32; camDist = 10.5; camDistTarget = 10.5;
+  atkCd = 0; attackAnim = -1; castAnim = -1; castVfxPending: { skillIndex: number } | null = null;
+  skillCd: number[] = [0, 0, 0, 0, 0, 0];
+  buffs: Buff[] = []; shieldAbsorb = 0; lastCombatT = -100; private time = 0;
+  continentId = -1;
+  inCombat = false;
+  private trackTimer = 0; private interactTarget: InteractTarget | null = null; private promptShown: string | null = null;
+  private visitedTimer = 0; private saveDirty = false; private saveTimer = 0; private hostiles: Mob[] = [];
+  private worldBossCache: BossSnapshot | null = null;
+  // world interaction
+  atJobMaster = false; jobNpcName = '';
+  private uiOpen = false;
+
+  // Open world + dungeon + arena
+  openMobs: Mob[] = [];
+  private openDrops: DropEntity[] = [];
+  dungeon: { rt: DungeonRuntime; boss: Mob | null; cleared: boolean; exitUsed: boolean; firstClear: boolean } | null = null;
+  arena: ArenaState | null = null;
+
+  // Combat pets
+  pet: PetEntity | null = null; mountOn = false; private mountVisual: MountVisual | null = null; private mountDefId = '';
+  summon: SummonEntity | null = null;
+  private remotePlayers = new Map<string, RemotePlayer>();
+  private spawnTimer = 1.2; private activeBosses = new Map<string, Mob>();
+  private fashionSparkleT = 0;
+
+  // Callbacks for multiplayer
+  onNetworkSend: ((msg: any) => void) | null = null;
+  onlineAssets = false;
+  onAssetIntent: ((intent: any) => Promise<any>) | null = null;
+  premiumCid: string | null = null;
+  private intentChain: Promise<any> = Promise.resolve();
+  private netTp = false;
+  networkConnected = false;
+  gmInvisible = false;
+  duel: { foeToken: string; foeName: string; myHp: number; foeHp: number; foeMaxHp: number } | null = null;
+  pendingDuel: { from: string; fromName: string; maxHp: number } | null = null;
+  private netStateT = 0;
+  // Dungeon party finder state
+  party: { id: string; dungeonId: string; dungeonName: string; level: number; leader: string; members: PartyMember[]; aiCount: number } | null = null;
+  partyQueue: { dungeonId: string; dungeonName: string; level: number; fillAt: number; members: { token: string; name: string; role: string }[]; groupSize: number } | null = null;
+  partyGroup: { leader: string; members: { token: string; name: string; leader: boolean }[] } | null = null;
+  partyRole: 'tank' | 'healer' | 'dps' = 'dps';
+  private aiAllies: PartyAlly[] = [];
+  private partyDrops = 0;
+  private bossSyncT = 0;
+  private partyXpShare = false;
+
+  constructor(renderer: EngineRenderer, input: Input, audio: GameAudio, content: Content, save: PlayerSave) {
+    this.renderer = renderer; this.input = input; this.audio = audio; this.content = content; this.save = save;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 4200);
+    this.scene.add(this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot);
+    this.effects = new Effects(this.scene);
+    this.effects.onFlash = (color, strength) => this.ui?.flash(color, strength);
+  }
+
+  // ============================================================ START
+  start(): void {
+    this.world = new World(this.scene, this.camera, this.renderer, this.content, this.renderer.quality);
+    this.world.setOwnedTown(this.save.guildhouse.owned ? this.save.guildhouse.townId : '');
+    this.stats = this.computeDerived();
+    this.level = levelOf(this.save);
+    const job = jobFor(this.save.lineId, this.save.tier); this.jobId = job.id;
+    this.hp = clamp(this.save.hp || this.stats.maxHp, 1, this.stats.maxHp);
+    this.mp = clamp(this.save.mp || this.stats.maxMp, 0, this.stats.maxMp);
+    this.pos.set(this.save.pos.x, this.save.pos.y, this.save.pos.z);
+    this.yaw = this.save.pos.yaw; this.camYaw = this.yaw;
+    // Make sure the saved Y is on the terrain.
+    const cont = continentAt(this.pos.x, this.pos.z);
+    this.continentId = cont;
+    this.pos.y = worldHeight(this.pos.x, this.pos.z);
+    this.world.setContinent(cont);
+    this.world.update(0.016, 0, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.rebuildRig();
+    this.world.setOwnedTown(this.save.guildhouse.owned ? this.save.guildhouse.townId : '');
+    this.syncCitadelState();
+    this.spawnWorldBosses();
+    this.refreshPet();
+    this.refreshMount();
+    this.refreshQuests(false);
+    this.renderer.attach(this.scene, this.camera);
+    this.input.enabled = true;
+    this.started = true;
+    this.spawnInitialMonsters();
+    this.audio.setVolume(this.save.settings.volume);
+    this.checkLevelFlags();
+    window.addEventListener('pagehide', () => { this.persist(); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.persist(); });
+  }
+
+  setUi(ui: GameUi): void { this.ui = ui; }
+
+  private computeDerived(): DerivedStats {
+    return computeStats(this.level, this.save.lineId, this.save.equipment, this.content.items, this.content.sets, this.save.attrs, this.save.rebirths);
+  }
+
+  get activeScene(): THREE.Scene {
+    if (this.arena) return this.arena.scene;
+    if (this.dungeon) return this.dungeon.rt.scene;
+    return this.scene;
+  }
+  get activeMobs(): Mob[] { return this.arena ? [this.arena.bot] : this.dungeon ? this.hostiles : this.openMobs; }
+  get currentJobName(): string { return jobFor(this.save.lineId, this.save.tier).name; }
+  get inDungeon(): boolean { return !!this.dungeon; }
+  get equippedWeaponPlus(): number { return weaponPlus(this.save); }
+  get mountSpeedMph(): number { return MOUNT_SPEED_MPH; }
+  ampedUntil(): number { return this.save.itemAmpUntil; }
+  ampActive(): boolean { return Date.now() < this.save.itemAmpUntil; }
+  rareChance(): number { return RARE_DROP_BASE + (this.ampActive() ? RARE_DROP_AMP : 0); }
+  jobGatePending(): 'choose' | 'advance1' | 'advance2' | null { return jobGate(this.save); }
+  canRestat(): { allowed: boolean; reason: string } { return canRestatNow(this.save); }
+
+  // ============================================================ RIG / VISUALS
+  rebuildRig(): void {
+    if (this.rig) this.rig.root.removeFromParent();
+    const fashion = this.save.activeFashion && this.hasFashion(this.save.activeFashion) ? findFashion(this.save.activeFashion) ?? null : null;
+    this.rig = new HeroRig(this.save.lineId, this.save.tier, fashion);
+    this.addPlayerRootsToScene();
+    this.rig.root.position.set(this.pos.x, this.pos.y, this.pos.z);
+    this.rig.root.rotation.y = this.yaw;
+    this.applyWeaponGlow();
+  }
+  private addPlayerRootsToScene(): void {
+    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.effects.parent.removeFromParent(); this.remoteRoot.removeFromParent();
+    const sc = this.activeScene;
+    sc.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    if (this.dungeon) sc.environment = this.scene.environment;
+    if (this.arena) sc.environment = this.scene.environment;
+  }
+  applyWeaponGlow(): void {
+    if (!this.rig) return;
+    this.rig.setWeaponGlow(weaponPlus(this.save), hasCelestialGear(this.save, this.content.items));
+  }
+  recomputeStats(keepRatio = true): void {
+    const oldHp = this.stats?.maxHp ?? 1, oldMp = this.stats?.maxMp ?? 1;
+    const ratio = keepRatio ? this.hp / oldHp : 1;
+    const mr = keepRatio ? this.mp / oldMp : 1;
+    this.stats = this.computeDerived();
+    this.hp = keepRatio ? clamp(Math.round(this.stats.maxHp * ratio), 1, this.stats.maxHp) : this.stats.maxHp;
+    this.mp = keepRatio ? clamp(Math.round(this.stats.maxMp * mr), 0, this.stats.maxMp) : this.stats.maxMp;
+    this.applyWeaponGlow();
+    this.ui?.hudDirty();
+  }
+
+  private refreshPet(): void {
+    if (this.pet) { this.pet.visual.group.removeFromParent(); this.pet = null; }
+    const def = findPet(this.save.activePet);
+    if (!def || !this.hasPet(def.id)) return;
+    const vis = clonePetVisual(def);
+    this.petRoot.add(vis.group);
+    this.pet = { defId: def.id, visual: vis, x: this.pos.x - 1.6, y: this.pos.y, z: this.pos.z - 1.6, yaw: this.yaw, phase: Math.random() * 6 };
+  }
+  private refreshMount(): void {
+    if (this.mountVisual) { this.mountVisual.group.removeFromParent(); this.mountVisual = null; this.mountDefId = ''; }
+    const def = findMount(this.save.activeMount);
+    this.mountOn = !!def && this.save.mounts.includes(def.id) && this.save.mountActive;
+    if (def && this.save.mounts.includes(def.id)) {
+      this.mountVisual = getMountVisual(def);
+      this.mountDefId = def.id;
+      this.mountRoot.add(this.mountVisual.group);
+      this.mountVisual.group.visible = false;
+    }
+    if (this.mountOn && !def) this.mountOn = false;
+  }
+
+  // ============================================================ SERVER-AUTHORITATIVE ASSETS (account mode)
+  private sendIntent(intent: any): Promise<any> {
+    if (!this.onAssetIntent || !this.onlineAssets) return Promise.resolve(null);
+    const p = this.intentChain.then(() => this.onAssetIntent!(intent));
+    this.intentChain = p.catch(() => null);
+    return p;
+  }
+  private fireIntent(intent: any): void {
+    if (!this.onlineAssets || !this.onAssetIntent) return;
+    void this.sendIntent(intent).then((res) => this.handleIntentResult(res));
+  }
+  private handleIntentResult(res: any): void {
+    if (!res) return;
+    if (res.save) this.applyServerAssets(res.save);
+    if (res.ok === false && res.message) this.ui?.toast(res.message, 'warn');
+  }
+  private syncCitadelState(): void {
+    const ev = activeEvent(new Date());
+    this.world.setCitadelState(this.save.citadels, ev ? { id: ev.id, name: ev.name, icon: ev.icon, palette: ev.palette } : null);
+  }
+  /** Called by the account layer when the server returns the authoritative assets for this hero. */
+  applyServerAssets(s: any): void {
+    if (!s) return;
+    const oldFashion = this.save.activeFashion, oldLine = this.save.lineId, oldTier = this.save.tier;
+    const keys = ['inventory', 'equipment', 'bank', 'coins', 'diamonds', 'pets', 'mounts', 'activePet', 'activeMount', 'mountActive', 'fashions', 'activeFashion', 'trial', 'itemAmpUntil', 'guildhouse', 'mail', 'quests', 'questExt', 'walletCents', 'guildId', 'guild', 'citadels', 'siege', 'role'];
+    for (const k of keys) if (s[k] !== undefined) (this.save as any)[k] = s[k];
+    if (s.trial) this.save.trial = { petId: null, fashionId: null, until: 0, ...s.trial };
+    if (oldFashion !== this.save.activeFashion) this.rebuildRig();
+    if (oldLine !== this.save.lineId || oldTier !== this.save.tier) this.rebuildRig();
+    if (s.xp !== undefined && Number.isFinite(Number(s.xp))) { this.save.xp = Math.max(0, Math.floor(Number(s.xp))); this.save.level = levelOf(this.save); }
+    if (s.lineId !== undefined) this.save.lineId = s.lineId;
+    if (s.tier !== undefined) this.save.tier = Number(s.tier) || 0;
+    if (s.rebirths !== undefined) this.save.rebirths = Number(s.rebirths) || 0;
+    if (s.attrPoints !== undefined) this.save.attrPoints = Number(s.attrPoints) || 0;
+    if (s.attrs) this.save.attrs = { ...this.save.attrs, ...s.attrs };
+    if (Array.isArray(s.clearedDungeons)) this.save.clearedDungeons = s.clearedDungeons;
+    if (Array.isArray(s.visitedTowns)) this.save.visitedTowns = s.visitedTowns;
+    this.syncLevel();
+    this.recomputeStats(true);
+    this.refreshPet(); this.refreshMount();
+    if (this.save.guildhouse?.owned && this.save.guildhouse.townId) this.world.setOwnedTown(this.save.guildhouse.townId);
+    if (s.citadels !== undefined) this.syncCitadelState();
+    this.applyTrialExpiry();
+    this.saveSoon(); this.ui?.panelDirty(); this.ui?.hudDirty();
+  }
+  /** Online forge: the server rolls the upgrade and owns the result. Falls back to the local roll when offline. */
+  async upgradeItemAuthoritative(uid: string, stoneTier: number): Promise<{ ok: boolean; success: boolean; message: string; chance: number; target: number; plus: number }> {
+    if (!this.onAssetIntent || !this.onlineAssets) return this.upgradeItem(uid, stoneTier);
+    const res = await this.sendIntent({ type: 'upgrade', uid, stoneTier });
+    if (!res) return this.upgradeItem(uid, stoneTier);
+    this.handleIntentResult(res);
+    if (res.result) {
+      if (res.result.ok) { this.recomputeStats(true); this.questEvent('upgrade', 'any', 1); this.saveSoon(); this.ui?.panelDirty(); }
+      return res.result;
+    }
+    return { ok: false, success: false, message: res.message ?? 'The forge could not complete that upgrade.', chance: 0, target: 0, plus: 0 };
+  }
+  private awardCoins(amount: number, reason: string): void {
+    if (amount <= 0) return;
+    this.setCoins(this.getCoins() + BigInt(Math.round(amount)));
+    this.fireIntent({ type: 'rewardCoins', amount: Math.round(amount), reason });
+  }
+
+  // ============================================================ TRIAL GIFTS (7-day borrowed pet + fashion)
+  trialDaysLeft(): number { return trialDaysLeft(this.save); }
+  trialExpired(): boolean { return trialExpired(this.save); }
+  hasPet(id: string): boolean { return this.save.pets.includes(id) || (!!this.save.trial?.petId && this.save.trial.petId === id && Date.now() < this.save.trial.until); }
+  hasFashion(id: string): boolean { return this.save.fashions.includes(id) || (!!this.save.trial?.fashionId && this.save.trial.fashionId === id && Date.now() < this.save.trial.until); }
+  private trialWasExpired = false;
+  private applyTrialExpiry(): void {
+    const t = this.save.trial; if (!t || !t.until) { this.trialWasExpired = false; return; }
+    if (Date.now() < t.until) { this.trialWasExpired = false; return; }
+    if (this.trialWasExpired) return;
+    this.trialWasExpired = true;
+    if (!t.petId && !t.fashionId) return;
+    if (t.petId && this.save.activePet === t.petId) { this.save.activePet = this.save.pets[0] ?? null; this.refreshPet(); }
+    if (t.fashionId && this.save.activeFashion === t.fashionId) { this.save.activeFashion = this.save.fashions[0] ?? null; this.rebuildRig(); }
+    this.ui?.toast('Your 7-day gift pet and fashion set have expired. Open your Hero sheet to renew them for Omega Coins or delete them.', 'warn');
+    this.saveSoon(); this.ui?.panelDirty();
+  }
+  renewTrial(kind: 'pet' | 'fashion'): { ok: boolean; message: string } {
+    const t = this.save.trial; const id = kind === 'pet' ? t.petId : t.fashionId;
+    if (!id) return { ok: false, message: 'There is no trial gift to renew.' };
+    if (Date.now() < t.until) { const d = this.trialDaysLeft(); return { ok: false, message: `This gift is still borrowed. You can renew it after it expires (${d} day${d === 1 ? '' : 's'} left).` }; }
+    const price = TRIAL_RENEW_PRICE[kind];
+    if (this.getCoins() < price) return { ok: false, message: `You need ${formatCoins(price)} Omega Coins to renew this ${kind === 'pet' ? 'pet' : 'fashion set'} permanently.` };
+    this.setCoins(this.getCoins() - price);
+    if (kind === 'pet') { if (!this.save.pets.includes(id)) this.save.pets.push(id); t.petId = null; this.save.activePet = id; this.refreshPet(); }
+    else { if (!this.save.fashions.includes(id)) this.save.fashions.push(id); t.fashionId = null; this.save.activeFashion = id; this.rebuildRig(); }
+    if (!t.petId && !t.fashionId) t.until = 0;
+    this.audio.play('success'); this.saveSoon(); this.ui?.panelDirty();
+    this.fireIntent({ type: 'trialRenew', kind });
+    return { ok: true, message: `Renewed for ${formatCoins(price)} Omega Coins. Your ${kind === 'pet' ? 'pet' : 'fashion set'} is now yours permanently.` };
+  }
+  deleteTrial(kind: 'pet' | 'fashion'): { ok: boolean; message: string } {
+    const t = this.save.trial; const id = kind === 'pet' ? t.petId : t.fashionId;
+    if (!id) return { ok: false, message: 'Nothing to delete.' };
+    if (Date.now() < t.until) { const d = this.trialDaysLeft(); return { ok: false, message: `This gift is still yours to borrow for ${d} more day${d === 1 ? '' : 's'}. You can delete it after it expires.` }; }
+    if (kind === 'pet') { t.petId = null; if (this.save.activePet === id) { this.save.activePet = this.save.pets[0] ?? null; this.refreshPet(); } }
+    else { t.fashionId = null; if (this.save.activeFashion === id) { this.save.activeFashion = this.save.fashions[0] ?? null; this.rebuildRig(); } }
+    if (!t.petId && !t.fashionId) t.until = 0;
+    this.saveSoon(); this.ui?.panelDirty(); this.audio.play('ui');
+    this.fireIntent({ type: 'trialDelete', kind });
+    return { ok: true, message: 'The expired gift was deleted.' };
+  }
+  markMailRead(id: string): void { const m = this.save.mail?.find((x) => x.id === id); if (m) { m.read = true; this.saveSoon(); this.ui?.panelDirty(); } }
+  deleteMail(id: string): void { if (!this.save.mail) return; this.save.mail = this.save.mail.filter((x) => x.id !== id); this.saveSoon(); this.ui?.panelDirty(); }
+  private mailSeq = 0;
+  sendPlayerMail(to: string, subject: string, body: string): { ok: boolean; message: string } {
+    const toName = to.trim(); const subj = subject.trim(); const text = body.trim();
+    if (toName.length < 2 || subj.length < 2 || text.length < 2) return { ok: false, message: 'Fill in the recipient, subject and message.' };
+    if (!this.save.mail) this.save.mail = [];
+    if (this.save.mail.length >= 40) this.save.mail.shift();
+    this.save.mail.unshift({ id: makeUid('mail') + (this.mailSeq++), from: `To: ${toName}`, subject: subj.slice(0, 80), body: text.slice(0, 600), ts: Date.now(), read: true });
+    this.saveSoon(); this.ui?.panelDirty();
+    return { ok: true, message: `Letter to ${toName} recorded in your mailbox. (Player-to-player mail delivery is not wired to the server yet.)` };
+  }
+
+  // ============================================================ SAVE
+  requestSave(): void { this.saveDirty = true; }
+  saveSoon(): void { this.saveDirty = true; this.ui?.hudDirty(); }
+  persist(): void {
+    if (!this.save || !this.started) return;
+    this.save.pos.x = this.pos.x; this.save.pos.y = this.pos.y; this.save.pos.z = this.pos.z; this.save.pos.yaw = this.yaw;
+    this.save.hp = Math.round(this.hp); this.save.mp = Math.round(this.mp);
+    this.save.xp = this.xp; this.save.level = this.level;
+    void saveGame(this.save);
+    this.saveDirty = false;
+  }
+  closeGame(): void { this.persist(); this.started = false; }
+
+  // ============================================================ JOBS / PROGRESSION
+  private syncLevel(): void {
+    this.level = levelOf(this.save); this.xp = this.save.xp;
+    const j = jobFor(this.save.lineId, this.save.tier); this.jobId = j.id;
+  }
+  private checkLevelFlags(): void {
+    this.syncLevel();
+    const gate = jobGate(this.save);
+    if (gate && !this.save.flags[`gate_note_${gate}`]) {
+      this.save.flags[`gate_note_${gate}`] = 1;
+      this.ui?.banner('Job Change Ready', 'Visit a Job Master in any town.');
+    }
+  }
+  gainXp(raw: number): void {
+    if (this.onlineAssets && this.onAssetIntent) { this.fireIntent({ type: 'gainXp', amount: Math.round(raw), reason: 'game' }); return; }
+    const res = addXpPure(this.save, raw);
+    this.xp = this.save.xp;
+    if (res.levelsGained > 0) {
+      this.level = res.newLevel;
+      this.stats = this.computeDerived();
+      this.hp = this.stats.maxHp; this.mp = this.stats.maxMp;
+      this.syncLevel();
+      this.audio.play('levelup');
+      this.effects.playSkill('heal', 'heal', this.pos.x, this.pos.y, this.pos.z, this.yaw, 0, 0, 0xffe08a, 0xffffff);
+      this.ui?.banner(`Level ${this.level}`, `+${res.levelsGained * 5} attribute points. Open Character (C) to spend them.`);
+      this.ui?.toast(`Level up! You are now level ${this.level}.`, 'good');
+      this.checkLevelFlags();
+      this.refreshQuests(false);
+      this.persist();
+    } else if (res.cappedAtGate) {
+      const gate = jobGate(this.save);
+      if (gate && !this.save.flags[`gate_cap_${gate}`]) {
+        this.save.flags[`gate_cap_${gate}`] = 1;
+        this.ui?.toast('XP is waiting at this level. Visit a Job Master to change job.', 'warn');
+      }
+    }
+    this.saveDirty = true;
+  }
+
+  private grantJobStarterGear(lineId: string): void {
+    const ids = [`reg_${lineId}_t0_v0_weapon`, `reg_${lineId}_t0_v0_chest`, `reg_${lineId}_t0_v0_boots`];
+    for (const id of ids) {
+      const base = this.content.items.get(id); if (!base) continue;
+      addItem(this.save, id, 1, this.content.items);
+      // Auto-equip from inventory if the new piece is better than the current one.
+      const inst = this.save.inventory.find((i) => i.baseId === id);
+      if (!inst) continue;
+      const slot = base.slot as Slot;
+      const cur = this.save.equipment[slot];
+      const curBase = cur ? this.content.items.get(cur.baseId) : null;
+      const curScore = curBase ? (curBase.stats.attack ?? 0) + (curBase.stats.defense ?? 0) * 2 + cur!.plus * 2 : -1;
+      const newScore = (base.stats.attack ?? 0) + (base.stats.defense ?? 0) * 2;
+      if (newScore > curScore) equipFromInventory(this.save, inst.uid, this.content.items);
+    }
+    this.fireIntent({ type: 'jobStarter', lineId });
+  }
+
+  private onJobChanged(event: 'chosen' | 'advanced' | 'ascended'): void {
+    this.syncLevel();
+    this.rebuildRig();
+    this.recomputeStats(false);
+    this.applyWeaponGlow();
+    this.audio.play('levelup');
+    this.effects.playSkill('aoe', 'goldWhirl', this.pos.x, this.pos.y, this.pos.z, this.yaw, 0, 5, this.rig.mats.glowHex, 0xffffff);
+    this.ui?.banner(this.currentJobName, event === 'chosen' ? 'Your first path is chosen.' : event === 'advanced' ? 'Your job has advanced.' : 'You reached your final form.');
+    this.ui?.toast(`Job changed to ${this.currentJobName}.`, 'good');
+    this.questEvent('job', String(this.save.tier), 1);
+    this.refreshQuests(false);
+    this.persist();
+  }
+  chooseJob(lineId: string): { ok: boolean; reason?: string } {
+    if (!this.atJobMaster) return { ok: false, reason: 'Speak to a Job Master in town.' };
+    const res = chooseJobPure(this.save, lineId);
+    if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot change job now.', 'bad'); return { ok: false, reason: res.reason }; }
+    this.grantJobStarterGear(lineId);
+    this.atJobMaster = false;
+    this.onJobChanged('chosen');
+    return { ok: true };
+  }
+  advanceJob(): { ok: boolean; reason?: string } {
+    if (!this.atJobMaster) return { ok: false, reason: 'Speak to a Job Master in town.' };
+    const res = advanceJobPure(this.save);
+    if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot advance job now.', 'bad'); return { ok: false, reason: res.reason }; }
+    this.atJobMaster = false;
+    this.onJobChanged(res.event === 'ascended' ? 'ascended' : 'advanced');
+    return { ok: true };
+  }
+  rebirth(): { ok: boolean; reason?: string } {
+    if (!this.atJobMaster) return { ok: false, reason: 'Visit a Job Master to rebirth.' };
+    const res = performRebirthPure(this.save);
+    if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot rebirth now.', 'bad'); return { ok: false, reason: res.reason }; }
+    this.atJobMaster = false;
+    this.syncLevel();
+    this.recomputeStats(false);
+    this.effects.playSkill('aoe', 'goldWhirl', this.pos.x, this.pos.y, this.pos.z, this.yaw, 0, 6, 0xffe08a, 0xbca8ff);
+    this.audio.play('levelup');
+    this.ui?.banner(`Rebirth ${res.rebirths}`, `Level 1 again. +${rebirthBonusPercent(res.rebirths ?? 1)}% power and +${Math.round((res.rebirths ?? 1) * 8)}% XP.`);
+    this.ui?.toast('You have been reborn. Your attributes were refunded.', 'good');
+    this.checkLevelFlags(); this.refreshQuests(false); this.persist();
+    return { ok: true };
+  }
+  openJobMaster(npcName: string): void { this.atJobMaster = true; this.jobNpcName = npcName; }
+  leaveJobMaster(): void { this.atJobMaster = false; }
+  allocateAttribute(key: keyof AttrBlock): boolean {
+    if (!allocateAttr(this.save, key)) return false;
+    this.recomputeStats(true);
+    this.saveSoon();
+    return true;
+  }
+  restatAttributes(): { ok: boolean; reason?: string } {
+    if (!this.atJobMaster) return { ok: false, reason: 'You can only restat at a Job Master during a Job Change or Rebirth.' };
+    const chk = canRestatNow(this.save);
+    if (!chk.allowed) { this.ui?.toast(chk.reason, 'warn'); return { ok: false, reason: chk.reason }; }
+    restatAttributes(this.save);
+    this.recomputeStats(true);
+    this.saveSoon();
+    this.ui?.toast('Attribute points refunded. Spend them before you leave the Job Master.', 'good');
+    return { ok: true };
+  }
+
+  // ============================================================ INVENTORY / EQUIPMENT / SERVICES
+  equip(uid: string, preferredSlot?: Slot): boolean {
+    const res = equipFromInventory(this.save, uid, this.content.items, preferredSlot);
+    if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot equip.', 'bad'); this.audio.play('error'); return false; }
+    this.recomputeStats(true); this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
+    this.fireIntent({ type: 'equip', uid, preferredSlot: preferredSlot ?? null });
+    return true;
+  }
+  unequip(slot: Slot): boolean {
+    const res = unequipToInventory(this.save, slot);
+    if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot unequip.', 'bad'); return false; }
+    this.recomputeStats(true); this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
+    this.fireIntent({ type: 'unequip', slot });
+    return true;
+  }
+  getCoins(): bigint { try { return BigInt(this.save.coins); } catch { return 0n; } }
+  setCoins(v: bigint): void { this.save.coins = (v < 0n ? 0n : v).toString(); }
+  getDiamonds(): bigint { try { return BigInt(this.save.diamonds); } catch { return 0n; } }
+  setDiamonds(v: bigint): void { this.save.diamonds = (v < 0n ? 0n : v).toString(); }
+  exchangeDiamonds(delta: number): { ok: boolean; message: string } {
+    if (delta === 0) return { ok: false, message: 'Nothing to exchange.' };
+    if (delta > 0) {
+      const n = BigInt(delta); const need = n * OMEGA_PER_DIAMOND;
+      if (this.getCoins() < need) return { ok: false, message: `You need ${formatCoins(need)} Omega Coins for ${delta} Crystal Diamond${delta > 1 ? 's' : ''}.` };
+      this.setCoins(this.getCoins() - need); this.setDiamonds(this.getDiamonds() + n);
+      this.audio.play('coin'); this.saveSoon(); this.ui?.panelDirty(); this.fireIntent({ type: 'exchange', delta });
+      return { ok: true, message: `Bought ${delta} Crystal Diamond for ${formatCoins(need)} Omega Coins.` };
+    }
+    const n = BigInt(-delta);
+    if (this.getDiamonds() < n) return { ok: false, message: `You need ${n} Crystal Diamond${n > 1n ? 's' : ''}.` };
+    this.setDiamonds(this.getDiamonds() - n); const gain = n * OMEGA_PER_DIAMOND; this.setCoins(this.getCoins() + gain);
+    this.audio.play('coin'); this.saveSoon(); this.ui?.panelDirty(); this.fireIntent({ type: 'exchange', delta });
+    return { ok: true, message: `Sold ${n} Crystal Diamond for ${formatCoins(gain)} Omega Coins.` };
+  }
+  /** Sales tax (0-7%) set by the guild that owns the citadel on the current continent. */
+  citadelTax(): number { const c = this.save.citadels?.[this.continentId]; return c ? Math.max(0, Math.min(7, Number(c.tax) || 0)) : 0; }
+  buyItem(baseId: string, qty = 1): { ok: boolean; message: string } {
+    const base = this.content.items.get(baseId); if (!base) return { ok: false, message: 'Unknown item.' };
+    const baseCost = BigInt(base.price) * BigInt(qty);
+    const taxPct = this.citadelTax();
+    const tax = (baseCost * BigInt(taxPct) + 99n) / 100n;
+    const cost = baseCost + tax;
+    if (this.getCoins() < cost) return { ok: false, message: taxPct > 0 ? `Not enough Omega Coins (price includes ${taxPct}% citadel tax).` : 'Not enough Omega Coins.' };
+    if (base.stack) {
+      const res = addToBag(this.save.inventory, baseId, qty, this.content.items, INVENTORY_SIZE);
+      if (res > 0) return { ok: false, message: 'Inventory is full.' };
+    } else {
+      if (this.save.inventory.length + qty > INVENTORY_SIZE) return { ok: false, message: 'Inventory is full.' };
+      for (let i = 0; i < qty; i++) addToBag(this.save.inventory, baseId, 1, this.content.items, INVENTORY_SIZE);
+    }
+    this.setCoins(this.getCoins() - cost); this.audio.play('coin'); this.saveSoon();
+    this.fireIntent({ type: 'buy', baseId, qty, continent: this.continentId });
+    return { ok: true, message: `Bought ${base.name}.${taxPct > 0 ? ` (${taxPct}% citadel tax: ${formatCoins(tax)} Omega Coins)` : ''}` };
+  }
+  sellItem(uid: string): { ok: boolean; message: string } {
+    const loc = findInstance(this.save, uid);
+    if (!loc || loc.where === 'equipped') return { ok: false, message: 'Unequip the item first.' };
+    const base = this.content.items.get(loc.inst.baseId); if (!base) return { ok: false, message: 'Unknown item.' };
+    if (base.id === 'scroll_item_amp') return { ok: false, message: 'The Scroll of Item Amp cannot be sold.' };
+    const value = BigInt(Math.max(1, Math.floor(base.price * 0.25))) * BigInt(loc.inst.count);
+    if (loc.where === 'inventory') removeByUid(this.save.inventory, uid, loc.inst.count); else removeByUid(this.save.bank, uid, loc.inst.count);
+    this.setCoins(this.getCoins() + value);
+    this.audio.play('coin'); this.saveSoon(); this.fireIntent({ type: 'sell', uid });
+    return { ok: true, message: `Sold ${base.name} for ${formatCoins(value)} Omega Coins.` };
+  }
+  depositItem(uid: string): boolean {
+    const idx = this.save.inventory.findIndex((i) => i.uid === uid); if (idx < 0) return false;
+    const inst = this.save.inventory[idx]; const base = this.content.items.get(inst.baseId); if (!base) return false;
+    const bagCopy: ItemInstance[] = []; const left = addToBag(bagCopy, inst.baseId, inst.count, this.content.items, 1);
+    if (left > 0) return false;
+    // Try merging/inserting into bank.
+    if (this.save.bank.length >= BANK_SIZE) { this.ui?.toast('Bank is full.', 'bad'); return false; }
+    this.save.inventory.splice(idx, 1);
+    if (base.stack && bagCopy[0] && bagCopy[0].count === inst.count) {
+      const existing = this.save.bank.find((i) => i.baseId === inst.baseId);
+      if (existing) existing.count += inst.count; else this.save.bank.push(inst);
+    } else this.save.bank.push(inst);
+    this.saveSoon(); this.ui?.panelDirty(); this.fireIntent({ type: 'deposit', uid }); return true;
+  }
+  withdrawItem(uid: string): boolean {
+    const idx = this.save.bank.findIndex((i) => i.uid === uid); if (idx < 0) return false;
+    const inst = this.save.bank[idx];
+    const bagCopy: ItemInstance[] = []; const left = addToBag(bagCopy, inst.baseId, inst.count, this.content.items, 1);
+    if (left > 0 || this.save.inventory.length >= INVENTORY_SIZE) { this.ui?.toast('Bag is full.', 'bad'); return false; }
+    this.save.bank.splice(idx, 1);
+    const base = this.content.items.get(inst.baseId);
+    const existing = base?.stack ? this.save.inventory.find((i) => i.baseId === inst.baseId) : null;
+    if (existing) existing.count += inst.count; else this.save.inventory.push(inst);
+    this.saveSoon(); this.ui?.panelDirty(); this.fireIntent({ type: 'withdraw', uid }); return true;
+  }
+  useItem(uid: string): { ok: boolean; message: string } {
+    const idx = this.save.inventory.findIndex((i) => i.uid === uid); if (idx < 0) return { ok: false, message: 'Item not found.' };
+    const inst = this.save.inventory[idx]; const base = this.content.items.get(inst.baseId); if (!base) return { ok: false, message: 'Unknown item.' };
+    if (base.kind !== 'consumable') return { ok: false, message: 'This item is not a consumable.' };
+    let msg = '';
+    if (inst.baseId === 'potion_health') { const heal = Math.round(this.stats.maxHp * 0.45); this.hp = Math.min(this.stats.maxHp, this.hp + heal); msg = `Recovered ${heal} health.`; this.audio.play('heal'); }
+    else if (inst.baseId === 'potion_mana') { const heal = Math.round(this.stats.maxMp * 0.45); this.mp = Math.min(this.stats.maxMp, this.mp + heal); msg = `Recovered ${heal} mana.`; this.audio.play('heal'); }
+    else if (inst.baseId === 'elixir_hero') { const h = Math.round(this.stats.maxHp * 0.6), m = Math.round(this.stats.maxMp * 0.6); this.hp = Math.min(this.stats.maxHp, this.hp + h); this.mp = Math.min(this.stats.maxMp, this.mp + m); msg = 'Hero\'s Elixir restored health and mana.'; this.audio.play('heal'); }
+    else if (inst.baseId === 'scroll_item_amp') {
+      if (this.ampActive()) return { ok: false, message: 'Scroll of Item Amp is already active. It cannot be stacked.' };
+      this.save.itemAmpUntil = Date.now() + ITEM_AMP_MS;
+      msg = 'Scroll of Item Amp active: +10% drop rate for 1 hour.'; this.audio.play('success'); this.ui?.flash(0xffd27a, 0.2);
+    } else if (inst.baseId === 'dungeon_key') {
+      if (this.dungeon) return { ok: false, message: 'You are already in a dungeon.' };
+      const list = this.content.dungeonsByContinent[this.continentId].filter((d) => !this.save.clearedDungeons.includes(d.id));
+      const target = list[0] ?? this.content.dungeonsByContinent[this.continentId][0];
+      if (!target) return { ok: false, message: 'No dungeon found.' };
+      this.teleport(target.pos.x, target.pos.z + 8, this.continentId); msg = `The sigil pulls you toward ${target.name}.`; this.audio.play('portal');
+    } else return { ok: false, message: 'Nothing happens.' };
+    removeByUid(this.save.inventory, uid, 1);
+    this.saveSoon(); this.ui?.panelDirty(); this.fireIntent({ type: 'use', uid });
+    return { ok: true, message: msg };
+  }
+
+  // ============================================================ UPGRADES
+  canUpgradeFor(uid: string, stoneTier: number): { plan: ReturnType<typeof planUpgrade>; base: ItemBase | null; inst: ItemInstance | null; hasStone: boolean; hasScroll: boolean; enoughCoins: boolean } {
+    const loc = findInstance(this.save, uid);
+    if (!loc) return { plan: planUpgrade(this.content.items.values().next().value as ItemBase, 0, 1), base: null, inst: null, hasStone: false, hasScroll: false, enoughCoins: false };
+    const base = this.content.items.get(loc.inst.baseId) ?? null;
+    if (!base || !base.slot || base.kind === 'consumable' || base.kind === 'stone_eq' || base.kind === 'stone_acc' || base.kind === 'scroll') {
+      return { plan: planUpgrade(this.content.items.values().next().value as ItemBase, 0, 1), base, inst: loc.inst, hasStone: false, hasScroll: false, enoughCoins: false };
+    }
+    const plan = planUpgrade(base, loc.inst.plus, stoneTier);
+    const hasStone = countCarried(this.save, plan.stoneId) >= 1;
+    const hasScroll = plan.scrollCount === 0 || (!!plan.scrollId && countCarried(this.save, plan.scrollId) >= plan.scrollCount);
+    const enoughCoins = this.getCoins() >= plan.fee;
+    return { plan, base, inst: loc.inst, hasStone, hasScroll, enoughCoins };
+  }
+  upgradeItem(uid: string, stoneTier: number): { ok: boolean; success: boolean; message: string; chance: number; target: number; plus: number } {
+    const info = this.canUpgradeFor(uid, stoneTier);
+    const { plan, base, inst } = info;
+    if (!base || !inst || !base.slot || base.kind === 'consumable' || base.kind === 'stone_eq' || base.kind === 'stone_acc' || base.kind === 'scroll') return { ok: false, success: false, message: 'This item cannot be upgraded.', chance: 0, target: inst?.plus ?? 0, plus: inst?.plus ?? 0 };
+    if (!plan.ok) return { ok: false, success: false, message: plan.reason ?? 'Cannot upgrade further.', chance: plan.chance, target: plan.target, plus: inst.plus };
+    if (inst.plus >= plan.max) return { ok: false, success: false, message: 'Already at maximum upgrade level.', chance: 0, target: plan.target, plus: inst.plus };
+    if (!info.hasStone) return { ok: false, success: false, message: `You need one ${plan.stoneId.startsWith('stone_eq') ? GEAR_STONES[plan.stoneTier - 1].name : ACC_STONES[plan.stoneTier - 1].name} in your bag.`, chance: plan.chance, target: plan.target, plus: inst.plus };
+    if (!info.hasScroll) return { ok: false, success: false, message: `You need one ${plan.scrollId === K_SCROLL ? 'K-Scroll' : 'V-Scroll'} in your bag.`, chance: plan.chance, target: plan.target, plus: inst.plus };
+    if (!info.enoughCoins) return { ok: false, success: false, message: `You need ${formatCoins(plan.fee)} Omega Coins.`, chance: plan.chance, target: plan.target, plus: inst.plus };
+    // Consume materials and fee on every attempt.
+    removeByBaseId(this.save.inventory, plan.stoneId, 1);
+    if (plan.scrollId && plan.scrollCount > 0) removeByBaseId(this.save.inventory, plan.scrollId, plan.scrollCount);
+    this.setCoins(this.getCoins() - plan.fee);
+    const success = Math.random() * 100 < plan.chance;
+    if (success) inst.plus = plan.target;
+    this.recomputeStats(true);
+    this.questEvent('upgrade', 'any', 1);
+    this.saveSoon(); this.ui?.panelDirty();
+    return {
+      ok: true, success, chance: plan.chance, target: plan.target, plus: inst.plus,
+      message: success ? `${base.name} is now +${inst.plus}.` : `The forge fails. ${base.name} stays at +${inst.plus}. Nothing broke.`
+    };
+  }
+
+  // ============================================================ PREMIUM / COSMETICS
+  setActivePet(id: string | null): boolean {
+    if (id !== null && (!findPet(id) || !this.hasPet(id))) { this.ui?.toast('You do not own that pet.', 'bad'); return false; }
+    this.save.activePet = id; this.refreshPet(); this.saveSoon(); this.ui?.panelDirty(); return true;
+  }
+  setActiveMount(id: string | null): boolean {
+    if (id !== null && (!findMount(id) || !this.save.mounts.includes(id))) { this.ui?.toast('You do not own that mount.', 'bad'); return false; }
+    this.save.activeMount = id; this.save.mountActive = false; this.mountOn = false; this.refreshMount(); this.saveSoon(); this.ui?.panelDirty(); return true;
+  }
+  toggleMount(): void {
+    const def = this.save.activeMount ? findMount(this.save.activeMount) : undefined;
+    if (!def || !this.save.mounts.includes(def.id)) { this.ui?.toast('You do not have an active mount. Open the Premium Shop (P) to get one.', 'warn'); return; }
+    if (this.arena) { this.ui?.toast('You cannot ride a mount in the arena.', 'warn'); return; }
+    if (!this.mountOn && this.dungeon) { this.ui?.toast('You cannot ride a mount inside a dungeon.', 'warn'); return; }
+    this.mountOn = !this.mountOn; this.save.mountActive = this.mountOn;
+    this.audio.play('mount');
+    this.ui?.toast(this.mountOn ? `${def.name} answers your call. Ride at ${MOUNT_SPEED_MPH} mph (${(MOUNT_SPEED_MPS * 3.6).toFixed(1)} km/h).` : `${def.name} rests.`, 'info');
+    this.saveSoon();
+  }
+  setActiveFashion(id: string | null): boolean {
+    if (id !== null && (!findFashion(id) || !this.hasFashion(id))) { this.ui?.toast('You do not own that fashion set.', 'bad'); return false; }
+    this.save.activeFashion = id; this.rebuildRig(); this.recomputeStats(true); this.saveSoon(); this.ui?.panelDirty(); return true;
+  }
+  grantPremium(kind: 'pet' | 'mount' | 'fashion' | 'boost', id: string, cid: string | null = null): void {
+    if (this.onlineAssets && this.onAssetIntent) {
+      const useCid = cid ?? this.premiumCid;
+      void this.sendIntent({ type: 'premiumGrant', kind, id, cid: useCid ?? '' }).then((res) => {
+        if (res && res.ok) {
+          this.handleIntentResult(res);
+          this.audio.play('success');
+          if (res.message) this.ui?.toast(res.message, 'good');
+        } else if (res) this.ui?.toast(res.message || 'Premium delivery failed.', 'bad');
+      });
+      return;
+    }
+    import('../systems/inventory').then(({ grantPremium }) => {
+      const res = grantPremium(this.save, kind, id, this.content.items);
+      if (kind === 'pet' && this.save.trial.petId === id) this.save.trial.petId = null;
+      if (kind === 'fashion' && this.save.trial.fashionId === id) this.save.trial.fashionId = null;
+      this.ui?.toast(res.message, res.ok ? 'good' : 'bad');
+      if (kind === 'pet') this.refreshPet();
+      if (kind === 'mount') this.refreshMount();
+      if (kind === 'fashion' && res.ok) this.rebuildRig();
+      this.audio.play(res.ok ? 'success' : 'error');
+      this.saveSoon();
+    });
+  }
+
+  // ============================================================ WORLD / SPAWNING
+  private clearOpenMobs(): void {
+    for (const m of this.openMobs) m.group.removeFromParent();
+    this.openMobs.length = 0; this.activeBosses.clear();
+  }
+  private clearDrops(): void { for (const d of this.openDrops) d.group.removeFromParent(); this.openDrops.length = 0; }
+
+  private spawnWorldBosses(): void {
+    const now = Date.now();
+    for (const def of this.content.worldBossesByContinent[this.continentId]) {
+      const key = `wb_${def.id}_respawn`;
+      if (this.save.flags[key] && now < this.save.flags[key]) continue;
+      const y = worldHeight(def.spawn.x, def.spawn.z);
+      const mob = this.createCreatureMob(def.id, def.name, def.level, def.hp, def.atk, Math.round(xpRewardForLevel(def.level) * 14), def.scale, def.body, def.parts, def.palette, def.abilities, def.loot, 'worldboss', { kind: 'worldboss', def });
+      mob.x = def.spawn.x; mob.y = y; mob.z = def.spawn.z; mob.homeX = mob.x; mob.homeZ = mob.z;
+      this.openMobs.push(mob); this.activeBosses.set(def.id, mob);
+      mob.group.position.set(mob.x, mob.y, mob.z);
+    }
+  }
+
+  private createCreatureMob(defId: string, name: string, level: number, hp: number, atk: number, xp: number, scale: number, body: string, parts: string[], palette: number[], abilities: MobAbility[], drops: { baseId: string; chance: number; count?: number }[], kind: Mob['kind'], special?: Mob['special']): Mob {
+    const tpl = getMonsterTemplate(`${body}|${parts.slice().sort().join(',')}|${palette.join(',')}|${bits(scale)}`, { body, parts, palette, scale });
+    const refs = cloneCreature(tpl);
+    const group = refs.group;
+    const m: Mob = {
+      uid: makeUid('mob'), kind, defId, name, level, hp, maxHp: hp, atk, def: 2 + level * 0.55, xp, radius: 1.2 * scale,
+      group, refs, rig: null, x: 0, y: 0, z: 0, homeX: 0, homeZ: 0, yaw: 0, dead: false, aggro: false, state: 'idle',
+      attackCd: 0.6, abilityCd: abilities.map((a) => 1.5 + Math.random() * a.cd), abilities, drops, special,
+      attackAnim: -1, castAnim: -1, aiTimer: Math.random() * 0.3, stagger: this.openMobs.length + (this.hostiles?.length ?? 0), wanderT: Math.random() * 5, wanderA: 0, deathT: 0, hitT: 0, damageDealt: 0, phase: 1, enraged: false, sizeScale: scale
+    };
+    if (kind === 'worldboss') { m.radius = 2.4 * scale; m.xp = xp; }
+    return m;
+  }
+  private createMonsterMob(def: MonsterDef, levelOverride?: number, hpMult = 1, atkMult = 1): Mob {
+    const level = levelOverride ?? def.level;
+    const scale = levelOverride ? def.scale * (1 + def.scale * 0.08) : def.scale;
+    const drops = def.drops.map((d) => ({ baseId: d.baseId, chance: d.chance }));
+    const m = this.createCreatureMob(def.id, def.name, level, Math.round(def.hp * hpMult), Math.round(def.atk * atkMult), def.xp, scale, def.body, def.parts, def.palette, def.abilities, drops, 'monster');
+    m.def = (levelOverride ? (level / def.level) : 1) * def.def; void m.def;
+    return m;
+  }
+  private spawnInitialMonsters(): void {
+    this.spawnTimer = 0.2;
+    for (let i = 0; i < 9; i++) this.spawnOneMonster(true);
+  }
+  private pickSpawnPoint(minR: number, maxR: number): { x: number; z: number; y: number } | null {
+    for (let tries = 0; tries < 18; tries++) {
+      const a = Math.random() * Math.PI * 2, r = minR + Math.random() * (maxR - minR);
+      const x = clamp(this.pos.x + Math.cos(a) * r, -5950, 5950), z = clamp(this.pos.z + Math.sin(a) * r, -7450, 7450);
+      if (continentAt(x, z) !== this.continentId) continue;
+      let nearTown = false;
+      for (const t of TOWN_FLATS) { const dx = x - t.x, dz = z - t.z; if (dx * dx + dz * dz < 95 * 95) { nearTown = true; break; } }
+      if (nearTown) continue;
+      const y = worldHeight(x, z);
+      if (y < 3 || slopeAt(x, z) > 0.55) continue;
+      return { x, y, z };
+    }
+    return null;
+  }
+  private spawnOneMonster(initial = false): void {
+    const list = this.content.monstersByContinent[this.continentId];
+    if (!list || list.length === 0) return;
+    // Prefer monsters near the player's level.
+    const near = list.filter((d) => Math.abs(d.level - this.level) <= Math.max(6, this.level * 0.08));
+    const pool = near.length >= 3 ? near : list;
+    const def = pool[Math.floor(Math.random() * pool.length)];
+    const pt = this.pickSpawnPoint(initial ? 16 : 26, initial ? 36 : 52);
+    if (!pt) return;
+    // Avoid spawning inside a world boss.
+    for (const [, b] of this.activeBosses) { if (!b.dead && (b.x - pt.x) ** 2 + (b.z - pt.z) ** 2 < 150) return; }
+    const mob = this.createMonsterMob(def);
+    mob.x = pt.x; mob.y = pt.y; mob.z = pt.z; mob.homeX = pt.x; mob.homeZ = pt.z; mob.yaw = Math.random() * 6.28;
+    mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
+    this.openMobs.push(mob); this.mobRoot.add(mob.group);
+    // Template scale already sits on the cloned root; keep sizeScale for hit reactions.
+    if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
+  }
+
+  // ============================================================ MOB MANAGEMENT / DAMAGE
+  private activeMobList(): Mob[] {
+    if (this.arena) return [this.arena.bot];
+    return this.dungeon ? this.hostiles : this.openMobs;
+  }
+  nearestHostile(x: number, z: number, maxDist: number, aliveOnly = true): Mob | null {
+    const list = this.activeMobList();
+    let best: Mob | null = null, bd = maxDist * maxDist;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]; if (m.dead || (aliveOnly && m.hp <= 0)) continue;
+      const dx = m.x - x, dz = m.z - z; const d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = m; }
+    }
+    return best;
+  }
+
+  private damageMob(mob: Mob, amount: number, crit: boolean, color = '#fff0c0', source: 'player' | 'pet' = 'player'): void {
+    if (mob.dead) return;
+    const dmg = Math.max(1, Math.round(amount));
+    if (mob.kind === 'arena' && this.arena) {
+      if (this.arena.pvp) {
+        this.onNetworkSend?.({ t: 'arena:hit', target: this.arena.foeToken, dmg, crit });
+      }
+    }
+    if (mob.kind === 'arena') { this.arena!.bot.hp = Math.max(0, this.arena!.bot.hp - dmg); }
+    else mob.hp -= dmg;
+    mob.damageDealt += source === 'player' ? dmg : 0;
+    mob.hitT = 0.18;
+    if (!mob.aggro) mob.aggro = true;
+    this.effects.damageNumber(mob.x + (Math.random() - 0.5) * 0.8, mob.y + (mob.refs?.height ?? 2.4) * mob.sizeScale + (mob.kind === 'worldboss' ? 3 : 0.8), mob.z, String(dmg), crit ? '#ffe27a' : color, crit);
+    if (crit) this.audio.play('crit'); else if (Math.random() < 0.5) this.audio.play('hit');
+    this.lastCombatT = this.time;
+    // Multiplayer: tell server about damage to shared world bosses.
+    if (mob.kind === 'worldboss' && this.networkConnected) {
+      this.onNetworkSend?.({ t: 'boss:damage', bossId: mob.defId, dmg, maxHp: mob.maxHp, continent: this.continentId });
+    }
+    // Party run: share dungeon boss HP with the other real party members.
+    if (this.party && this.dungeon && mob === this.dungeon.boss && this.networkConnected) {
+      if (this.time - this.bossSyncT > 0.2) { this.bossSyncT = this.time; this.onNetworkSend?.({ t: 'party:boss', hp: Math.max(0, Math.round(mob.hp)), maxHp: Math.round(mob.maxHp) }); }
+    }
+    if (mob.hp <= 0) this.killMob(mob);
+  }
+
+  private killMob(mob: Mob): void {
+    if (mob.dead) return;
+    mob.dead = true; mob.hp = 0; mob.aggro = false; mob.deathT = 1.0;
+    this.lastCombatT = this.time;
+    if (mob.kind === 'arena') { if (!this.arena?.pvp) this.finishArena(true); return; }
+    // XP and loot.
+    if (mob.xp > 0) this.gainXp(mob.xp);
+    this.questEvent('kill', mob.defId, 1);
+    const coinGain = Math.round(6 + mob.level * 2.2 + Math.random() * mob.level * 2);
+    this.partyShareXp(mob.xp);
+    if (mob.kind === 'dungeonboss' && mob.special?.kind === 'dungeon') {
+      const dd = mob.special.def;
+      const first = !this.save.clearedDungeons.includes(dd.id);
+      if (first) this.save.clearedDungeons.push(dd.id);
+      const coins = dd.coins * (first ? 2 : 1);
+      this.awardCoins(coins, 'dungeon');
+      if (this.dungeon) { this.dungeon.cleared = true; this.dungeon.firstClear = first; }
+      this.gainXp(Math.round(dd.xp * (first ? 1.5 : 1)));
+      this.partyShareXp(Math.round(dd.xp * (first ? 1.5 : 1)));
+      this.questEvent('dungeon', dd.id, 1);
+      if (this.party) this.onNetworkSend?.({ t: 'party:bossDead' });
+      // Set gear: one guaranteed piece from the boss's two sets, plus a rare bonus roll at the rare-drop chance.
+      const sid = Math.random() < 0.5 ? dd.setIds[0] : dd.setIds[1];
+      const set = this.content.sets.get(sid);
+      if (set) {
+        const piece = set.pieces[Math.floor(Math.random() * set.pieces.length)];
+        this.spawnDrop(piece, 1, mob.x + 1.3, mob.y, mob.z + 0.5, true);
+      }
+      if (Math.random() < this.rareChance()) {
+        const sid2 = Math.random() < 0.5 ? dd.setIds[0] : dd.setIds[1];
+        const set2 = this.content.sets.get(sid2);
+        if (set2) this.spawnDrop(set2.pieces[Math.floor(Math.random() * set2.pieces.length)], 1, mob.x - 1.3, mob.y, mob.z + 0.5, true);
+        else this.spawnDrop(this.randomRareItem(mob.level), 1, mob.x - 1.3, mob.y, mob.z + 0.5, true);
+      }
+      const tier = dd.level < 50 ? 2 : dd.level < 100 ? 3 : 4;
+      if (Math.random() < 0.5) this.spawnDrop(Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`, 1, mob.x, mob.y, mob.z - 1.2, true);
+      this.ui?.toast(`${dd.boss.name} is defeated! ${first ? 'First clear bonus!' : ''}`, 'good');
+      this.ui?.banner('Dungeon Cleared', `${dd.name} · ${dd.boss.name} has fallen.`);
+    } else if (mob.kind === 'worldboss' && mob.special?.kind === 'worldboss') {
+      const wb = mob.special.def;
+      this.save.bossKills++;
+      this.save.flags[`wb_${wb.id}_respawn`] = Date.now() + wb.respawn * 1000;
+      this.awardCoins(coinGain * 8, 'boss');
+      for (const l of wb.loot) {
+        if (l.baseId === 'coins') continue;
+        const chance = l.baseId.startsWith('acc_') || l.baseId.startsWith('scroll') ? Math.max(l.chance, this.rareChance()) : l.chance;
+        if (Math.random() < chance) this.spawnDrop(l.baseId, l.count ?? 1, mob.x + (Math.random() - 0.5) * 3, mob.y, mob.z + (Math.random() - 0.5) * 3, true);
+      }
+      if (Math.random() < this.rareChance()) this.spawnDrop(this.randomRareItem(wb.level), 1, mob.x, mob.y, mob.z + 1.5, true);
+      this.questEvent('boss', wb.id, 1);
+      this.ui?.banner('World Boss Defeated', `${wb.name} falls in ${CONTINENTS[wb.continent].name}.`);
+      this.ui?.toast(`${wb.name} drops rare loot!`, 'good');
+    } else {
+      this.awardCoins(coinGain, 'kill');
+      for (const d of mob.drops) if (Math.random() < d.chance) this.spawnDrop(d.baseId, 1, mob.x + (Math.random() - 0.5) * 2, mob.y, mob.z + (Math.random() - 0.5) * 2, false);
+      // Base rare drop roll: 10% (20% while Scroll of Item Amp is active).
+      if (Math.random() < this.rareChance()) this.spawnDrop(this.randomRareItem(mob.level), 1, mob.x, mob.y, mob.z, false);
+      else if (Math.random() < 0.3) this.spawnDrop('potion_health', 1, mob.x, mob.y, mob.z, false);
+    }
+    this.saveSoon();
+  }
+  private randomRareItem(level: number): string {
+    const tier = level < 35 ? 1 : level < 75 ? 2 : level < 120 ? 3 : 4;
+    const r = Math.random();
+    if (r < 0.45) return Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`;
+    if (r < 0.65) return K_SCROLL;
+    if (r < 0.8) return V_SCROLL;
+    if (r < 0.9) return 'elixir_hero';
+    const ti = Math.min(3, tier - 1);
+    const accSlot = ['acc_amulet', 'acc_earring', 'acc_bracelet', 'acc_ring'][Math.floor(Math.random() * 4)];
+    return `${accSlot}_t${ti}_v0`;
+  }
+
+  private mobAbilityDamage(mob: Mob, pct: number, abilityName: string): void {
+    const defBuff = this.buffs.reduce((a, b) => a + (b.stat === 'defense' ? b.pct : 0), 0);
+    let dmg = monsterDamage(mob.atk * (mob.enraged ? 1.3 : 1), pct, this.stats.defense, this.level);
+    dmg = Math.max(1, Math.round(dmg * (1 - Math.min(0.65, defBuff))));
+    this.damagePlayer(dmg, `${mob.name} uses ${abilityName}`);
+  }
+  damagePlayer(dmg: number, _source: string): void {
+    if (this.arena?.over) return;
+    if (this.shieldAbsorb > 0) {
+      const absorbed = Math.min(this.shieldAbsorb, dmg); this.shieldAbsorb -= absorbed; dmg -= absorbed;
+      if (absorbed > 0) this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, `absorbed ${Math.round(absorbed)}`, '#9ad8ff', false);
+    }
+    if (dmg <= 0) return;
+    this.hp = Math.max(0, this.hp - dmg);
+    this.lastCombatT = this.time;
+    this.effects.damageNumber(this.pos.x, this.pos.y + 2.5, this.pos.z, `-${Math.round(dmg)}`, '#ff7070', false);
+    this.audio.play('hit');
+    this.ui?.flash(0xff2a2a, Math.min(0.28, 0.08 + dmg / Math.max(1, this.stats.maxHp) * 0.6));
+    if (this.hp <= 0) this.onPlayerDeath();
+  }
+  private onPlayerDeath(): void {
+    if (this.arena) { this.finishArena(false); return; }
+    if (this.dungeon) { this.exitDungeon(true); }
+    // Respawn at the nearest visited town (or Hearthvale).
+    const town = this.content.towns.reduce((best, t) => {
+      const d = (t.x - this.pos.x) ** 2 + (t.z - this.pos.z) ** 2;
+      return d < best.d ? { t, d } : best;
+    }, { t: this.content.towns[0], d: Infinity }).t;
+    this.teleport(town.x + 8, town.z + 12, town.continent);
+    this.hp = Math.round(this.stats.maxHp * 0.6); this.mp = Math.round(this.stats.maxMp * 0.6); this.shieldAbsorb = 0;
+    this.ui?.banner('You Have Fallen', `You wake in ${town.name}.`);
+    this.ui?.flash(0x000000, 0.55);
+    this.persist();
+  }
+  teleport(x: number, z: number, continent: number): void {
+    const cont = continent !== undefined ? continent : continentAt(x, z);
+    if (this.dungeon) this.exitDungeon(true);
+    if (this.arena) this.exitArena(true);
+    this.pos.set(x, worldHeight(x, z), z); this.camYaw = this.yaw; this.netTp = true;
+    if (cont !== this.continentId) this.switchContinent(cont, true);
+    this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.rig.root.position.copy(this.pos);
+    this.camera.position.set(this.pos.x - Math.sin(this.camYaw) * this.camDist, this.pos.y + 4, this.pos.z - Math.cos(this.camYaw) * this.camDist);
+    this.refreshPet();
+    this.persist();
+  }
+
+  // ============================================================ LOOT DROPS + PET PICKUP
+  private spawnDrop(baseId: string, count: number, x: number, y: number, z: number, directToPlayer = false): void {
+    if (!this.content.items.has(baseId)) return;
+    const drop: DropEntity = { group: new THREE.Group(), baseId, count, x, y, z, t: 0, pulling: false, vx: (Math.random() - 0.5) * 2.2, vy: 3.2 + Math.random(), vz: (Math.random() - 0.5) * 2.2, size: 0.34 };
+    this.buildDropVisual(drop);
+    drop.group.position.set(x, y + 0.6, z);
+    this.lootRoot.add(drop.group);
+    if (this.dungeon) this.hostileDrops().push(drop); else this.openDrops.push(drop);
+    if (directToPlayer) { drop.vx *= 0.3; drop.vz *= 0.3; drop.vy = 2; }
+  }
+  private dungeonDrops: DropEntity[] = [];
+  private hostileDrops(): DropEntity[] { return this.dungeonDrops; }
+  private buildDropVisual(drop: DropEntity): void {
+    const base = this.content.items.get(drop.baseId)!;
+    const col = new THREE.Color(RARITY_COLORS[base.rarity] ?? '#c9d2dc').getHex();
+    const kind = base.kind;
+    const geo = kind === 'weapon' ? new THREE.BoxGeometry(0.12, 0.9, 0.12) : kind === 'armor' ? new THREE.OctahedronGeometry(0.34, 0) : kind === 'stone_eq' || kind === 'stone_acc' ? new THREE.IcosahedronGeometry(0.24, 0) : kind === 'scroll' ? new THREE.BoxGeometry(0.3, 0.4, 0.08) : new THREE.OctahedronGeometry(0.26, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: base.rarity === 'common' ? 0.4 : 1.4, metalness: 0.6, roughness: 0.25 });
+    const mesh = new THREE.Mesh(geo, mat); mesh.position.y = 0.6; drop.group.add(mesh);
+    const beamGeo = new THREE.CylinderGeometry(0.05, 0.42, 3.6, 8, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: base.rarity === 'common' ? 0.18 : 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const beam = new THREE.Mesh(beamGeo, beamMat); beam.position.y = 1.8; drop.group.add(beam);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color: col, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+    s.scale.set(2.2, 2.2, 1); s.position.y = 0.7; drop.group.add(s); (drop as any).sprite = s;
+  }
+  private collectDrop(drop: DropEntity): void {
+    if ((drop as any).collected) return;
+    (drop as any).collected = true;
+    const base = this.content.items.get(drop.baseId);
+    if (!base) { drop.group.removeFromParent(); return; }
+    // Party run: each drop goes to one real party member in turn (server-validated loot claim on their side).
+    if (this.party && this.networkConnected) {
+      const real = this.party.members.filter((m) => !m.ai);
+      if (real.length > 1) {
+        const recip = real[this.partyDrops++ % real.length];
+        if (recip.token !== this.localToken) {
+          this.onNetworkSend?.({ t: 'party:loot', baseId: drop.baseId, count: drop.count, to: recip.token });
+          drop.group.removeFromParent();
+          this.ui?.toast(`${base.name} goes to ${recip.name} (party loot).`, 'info');
+          return;
+        }
+      }
+    }
+    const res = addItem(this.save, drop.baseId, drop.count, this.content.items);
+    if (res.bankLeft > 0) { this.ui?.toast('Bag and bank are full! Loot could not be collected.', 'bad'); }
+    const name = `${base.name}${drop.count > 1 ? ' ×' + drop.count : ''}`;
+    if (!res.bankLeft) {
+      this.ui?.lootToast(name, base.rarity);
+      this.audio.play(base.kind === 'consumable' ? 'pickup' : 'coin');
+      this.fireIntent({ type: 'loot', baseId: drop.baseId, count: drop.count });
+    }
+    drop.group.removeFromParent();
+    this.saveSoon();
+  }
+
+  // ============================================================ QUESTS
+  refreshQuests(announce = true): void {
+    this.syncLevel();
+    const active = this.save.quests.active;
+    for (const q of this.content.quests) {
+      if (this.save.quests.completed.includes(q.id) || q.id in active) continue;
+      if (q.minLevel > this.level) continue;
+      if (q.id === 'q_upgrade_1' && this.level < 3) continue;
+      active[q.id] = 0;
+      if (announce) this.ui?.log(`New quest: ${q.title}`, 'quest');
+    }
+  }
+  questEvent(kind: QuestDef['kind'], target: string, amount: number): void {
+    if (this.onlineAssets && this.onAssetIntent) { this.fireIntent({ type: 'questEvent', event: kind, target, amount: Math.max(1, Math.min(10, Math.round(amount))) }); return; }
+    const active = this.save.quests.active;
+    let changed = false;
+    for (const q of this.content.quests) {
+      if (!(q.id in active)) continue;
+      if (q.kind !== kind) continue;
+      if (q.target !== 'any' && q.target !== target) continue;
+      const cur = active[q.id] ?? 0;
+      if (cur >= q.count) continue;
+      active[q.id] = Math.min(q.count, cur + amount);
+      changed = true;
+      if (active[q.id] >= q.count) this.completeQuest(q);
+    }
+    if (changed) this.ui?.hudDirty();
+  }
+  private completeQuest(q: QuestDef): void {
+    delete this.save.quests.active[q.id];
+    if (!this.save.quests.completed.includes(q.id)) this.save.quests.completed.push(q.id);
+    this.awardCoins(q.coins, 'quest');
+    if (q.xp > 0) this.gainXp(q.xp);
+    let itemMsg = '';
+    for (const iid of [q.item, q.item2]) {
+      if (!iid) continue;
+      const base = this.content.items.get(iid); if (!base) continue;
+      const res = addItem(this.save, iid, 1, this.content.items);
+      itemMsg += ` + ${base.name}`;
+      if (res.bankLeft <= 0) this.fireIntent({ type: 'loot', baseId: iid, count: 1 });
+      if (res.bankLeft > 0) this.ui?.toast(`Bag and bank full: ${base.name} could not be added.`, 'bad');
+    }
+    this.ui?.toast(`Quest complete: ${q.title}. +${formatCoins(BigInt(q.coins))} Omega Coins${itemMsg}`, 'good');
+    this.ui?.log(`Quest complete: ${q.title}`, 'quest');
+    if (q.xp > 0) this.audio.play('success');
+    this.saveSoon();
+  }
+  getActiveQuests(): { def: QuestDef; progress: number }[] {
+    const out: { def: QuestDef; progress: number }[] = [];
+    for (const [id, prog] of Object.entries(this.save.quests.active)) {
+      const def = this.content.questsById.get(id); if (def) out.push({ def, progress: prog });
+    }
+    out.sort((a, b) => a.def.minLevel - b.def.minLevel);
+    return out.slice(0, 3);
+  }
+  private checkVisits(): void {
+    for (const l of this.content.landmarks) {
+      if (l.continent !== this.continentId) continue;
+      const dx = l.x - this.pos.x, dz = l.z - this.pos.z;
+      if (dx * dx + dz * dz < 45 * 45) this.questEvent('visit', l.id, 1);
+    }
+    // Town discovery + quest visits (landmarks are separate).
+    for (const t of this.content.towns) {
+      if (t.continent !== this.continentId) continue;
+      const dx = t.x - this.pos.x, dz = t.z - this.pos.z;
+      if (dx * dx + dz * dz < 46 * 46) {
+        if (!this.save.visitedTowns.includes(t.id)) {
+          this.save.visitedTowns.push(t.id);
+          this.ui?.toast(`Discovered ${t.name}.`, 'good');
+          this.saveSoon(); this.ui?.hudDirty();
+        }
+      }
+    }
+  }
+
+  // ============================================================ DUNGEONS
+  enterDungeon(def: DungeonDef): void {
+    if (this.dungeon) return;
+    if (this.arena) this.exitArena(true);
+    this.mountOn = false;
+    const rt = createDungeon(def, this.renderer.quality);
+    this.dungeon = { rt, boss: null, cleared: false, exitUsed: false, firstClear: !this.save.clearedDungeons.includes(def.id) };
+    this.clearOpenMobs();
+    for (const d of this.openDrops) d.group.removeFromParent(); this.openDrops.length = 0;
+    this.dungeonDrops.length = 0;
+    this.hostiles = [];
+    this.addPlayerRootsToScene();
+    this.pos.set(rt.playerStart.x, 0, rt.playerStart.z); this.yaw = rt.playerStart.yaw; this.camYaw = this.yaw;
+    this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw;
+    // Spawn packs.
+    const pool = def.enemyIds.map((id) => this.content.monstersById.get(id)).filter((m): m is MonsterDef => !!m);
+    let pi = 0;
+    for (const sp of rt.spawnPoints) {
+      const md = pool[pi % pool.length]; pi++;
+      if (!md) continue;
+      const mob = this.createMonsterMob(md, def.level, 1.45, 1.05);
+      mob.x = sp.x; mob.y = 0; mob.z = sp.z; mob.homeX = sp.x; mob.homeZ = sp.z; mob.yaw = 0;
+      mob.group.position.set(mob.x, 0, mob.z);
+      this.hostiles.push(mob); this.mobRoot.add(mob.group);
+      if (this.hostiles.length >= 8) break;
+    }
+    // Boss.
+    const b = def.boss;
+    const boss = this.createCreatureMob(`boss_${def.id}`, b.name, def.level, b.hp, b.atk, 0, b.scale, b.body, b.parts, b.palette, b.abilities, [], 'dungeonboss', { kind: 'dungeon', def });
+    boss.x = rt.bossPos.x; boss.y = 0; boss.z = rt.bossPos.z; boss.homeX = boss.x; boss.homeZ = boss.z; boss.yaw = 0;
+    boss.group.position.set(boss.x, 0, boss.z);
+    boss.radius = 2.2 * b.scale;
+    this.hostiles.push(boss); this.mobRoot.add(boss.group);
+    this.dungeon.boss = boss;
+    this.effects.reset();
+    this.partyDrops = 0; this.spawnPartyAllies();
+    this.audio.play('portal');
+    this.ui?.banner(def.name, `${def.theme} · Level ${def.level} · Boss: ${b.name}`);
+    this.ui?.toast(`Entered ${def.name}. Defeat the boss to claim set gear.`, 'info');
+    this.camera.position.set(this.pos.x, 6, this.pos.z + 10);
+    this.persist();
+  }
+  exitDungeon(silent = false): void {
+    if (!this.dungeon) return;
+    if (this.party) { this.onNetworkSend?.({ t: 'party:done' }); this.clearParty(); }
+    const d = this.dungeon;
+    d.rt.dispose();
+    for (const m of this.hostiles) m.group.removeFromParent();
+    this.hostiles = [];
+    for (const dr of this.dungeonDrops) { dr.group.removeFromParent(); }
+    this.dungeonDrops.length = 0;
+    this.dungeon = null;
+    this.effects.reset();
+    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
+    this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    // Return to the entrance in the open world.
+    this.pos.set(d.rt.def.pos.x, worldHeight(d.rt.def.pos.x, d.rt.def.pos.z + 9), d.rt.def.pos.z + 9); this.camYaw = this.yaw;
+    this.rig.root.position.copy(this.pos);
+    this.spawnInitialMonsters();
+    this.camera.position.set(this.pos.x - Math.sin(this.camYaw) * this.camDist, this.pos.y + 5, this.pos.z - Math.cos(this.camYaw) * this.camDist);
+    if (!silent) this.ui?.toast('You leave the dungeon.', 'info');
+    this.persist();
+  }
+
+  // ============================================================ ARENA (AI duel; PvP hooks use the same scene)
+  private buildArenaScene(): { scene: THREE.Scene; root: THREE.Group; dispose: () => void } {
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b2440); scene.fog = new THREE.FogExp2(0x1b2440, 0.012);
+    const root = new THREE.Group(); scene.add(root);
+    const hemi = new THREE.HemisphereLight(0xa8c8ff, 0x2a2632, 1.0); scene.add(hemi);
+    const sun = new THREE.DirectionalLight(0xfff0d8, 2.8); sun.position.set(20, 34, 14); sun.castShadow = true; sun.shadow.mapSize.set(1024, 1024); sun.shadow.camera.left = -30; sun.shadow.camera.right = 30; sun.shadow.camera.top = 30; sun.shadow.camera.bottom = -30; scene.add(sun);
+    const geos: THREE.BufferGeometry[] = []; const mats: THREE.Material[] = [];
+    const floorG = new THREE.CylinderGeometry(24, 25, 1.2, 48); geos.push(floorG);
+    const floorM = new THREE.MeshStandardMaterial({ color: 0x6a6e7a, roughness: 0.72, metalness: 0.18, envMapIntensity: 0.8 }); mats.push(floorM);
+    const floor = new THREE.Mesh(floorG, floorM); floor.position.y = -0.6; floor.receiveShadow = true; root.add(floor);
+    const ringG = new THREE.TorusGeometry(23.5, 0.7, 10, 64); ringG.rotateX(Math.PI / 2); geos.push(ringG);
+    const ringM = new THREE.MeshStandardMaterial({ color: 0xffc23a, roughness: 0.22, metalness: 0.95, emissive: 0x4a2c00, emissiveIntensity: 0.5 }); mats.push(ringM);
+    const ring = new THREE.Mesh(ringG, ringM); ring.position.y = 0.5; root.add(ring);
+    const wallG = new THREE.TorusGeometry(24.6, 1.6, 8, 40, Math.PI * 1.0); geos.push(wallG);
+    const wallM = new THREE.MeshStandardMaterial({ color: 0x3a4050, roughness: 0.85, metalness: 0.12 }); mats.push(wallM);
+    for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; const p = new THREE.Mesh(floorG, wallM); p.scale.set(0.09, 3.2, 0.09); p.position.set(Math.cos(a) * 23, 2.2, Math.sin(a) * 23); root.add(p); const s = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xffd27a, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); s.position.set(Math.cos(a) * 22.6, 6.2, Math.sin(a) * 22.6); s.scale.set(7, 7, 1); root.add(s); }
+    const innerG = new THREE.RingGeometry(5, 5.4, 48); innerG.rotateX(-Math.PI / 2); geos.push(innerG);
+    const innerM = new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.6, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }); mats.push(innerM);
+    const inner = new THREE.Mesh(innerG, innerM); inner.position.y = 0.03; root.add(inner);
+    const dispose = () => { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); scene.remove(root, hemi, sun); };
+    return { scene, root, dispose };
+  }
+  enterArena(pvp?: { foeToken: string; foeName: string }): void {
+    if (this.arena) return;
+    if (this.dungeon) this.exitDungeon(true);
+    this.mountOn = false;
+    const built = this.buildArenaScene();
+    const lvl = this.level;
+    const bracket = lvl >= 150 ? '150+' : lvl >= 60 ? '60–149' : lvl >= 15 ? '15–59' : 'Practice';
+    const foeLine = JOB_LINES[Math.floor(Math.random() * JOB_LINES.length)];
+    const botTier = lvl >= 150 ? 2 : lvl >= 60 ? 1 : Math.max(0, this.save.tier);
+    const botName = ['Sword Saint Ivar', 'Hexweaver Lyra', 'Hawkeye Soren', 'Dawnkeeper Mirella', 'Beastcaller Oryn', 'Shieldbreaker Halvar', 'Stormcaller Yuki'][Math.floor(Math.random() * 7)];
+    const botRig = new HeroRig(foeLine.id, botTier, null);
+    const botAbilities: MobAbility[] = [
+      { name: 'Rune Cleave', kind: 'melee', pct: 1.2, cd: 3.2, range: 4, radius: 0, color: foeLine.colors.glow, vfx: 'slash' },
+      { name: 'Golden Whirl', kind: 'ring', pct: 1.5, cd: 8, range: 0, radius: 5.2, color: foeLine.colors.glow, vfx: 'whirl' },
+      { name: 'Judgement', kind: 'aoe', pct: 1.9, cd: 13, range: 0, radius: 6, color: foeLine.colors.accent, vfx: 'pillarGold' }
+    ];
+    const bot: Mob = {
+      uid: makeUid('bot'), kind: 'arena', defId: 'arena_bot', name: botName, level: lvl + this.save.rebirths * 2,
+      hp: Math.round(this.stats.maxHp * 0.9), maxHp: Math.round(this.stats.maxHp * 0.9), atk: Math.round(this.stats.attack * 0.82), def: this.stats.defense * 0.8,
+      xp: 0, radius: 0.8, group: botRig.root, refs: null, rig: botRig, x: 0, y: 0, z: -7, homeX: 0, homeZ: -7, yaw: 0,
+      dead: false, aggro: true, state: 'chase', attackCd: 1.2, abilityCd: botAbilities.map((_, i) => 2.5 + i * 2.5), abilities: botAbilities, drops: [],
+      attackAnim: -1, castAnim: -1, aiTimer: 0, stagger: 0, wanderT: 0, wanderA: 0, deathT: 0, hitT: 0, damageDealt: 0, phase: 1, enraged: false, sizeScale: 1
+    };
+    const returnPos = { x: this.pos.x, y: this.pos.y, z: this.pos.z, yaw: this.yaw };
+    this.arena = { scene: built.scene, root: built.root, bot, botRig, botName, returnPos, over: false, bracket, timeLeft: 90, pvp: !!pvp, foeToken: pvp?.foeToken, foeHp: bot.hp, foeMaxHp: bot.maxHp };
+    (this.arena as any).disposeScene = built.dispose;
+    if (pvp) { this.arena.bot.name = pvp.foeName; }
+    this.clearOpenMobs();
+    for (const d of this.openDrops) d.group.removeFromParent(); this.openDrops.length = 0;
+    this.hostiles = [];
+    this.addPlayerRootsToScene();
+    this.pos.set(0, 0, 7); this.yaw = Math.PI; this.camYaw = Math.PI; this.rig.root.position.copy(this.pos); this.rig.root.rotation.y = this.yaw;
+    bot.group.position.set(bot.x, 0, bot.z); this.mobRoot.add(bot.group);
+    botRig.root.rotation.y = 0;
+    this.hp = this.stats.maxHp; this.mp = this.stats.maxMp; this.shieldAbsorb = 0; this.buffs.length = 0;
+    this.effects.reset();
+    this.audio.play('portal');
+    this.ui?.banner('Arena Duel', `${pvp ? 'PvP' : 'AI'} · Bracket ${bracket} · vs ${this.arena.bot.name}`);
+    this.ui?.toast('Duel started! Defeat your opponent.', 'info');
+    this.camera.position.set(0, 5, 16);
+    this.onNetworkSend?.({ t: 'arena:join', name: this.save.name, lineId: this.save.lineId, tier: this.save.tier, hp: Math.round(this.hp), maxHp: Math.round(this.stats.maxHp) });
+  }
+  private finishArena(win: boolean): void {
+    const a = this.arena; if (!a || a.over) return;
+    a.over = true;
+    if (win) this.save.arenaWins++; else this.save.arenaLosses++;
+    let text = '';
+    if (win) {
+      const coins = 500 + this.level * 90;
+      this.awardCoins(coins, 'arena');
+      this.gainXp(Math.round(xpRewardForLevel(this.level) * 2.2));
+      const tier = this.level < 35 ? 1 : this.level < 75 ? 2 : this.level < 120 ? 3 : 4;
+      if (Math.random() < this.rareChance() + 0.25) { const dropId = Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`; addItem(this.save, dropId, 1, this.content.items); this.fireIntent({ type: 'loot', baseId: dropId, count: 1 }); text = `Victory! +${formatCoins(BigInt(coins))} Omega Coins, XP${` and ${this.content.items.get(dropId)?.name ?? 'a stone'}`}.`; }
+      else text = `Victory! +${formatCoins(BigInt(coins))} Omega Coins and a burst of XP.`;
+      this.audio.play('success');
+    } else { text = 'Defeat. No rewards this time.'; this.audio.play('fail'); }
+    this.ui?.arenaResult(win ? 'win' : 'lose', text);
+    if (!win) this.onNetworkSend?.({ t: 'arena:leave' });
+    this.persist();
+    setTimeout(() => { if (this.arena === a) this.exitArena(); }, 1400);
+  }
+  exitArena(silent = false): void {
+    const a = this.arena; if (!a) return;
+    const dispose = (a as any).disposeScene as (() => void) | undefined;
+    for (const m of [a.bot]) m.group.removeFromParent();
+    a.botRig.root.removeFromParent();
+    dispose?.();
+    this.arena = null;
+    this.effects.reset();
+    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
+    this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    this.pos.set(a.returnPos.x, worldHeight(a.returnPos.x, a.returnPos.z), a.returnPos.z); this.yaw = a.returnPos.yaw; this.camYaw = this.yaw;
+    this.rig.root.position.copy(this.pos);
+    this.hp = Math.max(1, Math.round(this.stats.maxHp * 0.6)); this.mp = this.stats.maxMp;
+    this.spawnInitialMonsters();
+    if (!silent) this.ui?.toast('You leave the arena.', 'info');
+    this.persist();
+  }
+  abandonArena(): void { if (this.arena) { if (!this.arena.over) this.save.arenaLosses++; this.exitArena(true); } }
+
+  // ============================================================ MULTIPLAYER HOOKS
+  onNetBossState(msg: { bossId: string; hp: number; maxHp: number }): void {
+    const mob = this.activeBosses.get(msg.bossId); if (!mob || mob.dead) return;
+    if (msg.hp < mob.hp) mob.hp = Math.max(1, msg.hp);
+    if (msg.hp <= 0 && mob.hp <= 1 && mob.damageDealt > 0) { mob.hp = 0; this.killMob(mob); }
+  }
+  onNetPresence(players: { token: string; name: string; lineId: string | null; tier: number; fashion: string | null; x: number; z: number; yaw: number }[]): void {
+    const seen = new Set<string>();
+    for (const p of players) {
+      if (p.token === this.localToken) continue;
+      seen.add(p.token);
+      let rp = this.remotePlayers.get(p.token);
+      if (!rp || rp.lineId !== p.lineId || rp.tier !== p.tier || rp.fashion !== p.fashion) {
+        if (rp) rp.rig.root.removeFromParent();
+        const f = p.fashion ? findFashion(p.fashion) ?? null : null;
+        const rig = new HeroRig(p.lineId, p.tier, f);
+        this.remoteRoot.add(rig.root);
+        rp = { token: p.token, name: p.name, rig, lineId: p.lineId, tier: p.tier, fashion: p.fashion, x: p.x, y: 0, z: p.z, yaw: p.yaw, tx: p.x, tz: p.z, tyaw: p.yaw };
+        this.remotePlayers.set(p.token, rp);
+      }
+      rp.tx = p.x; rp.tz = p.z; rp.tyaw = p.yaw;
+    }
+    for (const [token, rp] of this.remotePlayers) if (!seen.has(token)) { rp.rig.root.removeFromParent(); this.remotePlayers.delete(token); }
+  }
+  onNetArenaState(msg: { players: { token: string; hp: number; maxHp: number; x?: number; z?: number; yaw?: number }[]; winner?: string | null }): void {
+    const a = this.arena; if (!a || !a.pvp) return;
+    for (const p of msg.players) {
+      if (p.token === this.localToken) { this.hp = clamp(p.hp, 0, this.stats.maxHp); if (this.hp <= 0 && !a.over) this.finishArena(false); }
+      else { a.bot.hp = p.hp; a.bot.maxHp = p.maxHp; if (p.x !== undefined) { const ab = a.bot as any; ab.tx = p.x; ab.tz = p.z ?? a.bot.z; ab.tyaw = p.yaw ?? 0; } if (p.hp <= 0 && !a.over) this.finishArena(true); }
+    }
+    void msg.winner;
+  }
+  // ============================================================ DUELS (open world only; server owns HP and decides the end)
+  private findRemote(token: string): RemotePlayer | undefined { return this.remotePlayers.get(token); }
+  get inCitadel(): boolean {
+    if (this.dungeon || this.arena) return false;
+    for (const t of this.world.townInfos) { if (!t.capital) continue; const dx = this.pos.x - t.x, dz = this.pos.z - t.z; if (dx * dx + dz * dz < 54 * 54) return true; }
+    return false;
+  }
+  requestDuel(token: string, name: string): void {
+    if (this.duel) { this.ui?.toast('You are already in a duel.', 'warn'); return; }
+    this.onNetworkSend?.({ t: 'duel:request', to: token, name: this.save.name });
+    this.ui?.toast(`Duel challenge sent to ${name}.`, 'info');
+  }
+  acceptDuel(from: string): void { this.onNetworkSend?.({ t: 'duel:accept', to: from }); this.pendingDuel = null; }
+  declineDuel(from: string): void { this.onNetworkSend?.({ t: 'duel:decline', to: from }); this.pendingDuel = null; }
+  surrenderDuel(): void { if (this.duel) this.onNetworkSend?.({ t: 'duel:surrender' }); }
+  onDuelRequest(msg: { from: string; fromName: string; maxHp: number }): void {
+    this.pendingDuel = { from: msg.from, fromName: msg.fromName, maxHp: msg.maxHp };
+    this.ui?.toast(`${msg.fromName} challenges you to a duel!`, 'info');
+    this.ui?.showDuelPrompt(msg.from, msg.fromName);
+  }
+  onDuelStart(msg: { foeToken: string; foeName: string; myHp: number; foeHp: number; foeMaxHp: number }): void {
+    this.pendingDuel = null;
+    this.duel = { foeToken: msg.foeToken, foeName: msg.foeName, myHp: msg.myHp, foeHp: msg.foeHp, foeMaxHp: Math.max(1, msg.foeMaxHp) };
+    this.ui?.banner('Duel Started', `You vs ${msg.foeName}. Attack to fight. Surrender ends the duel.`);
+    this.ui?.duelHudUpdate();
+  }
+  onDuelHit(msg: { from: string; target: string; hp: number; dmg: number }): void {
+    if (!this.duel) return;
+    if (msg.target === this.localToken) {
+      this.duel.myHp = Math.max(0, msg.hp);
+      this.hp = Math.max(1, Math.min(this.stats.maxHp, msg.hp > 0 ? msg.hp : 1));
+      this.ui?.flash(0xff4a3a, 0.3);
+      this.ui?.toast(`${this.duel.foeName} hits you for ${msg.dmg}.`, 'warn');
+    } else this.duel.foeHp = Math.max(0, msg.hp);
+    this.ui?.duelHudUpdate();
+  }
+  onDuelEnd(msg: { winner: string; reason: string }): void {
+    const d = this.duel; this.duel = null;
+    if (d) {
+      const won = msg.winner === this.localToken;
+      this.ui?.banner(won ? 'Duel Won' : 'Duel Lost', `${won ? `You defeated ${d.foeName}` : `${d.foeName} won`} (${msg.reason}).`);
+      this.ui?.toast(won ? `You won the duel against ${d.foeName}!` : `Duel ended: ${msg.reason}.`, won ? 'good' : 'warn');
+      this.hp = Math.max(1, Math.min(this.stats.maxHp, this.hp));
+    }
+    this.ui?.duelHudUpdate();
+  }
+  private duelStrike(pct: number, range: number): void {
+    const d = this.duel; if (!d) return;
+    const rp = this.remotePlayers.get(d.foeToken);
+    if (rp) {
+      const dx = rp.x - this.pos.x, dz = rp.z - this.pos.z; const dist = Math.hypot(dx, dz);
+      if (dist > Math.max(8, range + 4)) { this.ui?.toast('Move closer to your duel opponent.', 'info'); return; }
+      this.yaw = Math.atan2(dx, dz);
+    }
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    this.effects.slash(this.pos.x + fx * 1.4, this.pos.y, this.pos.z + fz * 1.4, this.yaw, 0xffd27a, 3.4, 3.0, 0.28);
+    const crit = Math.random() < Math.min(0.6, this.stats.crit / 100);
+    const dmg = Math.max(1, Math.round(this.stats.attack * pct * (0.9 + Math.random() * 0.2) * (crit ? 1.7 : 1)));
+    d.foeHp = Math.max(0, d.foeHp - dmg);
+    this.onNetworkSend?.({ t: 'duel:hit', target: d.foeToken, dmg, crit });
+    this.effects.burst(rp ? rp.x : this.pos.x + fx * 2, (rp ? rp.y : this.pos.y) + 1.3, rp ? rp.z : this.pos.z + fz * 2, 0xffd27a, 8, 4.5, 0.3, 1.5, 0.4);
+    this.audio.play('hit'); this.lastCombatT = this.time;
+    this.ui?.duelHudUpdate();
+  }
+  /** Finds an online player under a screen position (for right-click / long-press context menu). */
+  remoteAtScreen(sx: number, sy: number): { token: string; name: string; x: number; z: number } | null {
+    if (this.dungeon || this.arena) return null;
+    const v = new THREE.Vector3(); let best: { token: string; name: string; x: number; z: number } | null = null; let bd = 64;
+    const w = window.innerWidth, h = window.innerHeight;
+    for (const [, rp] of this.remotePlayers) {
+      const dx = rp.x - this.pos.x, dz = rp.z - this.pos.z; if (dx * dx + dz * dz > 16 * 16) continue;
+      v.set(rp.x, rp.y + 1.2, rp.z).project(this.camera);
+      if (v.z > 1) continue;
+      const px = (v.x * 0.5 + 0.5) * w, py = (-v.y * 0.5 + 0.5) * h;
+      const d2 = (px - sx) ** 2 + (py - sy) ** 2;
+      if (d2 < bd) { bd = d2; best = { token: rp.token, name: rp.name, x: rp.x, z: rp.z }; }
+    }
+    return best;
+  }
+  /** GM: spawn a monster next to the hero (server broadcast). */
+  gmSpawn(monsterId: string): void {
+    const def = this.content.monstersById.get(monsterId);
+    if (!def || this.dungeon || this.arena) return;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const x = this.pos.x + fx * 9, z = this.pos.z + fz * 9;
+    if (x < -5950 || x > 5950 || z < -7450 || z > 7450) return;
+    const mob = this.createMonsterMob(def);
+    mob.x = x; mob.y = worldHeight(x, z); mob.z = z; mob.homeX = x; mob.homeZ = z; mob.yaw = this.yaw + Math.PI;
+    mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
+    this.openMobs.push(mob); this.mobRoot.add(mob.group);
+    if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
+    this.ui?.toast(`A GM spawned ${def.name} near you.`, 'info');
+  }
+  localToken = 'local';
+  setLocalToken(t: string): void { this.localToken = t; }
+
+  // ============================================================ DUNGEON PARTY (3 players, AI mercenaries fill missing classes)
+  private clearParty(): void { this.party = null; this.clearPartyAllies(); this.ui?.partyHudUpdate(); this.ui?.panelDirty(); }
+  private clearPartyAllies(): void { for (const a of this.aiAllies) a.rig.root.removeFromParent(); this.aiAllies.length = 0; }
+  private spawnPartyAllies(): void {
+    this.clearPartyAllies();
+    if (!this.party || !this.dungeon) return;
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    let i = 0;
+    for (const m of this.party.members) {
+      if (!m.ai) continue;
+      const job = jobFor(m.lineId, m.tier);
+      const rig = new HeroRig(m.lineId, m.tier, null);
+      const off = i === 0 ? 0 : (i === 1 ? -1 : 1);
+      const ax = this.pos.x + fx * 3.2 - fz * off * 2.2, az = this.pos.z + fz * 3.2 + fx * off * 2.2;
+      rig.root.position.set(ax, 0, az);
+      this.mobRoot.add(rig.root);
+      this.aiAllies.push({ token: m.token, name: m.name, role: m.role, rig, maxHp: m.maxHp, level: m.level, x: ax, z: az, yaw: this.yaw, cd: 0.6 + i * 0.3, tauntCd: 3, healCd: 2, attackAnim: -1, phase: i * 2.1 });
+      void job;
+      i++;
+    }
+    if (this.aiAllies.length) this.ui?.toast(`${this.aiAllies.length} AI mercenar${this.aiAllies.length > 1 ? 'ies have' : 'y has'} joined your party for this run.`, 'info');
+  }
+  private updatePartyAllies(dt: number, time: number): void {
+    if (!this.dungeon || this.aiAllies.length === 0) return;
+    const allies = this.aiAllies; const hostiles = this.hostiles.filter((m) => !m.dead);
+    for (let i = 0; i < allies.length; i++) {
+      const a = allies[i];
+      // Pick the nearest live hostile to this ally, or the dungeon boss when close.
+      let tgt: Mob | null = null; let bd = 42 * 42;
+      for (const m of hostiles) { const dx = m.x - a.x, dz = m.z - a.z; const d2 = dx * dx + dz * dz; if (d2 < bd) { bd = d2; tgt = m; } }
+      // Desired spot: melee roles close to the target (or ahead of the player); the healer stays behind the player.
+      let dx = 0, dz = 0;
+      if (tgt) { const tx = tgt.x, tz = tgt.z; const d = Math.hypot(tx - a.x, tz - a.z); if (d > 3.4) { dx = tx - a.x; dz = tz - a.z; } }
+      else {
+        const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+        const ox = a.role === 'healer' ? -3.4 : a.role === 'tank' ? 3.0 : 1.2;
+        const oz = a.role === 'healer' ? 0 : (i % 2 ? -2.4 : 2.4);
+        const gx = this.pos.x + fx * ox - fz * oz, gz = this.pos.z + fz * ox + fx * oz;
+        const d = Math.hypot(gx - a.x, gz - a.z); if (d > 1.6) { dx = gx - a.x; dz = gz - a.z; }
+      }
+      let moving = false;
+      if (dx !== 0 || dz !== 0) {
+        const l = Math.hypot(dx, dz); const sp = a.role === 'tank' ? 6.4 : 7.2;
+        if (l > 0.05) { a.x += (dx / l) * Math.min(l, sp * dt); a.z += (dz / l) * Math.min(l, sp * dt); a.yaw = Math.atan2(dx, dz); moving = true; }
+      } else if (tgt) a.yaw = Math.atan2(tgt.x - a.x, tgt.z - a.z);
+      // Keep allies on the arena floor bounds of the dungeon.
+      a.x = Math.max(-32, Math.min(32, a.x)); a.z = Math.max(-58, Math.min(58, a.z));
+      a.rig.root.position.set(a.x, 0, a.z);
+      let dy = a.yaw - a.rig.root.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+      a.rig.root.rotation.y += dy * Math.min(1, dt * 10);
+      // Combat: scaled to the dungeon level (a.level = dungeon level).
+      a.cd -= dt; a.tauntCd -= dt; a.healCd -= dt; if (a.attackAnim >= 0) a.attackAnim -= dt * 2.4;
+      const d2t = tgt ? Math.hypot(tgt.x - a.x, tgt.z - a.z) : 999;
+      if (tgt && d2t <= 5.0 && a.cd <= 0) {
+        a.cd = a.role === 'dps' ? 1.0 : a.role === 'tank' ? 1.25 : 1.9; a.attackAnim = 0.55;
+        const base = (7 + a.level * 1.75) * (a.role === 'dps' ? 1.3 : a.role === 'tank' ? 0.85 : 0.55);
+        const dmg = Math.max(1, Math.round(base * (0.9 + Math.random() * 0.2)));
+        const col = a.role === 'tank' ? '#8fd8ff' : a.role === 'healer' ? '#ffe6a0' : '#9cff8a';
+        this.damageMob(tgt, dmg, false, col, 'pet');
+      }
+      // Tank taunt: pulls every nearby hostile into the fight and makes them aggro.
+      if (a.role === 'tank' && a.tauntCd <= 0) {
+        a.tauntCd = 5;
+        this.effects.ring(a.x, 0.8, a.z, 0x8fd8ff, 6.5, 0.7);
+        for (const m of hostiles) { const dm = Math.hypot(m.x - a.x, m.z - a.z); if (dm < 13) m.aggro = true; }
+        if (hostiles.some((m) => Math.hypot(m.x - a.x, m.z - a.z) < 13)) this.effects.damageNumber(a.x, 3.0, a.z, 'Taunt!', '#8fd8ff', false);
+      }
+      // Healer: mends the player (and keeps them in the fight).
+      if (a.role === 'healer' && a.healCd <= 0) {
+        a.healCd = 2.8;
+        if (this.hp < this.stats.maxHp * 0.86) {
+          const heal = Math.round(this.stats.maxHp * 0.09);
+          this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+          this.effects.playSkill('ring', 'heal', a.x, 0.9, a.z, a.yaw, 6, 4, 0x9cffb0, 0xffffff);
+          this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, `+${heal}`, '#8affa8', false);
+        }
+      }
+      a.rig.update(dt, time, { state: moving ? 'run' : (a.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? 1 : 0, attack: a.attackAnim >= 0 ? 1 - a.attackAnim : -1, cast: -1 });
+    }
+  }
+  private partyShareXp(amount: number): void {
+    if (!this.party || !amount || !this.networkConnected || this.partyXpShare) return;
+    this.onNetworkSend?.({ t: 'party:xp', amount: Math.max(0, Math.round(amount)) });
+  }
+  inviteToParty(token: string, name: string): void {
+    if (!this.networkConnected) { this.ui?.toast('Parties need the game server (online).', 'warn'); return; }
+    this.onNetworkSend?.({ t: 'party:invite', to: token });
+    this.ui?.toast(`Party invite sent to ${name}.`, 'info');
+  }
+  onPartyUpdate(msg: { members: { token: string; name: string; leader: boolean }[]; leader: string; formed: boolean }): void {
+    this.partyGroup = msg.members.length > 1 ? { leader: msg.leader, members: msg.members } : null;
+    this.ui?.panelDirty(); this.ui?.partyHudUpdate();
+  }
+  onPartyQueued(msg: { dungeonId: string; dungeonName: string; level: number; fillAt: number; members: { token: string; name: string; role: string }[]; groupSize: number }): void {
+    this.partyQueue = { dungeonId: msg.dungeonId, dungeonName: msg.dungeonName, level: msg.level, fillAt: msg.fillAt, members: msg.members, groupSize: msg.groupSize };
+    this.ui?.toast(`Party Finder: queued for ${msg.dungeonName}.`, 'info');
+    this.ui?.partyHudUpdate(); this.ui?.panelDirty();
+  }
+  onPartyCancelled(): void { this.partyQueue = null; this.ui?.toast('Party Finder search cancelled.', 'info'); this.ui?.partyHudUpdate(); this.ui?.panelDirty(); }
+  onPartyFound(msg: { id: string; dungeonId: string; dungeonName: string; level: number; leader: string; members: PartyMember[]; aiCount: number }): void {
+    this.partyQueue = null; this.partyGroup = null;
+    this.party = { id: msg.id, dungeonId: msg.dungeonId, dungeonName: msg.dungeonName, level: msg.level, leader: msg.leader, members: msg.members, aiCount: msg.aiCount };
+    const def = this.content.dungeonsById.get(msg.dungeonId);
+    if (def && !this.dungeon) this.enterDungeon(def); else this.spawnPartyAllies();
+    this.ui?.banner('Party Ready', `${msg.dungeonName} · ${msg.members.length} members${msg.aiCount ? ` (${msg.aiCount} AI mercenar${msg.aiCount > 1 ? 'ies' : 'y'})` : ''}`);
+    this.ui?.partyHudUpdate(); this.ui?.panelDirty();
+  }
+  onPartyEnd(msg: { reason: string }): void {
+    if (!this.party) return;
+    const why = msg.reason === 'boss' ? 'The boss is down. Dungeon run complete!' : 'Everyone has left the dungeon. The run is over.';
+    this.ui?.toast(why, 'good');
+    this.clearParty();
+  }
+  onPartyBoss(msg: { hp: number; maxHp: number; from: string }): void {
+    if (!this.party || !this.dungeon) return;
+    const boss = this.dungeon.boss; if (!boss || boss.dead) return;
+    if (msg.hp < boss.hp) boss.hp = Math.max(0, msg.hp);
+    boss.maxHp = Math.max(1, msg.maxHp);
+    if (boss.hp <= 0 && !boss.dead) { boss.hp = 1; this.killMob(boss); }
+  }
+  onPartyXp(msg: { amount: number; from: string }): void {
+    if (!this.party || !this.party.members.some((m) => m.token === msg.from)) return;
+    const amt = Math.max(0, Math.min(1_000_000, Math.round(Number(msg.amount) || 0)));
+    if (amt > 0) this.partyXpShare = true;
+    try { this.gainXp(amt); } finally { this.partyXpShare = false; }
+  }
+  onPartyLoot(msg: { baseId: string; count: number; from: string }): void {
+    if (!this.party || !this.party.members.some((m) => m.token === msg.from)) return;
+    const base = this.content.items.get(msg.baseId); if (!base) return;
+    const res = addItem(this.save, msg.baseId, Math.max(1, Math.min(99, msg.count)), this.content.items);
+    if (res.bankLeft > 0) { this.ui?.toast('Bag and bank are full! Party loot could not be collected.', 'bad'); return; }
+    this.ui?.lootToast(`${base.name}${msg.count > 1 ? ' ×' + msg.count : ''} (party)`, base.rarity);
+    this.fireIntent({ type: 'loot', baseId: msg.baseId, count: Math.max(1, Math.min(99, msg.count)) });
+    this.saveSoon();
+  }
+  // ============================================================ INPUT ACTIONS
+  toggleMountFromUi(): void { this.toggleMount(); }
+  basicAttack(): boolean {
+    if (this.atkCd > 0 || this.attackAnim >= 0 || this.paused) return false;
+    const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
+    const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
+    this.atkCd = 0.72 / Math.min(2.5, haste);
+    this.attackAnim = 0; this.castVfxPending = null;
+    if (this.mountOn) this.toggleMount();
+    if (this.duel) { this.duelStrike(basic.pct, basic.range); return true; }
+    const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + (basic.style === 'melee' ? 2.5 : 5));
+    if (target) this.yaw = Math.atan2(target.x - this.pos.x, target.z - this.pos.z);
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    if (basic.style === 'melee') {
+      this.effects.slash(this.pos.x + fx * 1.3, this.pos.y, this.pos.z + fz * 1.3, this.yaw, basic.color, basic.range, 3.0, 0.28);
+      const list = this.activeMobList();
+      for (const m of list) {
+        if (m.dead) continue;
+        const dx = m.x - this.pos.x, dz = m.z - this.pos.z; const d = Math.hypot(dx, dz);
+        if (d > basic.range + m.radius + 1.0) continue;
+        if (d > 0.1 && (dx * fx + dz * fz) / d < 0.15) continue;
+        this.hitWithBasic(m, basic.pct);
+      }
+      this.effects.addShake(0.12);
+    } else {
+      this.effects.playSkill('burst', basic.style, this.pos.x, this.pos.y, this.pos.z, this.yaw, basic.range, 0, basic.color, 0xffffff);
+      if (target) this.hitWithBasic(target, basic.pct);
+    }
+    this.audio.play(this.jobId === 'magician' || this.jobId === 'elemental_keeper' || this.jobId === 'ascended_druid' ? 'fire' : 'hit');
+    this.lastCombatT = this.time;
+    return true;
+  }
+  private hitWithBasic(m: Mob, pct: number): void {
+    const atkBuff = this.buffs.reduce((a, b) => a + (b.stat === 'attack' ? b.pct : 0), 0);
+    const critChance = (this.stats.crit + this.buffs.reduce((a, b) => a + (b.stat === 'crit' ? b.pct : 0) * 100, 0)) / 100;
+    const r = playerDamage(this.stats, pct, m.def, m.level, Math.random(), atkBuff, false);
+    const crit = Math.random() < Math.min(0.85, critChance);
+    const dmg = crit ? r.dmg * 1.8 : r.dmg;
+    this.damageMob(m, dmg, crit, this.rig.mats.glowHex ? '#' + this.rig.mats.glowHex.toString(16).padStart(6, '0') : '#fff0c0');
+    this.effects.burst(m.x, m.y + 1.2 * m.sizeScale, m.z, this.rig.mats.glowHex, 8, 4.5, 0.3, 1.5, 0.4);
+  }
+  useSkill(index: number): { ok: boolean; message?: string } {
+    if (this.paused) return { ok: false, message: 'Menu is open.' };
+    const skills = skillsFor(this.jobId);
+    const s = skills[index]; if (!s) return { ok: false, message: 'No skill in that slot.' };
+    if (this.skillCd[index] > 0) return { ok: false, message: `${s.name} is not ready.` };
+    if (this.mp < s.mp) return { ok: false, message: 'Not enough mana.' };
+    if (this.attackAnim >= 0 || this.castAnim >= 0) return { ok: false, message: 'Busy.' };
+    if (this.mountOn) this.toggleMount();
+    this.mp -= s.mp;
+    const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
+    this.skillCd[index] = s.cd / Math.min(2.5, Math.max(0.5, haste));
+    if (this.duel) { const d = s.kind === 'heal' || s.kind === 'shield' || s.kind === 'buff' ? 0 : (s.pct ?? 1) * 1.15; if (d > 0) this.duelStrike(d, Math.max(6, s.range ?? 8)); else this.ui?.toast(`${s.name} used.`, 'info'); this.audio.play('cast'); return { ok: true }; }
+    const isCast = s.kind === 'buff' || s.kind === 'heal' || s.kind === 'shield' || s.kind === 'summon' || s.kind === 'burst' || s.kind === 'aoe' || s.kind === 'ring';
+    if (isCast) this.castAnim = 0; else this.attackAnim = 0;
+    this.lastCombatT = this.time;
+    this.effects.addShake(s.shake ?? 0.12);
+    this.audio.play(s.kind === 'heal' || s.kind === 'shield' ? 'heal' : s.kind === 'buff' ? 'shield' : 'cast');
+    const color2 = s.color2 ?? 0xffffff;
+    // Face the nearest foe in range for offensive skills.
+    const offensive = s.kind !== 'buff' && s.kind !== 'heal' && s.kind !== 'shield' && s.kind !== 'summon';
+    const target = offensive ? this.nearestHostile(this.pos.x, this.pos.z, Math.max(s.range, s.kind === 'ring' || (s.kind === 'aoe' && s.range <= 8) ? s.radius : 0) + 4) : null;
+    if (target) this.yaw = Math.atan2(target.x - this.pos.x, target.z - this.pos.z);
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const px = this.pos.x, py = this.pos.y, pz = this.pos.z;
+    this.effects.playSkill(s.kind, s.vfx, px, py, pz, this.yaw, s.range, s.radius, s.color, color2);
+    const atkBuff = this.buffs.reduce((a, b) => a + (b.stat === 'attack' ? b.pct : 0), 0);
+    if (s.kind === 'buff' && s.buff) {
+      this.buffs = this.buffs.filter((b) => b.stat !== s.buff!.stat);
+      this.buffs.push({ stat: s.buff.stat, pct: s.buff.pct, until: this.time + (s.duration ?? 10) });
+      return { ok: true };
+    }
+    if (s.kind === 'heal') {
+      const heal = Math.round(this.stats.maxHp * s.pct * (1 + this.stats.healing / 100));
+      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+      this.effects.damageNumber(px, py + 2.7, pz, `+${heal}`, '#8aff9a', false);
+      return { ok: true };
+    }
+    if (s.kind === 'shield') {
+      const shield = Math.round(this.stats.maxHp * s.pct * (1 + this.stats.healing / 100));
+      this.shieldAbsorb = Math.max(this.shieldAbsorb, shield);
+      this.effects.damageNumber(px, py + 2.7, pz, `+${shield} shield`, '#9ad8ff', false);
+      return { ok: true };
+    }
+    if (s.kind === 'summon') {
+      this.spawnSummon(s);
+      return { ok: true };
+    }
+    // Offensive skills.
+    const list = this.activeMobList();
+    const hits = Math.max(1, s.hits ?? 1);
+    const perPct = s.pct / hits;
+    const critChance = (this.stats.crit + this.buffs.reduce((a, b) => a + (b.stat === 'crit' ? b.pct : 0) * 100, 0)) / 100;
+    const doHit = (m: Mob) => {
+      for (let h = 0; h < hits; h++) {
+        const r = playerDamage(this.stats, perPct, m.def, m.level, Math.random(), atkBuff, false);
+        const crit = Math.random() < Math.min(0.85, critChance);
+        this.damageMob(m, crit ? r.dmg * 1.8 : r.dmg, crit, '#' + s.color.toString(16).padStart(6, '0'));
+      }
+      this.effects.burst(m.x, m.y + 1.3 * m.sizeScale, m.z, s.color, 14, 5.5, 0.4, 2, 0.5);
+    };
+    if (offensive && target) {
+      // Bonus slot may be passed through the target picked when it is within reach.
+    }
+    for (const m of list) {
+      if (m.dead) continue;
+      const dx = m.x - px, dz = m.z - pz; const d = Math.hypot(dx, dz);
+      let hit = false;
+      if (s.kind === 'melee' || s.kind === 'cone') {
+        const reach = (s.kind === 'melee' ? Math.max(s.range, 3) : s.radius) + m.radius + 1.0;
+        if (d <= reach && (d < 0.3 || (dx * fx + dz * fz) / d > 0.05)) hit = true;
+      } else if (s.kind === 'ring') {
+        if (d <= s.radius + m.radius) hit = true;
+      } else if (s.kind === 'line') {
+        const along = dx * fx + dz * fz, side = Math.abs(dx * fz - dz * fx);
+        if (along > -1 && along <= s.range + 1.5 && side <= s.radius + m.radius + 1.0) hit = true;
+      } else if (s.kind === 'aoe') {
+        const far = s.range > 8;
+        const cx = far ? px + fx * Math.min(s.range * 0.45, 7) : px, cz = far ? pz + fz * Math.min(s.range * 0.45, 7) : pz;
+        if ((m.x - cx) ** 2 + (m.z - cz) ** 2 <= (s.radius + m.radius) ** 2) hit = true;
+      } else if (s.kind === 'burst') {
+        if (m === target) hit = true;
+      }
+      if (hit) doHit(m);
+    }
+    // Damage numbers battle text for target-less casts still show visuals only.
+    this.ui?.hudDirty();
+    return { ok: true };
+  }
+  private spawnSummon(s: { name: string; color: number; duration?: number; pct: number }): void {
+    if (this.summon) { this.summon.visual.removeFromParent(); this.summon = null; }
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: s.color, emissive: s.color, emissiveIntensity: 1.3, roughness: 0.3, metalness: 0.4 });
+    const mCore = new THREE.SphereGeometry(0.42, 16, 12);
+    const body = new THREE.Mesh(mCore, mat); body.position.y = 0.85; body.scale.set(1.2, 0.9, 1.5); g.add(body);
+    const head = new THREE.Mesh(mCore, mat); head.position.set(0, 1.25, 0.62); head.scale.setScalar(0.62); g.add(head);
+    for (const sx of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.4, 8), mat); ear.position.set(sx * 0.2, 1.62, 0.55); g.add(ear); const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.07, 0.55, 8), mat); leg.position.set(sx * 0.3, 0.3, 0.36); g.add(leg); const leg2 = leg.clone(); leg2.position.z = -0.36; g.add(leg2); }
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.9, 8), mat); tail.position.set(0, 1.0, -0.85); tail.rotation.x = -1.1; g.add(tail);
+    const light = new THREE.PointLight(s.color, 12, 10, 2); light.position.y = 1.2; g.add(light);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ color: s.color, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false })); sprite.scale.set(3.4, 3.4, 1); sprite.position.y = 1; g.add(sprite);
+    g.position.set(this.pos.x - Math.sin(this.yaw) * 2.2, this.pos.y, this.pos.z - Math.cos(this.yaw) * 2.2);
+    this.petRoot.add(g);
+    const petPower = 1 + this.stats.petPower / 100;
+    this.summon = { visual: g, glows: sprite, x: g.position.x, y: this.pos.y, z: g.position.z, until: this.time + (s.duration ?? 30), cd: 0.4, power: this.stats.attack * s.pct * petPower * 1.15, color: s.color, ringT: 0 };
+  }
+
+  // ============================================================ UPDATE: PLAYER MOVEMENT + CAMERA
+  private updatePlayer(dt: number, time: number): void {
+    // Camera look.
+    const sens = this.save.settings.sensitivity * 0.0026;
+    this.camYaw -= this.input.mouseDX * sens;
+    // Full 360-degree orbit including above and below the hero (tight clamps so the camera never flips over).
+    this.camPitch = clamp(this.camPitch + this.input.mouseDY * sens * 0.85, -1.25, 1.45);
+    this.camDistTarget = clamp(this.camDistTarget + this.input.wheel * 0.9, 3.4, 22);
+
+    const inArena = !!this.arena;
+    const frozen = this.paused || this.input.enabled === false || (this.arena?.over ?? false);
+    this.input.readMove(_move);
+    const moving = !frozen && (_move.x !== 0 || _move.y !== 0);
+    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : 7.8 * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? 1.22 : 1);
+    const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
+    let mx = 0, mz = 0;
+    if (moving) {
+      mx = fx * _move.y - fz * _move.x; mz = fz * _move.y + fx * _move.x;
+      const len = Math.hypot(mx, mz) || 1; mx /= len; mz /= len;
+      const nx = this.pos.x + mx * speed * dt, nz = this.pos.z + mz * speed * dt;
+      if (inArena) {
+        const r = Math.hypot(nx, nz); if (r < 20) { this.pos.x = nx; this.pos.z = nz; } else { this.pos.x = nx / r * 20; this.pos.z = nz / r * 20; }
+      } else if (this.dungeon) {
+        this.pos.x = clamp(nx, -17.5, 17.5); this.pos.z = clamp(nz, -33, 35);
+      } else {
+        this.pos.x = clamp(nx, -5950, 5950); this.pos.z = clamp(nz, -7450, 7450);
+      }
+      const targetYaw = Math.atan2(mx, mz);
+      let dy = targetYaw - this.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+      this.yaw += dy * Math.min(1, dt * 14);
+    }
+    if (this.dungeon || inArena) this.pos.y = 0; else this.pos.y = worldHeight(this.pos.x, this.pos.z);
+
+    // Continent switching.
+    if (!this.dungeon && !inArena) {
+      const cont = continentAt(this.pos.x, this.pos.z);
+      if (cont !== this.continentId) this.switchContinent(cont);
+    }
+    // Timers.
+    this.atkCd = Math.max(0, this.atkCd - dt);
+    for (let i = 0; i < 6; i++) this.skillCd[i] = Math.max(0, this.skillCd[i] - dt);
+    const oldLen = this.buffs.length; this.buffs = this.buffs.filter((b) => b.until > this.time); if (this.buffs.length !== oldLen) this.ui?.hudDirty();
+    if (this.attackAnim >= 0) { this.attackAnim += dt / 0.44; if (this.attackAnim >= 1) this.attackAnim = -1; }
+    if (this.castAnim >= 0) { this.castAnim += dt / 0.5; if (this.castAnim >= 1) this.castAnim = -1; }
+    // Regen out of combat.
+    if (this.time - this.lastCombatT > 5) {
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.018 * dt);
+      this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.035 * dt);
+    } else {
+      this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.006 * dt);
+    }
+    this.inCombat = this.time - this.lastCombatT < 4;
+
+    // Rig pose + transform.
+    this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
+    this.rig.root.rotation.y = this.yaw;
+    this.rig.update(dt, time, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: this.attackAnim, cast: this.castAnim });
+    if (this.mountOn && this.mountVisual) {
+      const mv = this.mountVisual; const mg = mv.group;
+      mg.visible = true; mg.position.set(this.pos.x, this.pos.y, this.pos.z); mg.rotation.y = this.yaw;
+      const legSwing = moving ? Math.sin(time * 11) * 0.7 : 0;
+      for (let i = 0; i < mv.legs.length; i++) mv.legs[i].rotation.x = (i % 2 === 0 ? 1 : -1) * legSwing + (i < 2 && mv.legs.length === 4 ? 0 : 0) + (i === 0 || i === 3 ? legSwing * 0.8 : -legSwing * 0.8) * (mv.legs.length === 4 ? 0.4 : 0);
+      if (mv.wings.length > 0) { const flap = 0.15 + Math.sin(time * (moving ? 9 : 3)) * (moving ? 0.28 : 0.12); for (const w of mv.wings) w.rotation.z = 0; }
+      // Sitting pose: legs bent forward over the saddle.
+      this.rig.legL.rotation.x = -1.15 + Math.sin(time * 3) * 0.04; this.rig.legR.rotation.x = -1.15 - Math.sin(time * 3) * 0.04;
+      this.rig.shinL.rotation.x = 1.25; this.rig.shinR.rotation.x = 1.25;
+      this.rig.body.position.y = 0.02 + (moving ? Math.abs(Math.sin(time * 11)) * 0.05 : 0);
+      this.rig.armL.rotation.x = -0.75; this.rig.armR.rotation.x = -0.45;
+      this.rig.root.rotation.x = moving ? 0.05 : 0;
+    } else {
+      if (this.mountVisual) this.mountVisual.group.visible = false;
+      this.rig.root.rotation.x = 0;
+    }
+    this.camDist = lerp(this.camDist, this.camDistTarget + (this.mountOn ? 2.5 : 0), Math.min(1, dt * 5));
+  }
+
+  private updateCamera(dt: number, time: number): void {
+    const sh = this.effects.shake;
+    const sx = sh > 0 ? (Math.random() - 0.5) * sh * 0.6 : 0;
+    const sy = sh > 0 ? (Math.random() - 0.5) * sh * 0.5 : 0;
+    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
+    const lookX = this.pos.x, lookY = this.pos.y + 2.0 + (this.mountOn ? 0.9 : 0), lookZ = this.pos.z;
+    const boom = this.camDist;
+    const dirX = -Math.sin(this.camYaw) * cp, dirY = sp, dirZ = -Math.cos(this.camYaw) * cp;
+    const groundAt = (x: number, z: number): number => (this.dungeon || this.arena) ? 0 : worldHeight(x, z);
+    // Terrain collision: shorten the boom along its length so it never passes through the ground.
+    let maxFrac = 1;
+    const steps = 10;
+    for (let i = 2; i <= steps; i++) {
+      const f = i / steps;
+      const px = lookX + dirX * boom * f, py = lookY + dirY * boom * f, pz = lookZ + dirZ * boom * f;
+      if (py < groundAt(px, pz) + 0.65) { maxFrac = Math.max(0.12, (i - 1) / steps); break; }
+    }
+    const dist = boom * maxFrac;
+    const tx = lookX + dirX * dist, tz = lookZ + dirZ * dist;
+    let ty = lookY + dirY * dist;
+    if (this.dungeon) ty = Math.min(ty, 13.5);
+    const g = groundAt(tx, tz);
+    if (ty < g + 0.6) ty = g + 0.6;
+    // Smooth damping toward the desired boom position (faster when terrain pushes the camera in).
+    const k = 1 - Math.exp(-(maxFrac < 1 ? 22 : 14) * dt);
+    _v1.set(tx + sx, ty + sy, tz + sx);
+    this.camera.position.lerp(_v1, k);
+    // Hard safety clamp after damping: the actual camera can never sit under the terrain.
+    const cy = this.camera.position.y, cg = groundAt(this.camera.position.x, this.camera.position.z);
+    if (cy < cg + 0.55) this.camera.position.y = cg + 0.55;
+    _v2.set(lookX + sx * 0.4, lookY, lookZ + sy * 0.4);
+    this.camera.lookAt(_v2);
+    if (this.camera.fov !== 60) { this.camera.fov = 60; this.camera.updateProjectionMatrix(); }
+    void time;
+  }
+
+  private switchContinent(cont: number, silent = false): void {
+    if (cont === this.continentId) return;
+    this.continentId = cont;
+    this.clearOpenMobs(); this.clearDrops(); this.summon = null;
+    this.world.setContinent(cont);
+    this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.spawnWorldBosses();
+    this.spawnInitialMonsters();
+    const c = CONTINENTS[cont];
+    if (!silent) {
+      this.audio.play('portal');
+      this.ui?.banner(c.name, `${c.biome} · Levels ${c.levels[0]}–${c.levels[1]}`);
+    }
+    this.ui?.log(`Entered ${c.name}. ${c.blurb}`, 'world');
+    this.save.flags[`visited_continent_${cont}`] = 1;
+    this.saveSoon();
+  }
+
+  // ============================================================ UPDATE: PETS / SUMMONS / DROPS / REMOTE PLAYERS
+  private updatePetAndSummon(dt: number, time: number): void {
+    const p = this.pet;
+    if (p) {
+      const side = 1.5, back = 1.7;
+      const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+      const tx = this.pos.x - fx * back + fz * side, tz = this.pos.z - fz * back - fx * side;
+      const dx = tx - p.x, dz = tz - p.z; const d = Math.hypot(dx, dz);
+      const speed = this.mountOn ? 26 : 10;
+      if (d > 0.25) { const step = Math.min(d, speed * dt); p.x += dx / d * step; p.z += dz / d * step; p.yaw = Math.atan2(dx, dz); }
+      const gy = (this.dungeon || this.arena) ? 0 : worldHeight(p.x, p.z);
+      const floatY = p.visual.float ? p.visual.baseY + Math.sin(time * 2.6 + p.phase) * 0.16 : 0.18 + Math.abs(Math.sin(time * 8 + p.phase)) * 0.12 * (d > 1 ? 1 : 0.2);
+      p.y = lerp(p.y, gy + floatY, Math.min(1, dt * 9));
+      p.visual.group.position.set(p.x, p.y, p.z);
+      let dy = p.yaw - p.visual.group.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+      p.visual.group.rotation.y += dy * Math.min(1, dt * 10);
+      if (p.visual.spin) p.visual.spin.rotation.z += dt * 1.8;
+      if (p.visual.tail) p.visual.tail.rotation.y = Math.sin(time * 4 + p.phase) * 0.35;
+      for (let i = 0; i < p.visual.wings.length; i++) p.visual.wings[i].rotation.y = Math.sin(time * 7 + p.phase) * 0.35;
+    }
+    const s = this.summon;
+    if (s) {
+      if (this.time >= s.until) { s.visual.removeFromParent(); this.summon = null; }
+      else {
+        const target = this.nearestHostile(this.pos.x, this.pos.z, 18);
+        let tx = this.pos.x - Math.sin(this.yaw) * 2.2 + Math.cos(this.yaw) * 1.2, tz = this.pos.z - Math.cos(this.yaw) * 2.2 - Math.sin(this.yaw) * 1.2;
+        if (target) {
+          const dx = target.x - s.x, dz = target.z - s.z; const d = Math.hypot(dx, dz) || 1;
+          if (d > 2.2 + target.radius) { tx = target.x - dx / d * (2 + target.radius); tz = target.z - dz / d * (2 + target.radius); }
+          else { tx = s.x; tz = s.z; }
+          s.cd -= dt;
+          if (s.cd <= 0) {
+            s.cd = 1.5;
+            const r = playerDamage(this.stats, 1.0, target.def, target.level, Math.random(), 0, true);
+            this.damageMob(target, r.dmg, r.crit, '#' + s.color.toString(16).padStart(6, '0'), 'pet');
+            this.effects.burst(target.x, target.y + 1.2, target.z, s.color, 10, 4, 0.32, 1.5, 0.4);
+          }
+        }
+        const dx = tx - s.x, dz = tz - s.z; const d = Math.hypot(dx, dz);
+        if (d > 0.3) { const step = Math.min(d, 11 * dt); s.x += dx / d * step; s.z += dz / d * step; s.visual.rotation.y = Math.atan2(dx, dz); }
+        const gy = (this.dungeon || this.arena) ? 0 : worldHeight(s.x, s.z);
+        s.y = lerp(s.y, gy + 0.25, Math.min(1, dt * 8));
+        s.visual.position.set(s.x, s.y + (target ? 0 : Math.sin(time * 3) * 0.15), s.z);
+        s.visual.rotation.z = Math.sin(time * 6) * 0.03;
+        s.ringT -= dt; if (s.ringT <= 0) { s.ringT = 0.9; this.effects.ring(s.x, gy, s.z, s.color, 1.3, 0.5); }
+      }
+    }
+  }
+
+  private updateDrops(dt: number, time: number): void {
+    const lists = this.dungeon ? [this.dungeonDrops] : [this.openDrops];
+    const petDef = this.pet ? findPet(this.pet.defId) : undefined;
+    const petR = petDef ? petDef.pickRadius : 0;
+    for (const list of lists) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const d = list[i]; d.t += dt;
+        const pdx = this.pos.x - d.x, pdz = this.pos.z - d.z; const pd2 = pdx * pdx + pdz * pdz;
+        const pdxp = this.pet ? this.pet.x - d.x : 0, pdzp = this.pet ? this.pet.z - d.z : 0; const petD2 = this.pet ? pdxp * pdxp + pdzp * pdzp : Infinity;
+        if (!d.pulling) {
+          // Pop out of the ground.
+          if (d.t < 0.5) { d.x += d.vx * dt; d.z += d.vz * dt; d.vy -= 14 * dt; d.y = Math.max(this.dungeon || this.arena ? 0.05 : worldHeight(d.x, d.z), d.y + d.vy * dt); }
+          if (pd2 < 2.6 * 2.6 || (this.pet && petD2 < petR * petR)) { d.pulling = true; d.t = 0; if (this.pet && petD2 < petR * petR && pd2 > 2.6 * 2.6) { this.effects.ring(this.pet.x, this.pet.y - (this.pet.visual.float ? 0.6 : 0.1), this.pet.z, this.pet.visual.glowColor, 1.2, 0.4); this.audio.play('pickup'); } }
+        }
+        if (d.pulling) {
+          const tx = this.pos.x, tz = this.pos.z; const ty = this.pos.y + 1.1;
+          d.x += (tx - d.x) * Math.min(1, dt * 11); d.z += (tz - d.z) * Math.min(1, dt * 11); d.y += (ty - d.y) * Math.min(1, dt * 11);
+          if ((tx - d.x) ** 2 + (tz - d.z) ** 2 < 1.2 * 1.2) { this.collectDrop(d); list.splice(i, 1); continue; }
+        }
+        if (d.t > 90) { d.group.removeFromParent(); list.splice(i, 1); continue; }
+        d.group.position.set(d.x, d.y + Math.sin(time * 2.4 + d.x) * 0.1, d.z);
+        d.group.rotation.y = time * 1.3 + d.x;
+      }
+    }
+  }
+
+  private updateRemotePlayers(dt: number, time: number): void {
+    for (const [, rp] of this.remotePlayers) {
+      const dx = rp.tx - rp.x, dz = rp.tz - rp.z;
+      const moving = dx * dx + dz * dz > 0.02;
+      rp.x = lerp(rp.x, rp.tx, Math.min(1, dt * 8)); rp.z = lerp(rp.z, rp.tz, Math.min(1, dt * 8));
+      rp.y = (this.dungeon || this.arena) ? 0 : worldHeight(rp.x, rp.z);
+      rp.rig.root.position.set(rp.x, rp.y, rp.z);
+      let dy = rp.tyaw - rp.rig.root.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
+      rp.rig.root.rotation.y += dy * Math.min(1, dt * 10);
+      rp.rig.update(dt, time, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: -1, cast: -1 });
+      rp.rig.root.visible = !this.dungeon && !this.arena;
+    }
+  }
+
+  // ============================================================ UPDATE: MOBS
+  private updateMobs(dt: number, time: number): void {
+    const list = this.activeMobList();
+    const inInst = !!this.dungeon || !!this.arena;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i];
+      if (m.dead) {
+        m.deathT -= dt;
+        m.group.rotation.z = Math.min(1.45, (1 - m.deathT) * 2.2);
+        m.group.position.y -= dt * 0.6;
+        if (m.deathT <= 0) {
+          m.group.removeFromParent();
+          if (!inInst) {
+            const k = list.indexOf(m); if (k >= 0) list.splice(k, 1);
+            if (m.kind === 'worldboss') this.activeBosses.delete(m.defId);
+          }
+        }
+        continue;
+      }
+      if (m.rig) { this.updateArenaBot(m, dt, time); continue; }
+      const dx = this.pos.x - m.x, dz = this.pos.z - m.z; const d2 = dx * dx + dz * dz; const d = Math.sqrt(d2);
+      // Despawn far normal monsters in the open world.
+      if (m.kind === 'monster' && !inInst && d2 > 130 * 130 && !m.aggro) { m.group.removeFromParent(); const k = list.indexOf(m); if (k >= 0) list.splice(k, 1); continue; }
+      // Hit reaction: tiny pulse, restored to template scale.
+      if (m.hitT > 0) { m.hitT = Math.max(0, m.hitT - dt); }
+      if (m.hitT > 0) m.group.scale.setScalar(m.sizeScale * (1 + m.hitT * 0.25));
+      else if (m.group.scale.x !== m.sizeScale) m.group.scale.setScalar(m.sizeScale);
+      this.updateOneMob(m, d, dx, dz, dt, time, inInst, i, list);
+      void i;
+    }
+  }
+  private updateOneMob(m: Mob, d: number, dx: number, dz: number, dt: number, time: number, inInst: boolean, idx: number, list: Mob[]): void {
+    // Decrement timers (cheap).
+    if (m.attackCd > 0) m.attackCd -= dt;
+    for (let k = 0; k < m.abilityCd.length; k++) if (m.abilityCd[k] > 0) m.abilityCd[k] -= dt;
+    const aggroR = m.kind === 'worldboss' ? 30 : 19;
+    if (!m.aggro && d < aggroR) m.aggro = true;
+    if (m.aggro && d > (m.kind === 'worldboss' ? 85 : 62) && m.kind !== 'dungeonboss') m.aggro = false;
+    if (m.kind === 'dungeonboss' && d < 38) m.aggro = true;
+    const moving = m.aggro && d > 2.6 + m.radius;
+    let speed = m.kind === 'worldboss' ? 4.0 : 5.0;
+    if (m.aggro) {
+      const inv = d > 0.001 ? 1 / d : 0;
+      const nx = m.x + dx * inv * speed * dt, nz = m.z + dz * inv * speed * dt;
+      if (this.arena) { const r = Math.hypot(nx, nz); if (r < 20) { m.x = nx; m.z = nz; } }
+      else if (this.dungeon) { m.x = clamp(nx, -17.5, 17.5); m.z = clamp(nz, -33.5, 35); }
+      else {
+        // Leash to home range.
+        const hx = nx - m.homeX, hz = nz - m.homeZ;
+        if (hx * hx + hz * hz < 70 * 70) { m.x = nx; m.z = nz; }
+      }
+      m.yaw = Math.atan2(dx, dz);
+    } else {
+      m.wanderT -= dt;
+      if (m.wanderT <= 0) { m.wanderT = 3 + Math.random() * 5; m.wanderA = Math.random() * Math.PI * 2; }
+      m.yaw = m.wanderA;
+    }
+    m.y = inInst ? 0 : worldHeight(m.x, m.z);
+    m.group.position.set(m.x, m.y + (m.refs?.floats ? 0 : 0), m.z);
+    m.group.rotation.y = m.yaw;
+    // Animation for nearby mobs (cheap sin transforms).
+    const an = m.refs;
+    if (an && d < 80 && ((this.frameNo + m.stagger) & 1) === 0) {
+      const run = moving ? 1 : 0;
+      const sw = Math.sin(time * 7 + m.stagger * 1.7) * 0.6 * run;
+      for (let k = 0; k < an.legs.length; k++) an.legs[k].rotation.x = sw * (k % 2 === 0 ? 1 : -1);
+      for (let k = 0; k < an.arms.length; k++) an.arms[k].rotation.x = -sw * (k % 2 === 0 ? 0.8 : -0.8) + (m.attackAnim >= 0 ? -Math.sin(Math.min(1, m.attackAnim) * Math.PI) * 1.4 : 0);
+      for (let k = 0; k < an.wings.length; k++) an.wings[k].rotation.z = Math.sin(time * 6 + k) * 0.4 + 0.2;
+      if (an.tail) an.tail.rotation.y = Math.sin(time * 3 + m.stagger) * 0.35;
+      if (an.floats) m.group.position.y = m.y + an.floatBase + Math.sin(time * 2 + m.stagger) * 0.22;
+    }
+    if (m.attackAnim >= 0) { m.attackAnim += dt / 0.42; if (m.attackAnim >= 1) m.attackAnim = -1; }
+    if (m.castAnim >= 0) { m.castAnim += dt / 0.5; if (m.castAnim >= 1) m.castAnim = -1; }
+    if (!m.aggro) return;
+    // Staggered combat decisions.
+    m.aiTimer -= dt;
+    if (m.aiTimer > 0) return;
+    m.aiTimer = 0.22 + (m.stagger % 5) * 0.03;
+    // Boss phase and enrage at 30% for world bosses.
+    if (m.kind === 'worldboss' && !m.enraged && m.hp < m.maxHp * 0.3) { m.enraged = true; m.phase = 3; this.ui?.toast(`${m.name} is enraged!`, 'warn'); this.effects.ring(m.x, m.y, m.z, 0xff5a2a, 12, 0.8); }
+    // Abilities.
+    for (let k = 0; k < m.abilities.length; k++) {
+      const ab = m.abilities[k]; if (m.abilityCd[k] > 0) continue;
+      const reach = ab.kind === 'ring' || ab.kind === 'aoe' ? ab.radius + 1.5 : ab.kind === 'line' ? ab.range + 2 : Math.max(ab.range, ab.radius, 4) + 2;
+      if (d > reach) continue;
+      m.abilityCd[k] = ab.cd;
+      m.castAnim = 0;
+      this.effects.playSkill(ab.kind, ab.vfx, m.x, m.y, m.z, m.yaw, ab.range, ab.radius, ab.color, 0xffffff);
+      if (ab.kind === 'ring' || ab.kind === 'aoe') { if (d <= ab.radius + 1.2) this.mobAbilityDamage(m, ab.pct, ab.name); }
+      else if (ab.kind === 'line' || ab.kind === 'cone') { if (d <= reach) this.mobAbilityDamage(m, ab.pct, ab.name); }
+      else if (d <= Math.max(ab.range, 4) + 1.5) this.mobAbilityDamage(m, ab.pct, ab.name);
+      return;
+    }
+    // Basic attack.
+    if (d <= 2.7 + m.radius && m.attackCd <= 0) {
+      m.attackCd = 1.55 + (m.stagger % 3) * 0.12;
+      m.attackAnim = 0;
+      this.effects.slash(m.x + Math.sin(m.yaw) * 1.2, m.y, m.z + Math.cos(m.yaw) * 1.2, m.yaw, m.abilities[0]?.color ?? 0xffffff, 3, 2.2, 0.28);
+      this.mobAbilityDamage(m, 0.85, 'strike');
+    }
+    void time; void idx; void list;
+  }
+  private frameNo = 0;
+  private updateArenaBot(m: Mob, dt: number, time: number): void {
+    if (!this.arena) return;
+    if (m.attackCd > 0) m.attackCd -= dt;
+    for (let k = 0; k < m.abilityCd.length; k++) if (m.abilityCd[k] > 0) m.abilityCd[k] -= dt;
+    const am = m as any;
+    const tx = this.arena.pvp && am.tx !== undefined ? am.tx : this.pos.x;
+    const tz = this.arena.pvp && am.tz !== undefined ? am.tz : this.pos.z;
+    const dx = tx - m.x, dz = tz - m.z; const d = Math.hypot(dx, dz);
+    const moving = d > 2.5;
+    if (!this.arena.pvp && !this.arena.over && d > 2.2) {
+      const step = Math.min(d - 2.0, 5.4 * dt); m.x += dx / d * step; m.z += dz / d * step;
+    } else if (this.arena.pvp) {
+      m.x = lerp(m.x, tx, Math.min(1, dt * 10)); m.z = lerp(m.z, tz, Math.min(1, dt * 10));
+    }
+    if (d > 0.2) m.yaw = Math.atan2(dx, dz);
+    m.group.position.set(m.x, 0, m.z);
+    m.group.rotation.y = m.yaw;
+    this.arena.botRig.update(dt, time, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: m.attackAnim, cast: m.castAnim });
+    if (m.attackAnim >= 0) { m.attackAnim += dt / 0.42; if (m.attackAnim >= 1) m.attackAnim = -1; }
+    if (m.castAnim >= 0) { m.castAnim += dt / 0.5; if (m.castAnim >= 1) m.castAnim = -1; }
+    if (this.arena.over || this.arena.pvp) return;
+    m.aiTimer -= dt; if (m.aiTimer > 0) return; m.aiTimer = 0.25;
+    for (let k = 0; k < m.abilities.length; k++) {
+      const ab = m.abilities[k]; if (m.abilityCd[k] > 0) continue;
+      const reach = ab.kind === 'ring' || ab.kind === 'aoe' ? ab.radius + 2 : 4.5 + 1.5;
+      if (d > reach) continue;
+      m.abilityCd[k] = ab.cd; m.castAnim = 0;
+      this.effects.playSkill(ab.kind, ab.vfx, m.x, m.y, m.z, m.yaw, ab.range, ab.radius, ab.color, 0xffffff);
+      if (ab.kind !== 'ring' && ab.kind !== 'aoe' || d <= ab.radius + 1.5) this.mobAbilityDamage(m, ab.pct, ab.name);
+      return;
+    }
+    if (d <= 3.2 && m.attackCd <= 0) { m.attackCd = 1.5; m.attackAnim = 0; this.effects.slash(m.x + Math.sin(m.yaw) * 1.2, 0, m.z + Math.cos(m.yaw) * 1.2, m.yaw, 0xffc23a, 3, 2.4, 0.28); this.mobAbilityDamage(m, 0.9, 'strike'); }
+  }
+
+  // ============================================================ INTERACTION / PROMPTS
+  private updateInteraction(): void {
+    let target: InteractTarget | null = null;
+    if (!this.paused) {
+      if (this.dungeon) {
+        const ex = this.dungeon.rt.exitPos; const dx = ex.x - this.pos.x, dz = ex.z - this.pos.z;
+        if (dx * dx + dz * dz < 5.5 * 5.5) target = { type: 'exit', label: 'Leave Dungeon' };
+      } else if (!this.arena) {
+        const npc = this.world.nearestNpc(this.pos.x, this.pos.z, 4.0);
+        if (npc) target = { type: 'npc', label: `Talk to ${npc.name}`, npcType: npc.type, npcName: npc.name, townId: npc.townId };
+        if (!target) {
+          const portal = this.world.nearestPortal(this.pos.x, this.pos.z, 5.5);
+          if (portal) target = { type: 'portal', label: `Enter ${portal.name}`, portal: portal.def };
+        }
+      }
+    }
+    this.interactTarget = target;
+    const txt = target ? target.label : null;
+    if (txt !== this.promptShown) { this.promptShown = txt; this.ui?.prompt(txt); }
+  }
+  interact(): void {
+    const t = this.interactTarget; if (!t) return;
+    if (t.type === 'exit') { this.exitDungeon(); return; }
+    if (t.type === 'portal' && t.portal) { this.ui?.openDungeonPortal(t.portal); return; }
+    if (t.type === 'npc' && t.npcType) {
+      if (t.npcType === 'job') this.openJobMaster(t.npcName ?? 'Job Master');
+      this.ui?.openService(t.npcType, t.npcName ?? '', t.townId ?? '');
+    }
+  }
+  closeService(): void { this.leaveJobMaster(); this.ui?.panelDirty(); }
+  travelToTown(townId: string): { ok: boolean; message: string } {
+    const t = this.content.townsById.get(townId); if (!t) return { ok: false, message: 'Unknown town.' };
+    if (!this.save.visitedTowns.includes(townId)) return { ok: false, message: 'Visit this town on foot before using fast travel.' };
+    if (this.arena) return { ok: false, message: 'You cannot fast travel from the arena.' };
+    if (this.inCombat) return { ok: false, message: 'You cannot fast travel in combat.' };
+    this.teleport(t.x + 7, t.z + 11, t.continent);
+    this.audio.play('portal');
+    return { ok: true, message: `Travelled to ${t.name}.` };
+  }
+  buyGuildhouse(): { ok: boolean; message: string } {
+    if (this.save.guildhouse.owned) return { ok: false, message: 'You already own a guildhouse.' };
+    const town = this.content.towns.find((t) => t.capital && t.continent === this.continentId);
+    const cost = 50000n;
+    if (!town) return { ok: false, message: 'No capital found.' };
+    if (this.getCoins() < cost) return { ok: false, message: `A guildhouse deed costs ${formatCoins(cost)} Omega Coins.` };
+    this.setCoins(this.getCoins() - cost);
+    this.save.guildhouse = { owned: true, tier: 1, townId: town.id, furniture: [] };
+    this.world.setOwnedTown(town.id);
+    this.audio.play('success'); this.saveSoon();
+    return { ok: true, message: `You now own a guildhouse in ${town.name}. Open your guildhouse from the Guildhouse Steward.` };
+  }
+  upgradeGuildhouse(): { ok: boolean; message: string } {
+    const gh = this.save.guildhouse; if (!gh.owned) return { ok: false, message: 'Buy a deed first.' };
+    if (gh.tier >= 3) return { ok: false, message: 'Your guildhouse is already at the largest size.' };
+    const cost = gh.tier === 1 ? 75000n : 150000n;
+    if (this.getCoins() < cost) return { ok: false, message: `Upgrade costs ${formatCoins(cost)} Omega Coins.` };
+    this.setCoins(this.getCoins() - cost); gh.tier++; this.audio.play('success'); this.saveSoon();
+    return { ok: true, message: `Guildhouse upgraded to size ${gh.tier}.` };
+  }
+  addFurniture(id: string): { ok: boolean; message: string } {
+    const gh = this.save.guildhouse; if (!gh.owned) return { ok: false, message: 'Buy a guildhouse deed first from a Guildhouse Steward in a capital.' };
+    const price = FURNITURE.find((f) => f.id === id)?.price; if (!price) return { ok: false, message: 'Unknown furniture.' };
+    const limit = 6 + gh.tier * 8;
+    if (gh.furniture.length >= limit) return { ok: false, message: 'No room for more furniture. Upgrade the guildhouse first.' };
+    if (this.getCoins() < BigInt(price)) return { ok: false, message: 'Not enough Omega Coins.' };
+    this.setCoins(this.getCoins() - BigInt(price));
+    const used = gh.furniture.length;
+    const gx = ((used % 5) - 2) * 2.2, gz = (Math.floor(used / 5) % 4 - 1.5) * 2.2;
+    gh.furniture.push({ id, x: gx, z: gz, rot: (used % 4) * Math.PI / 2 });
+    this.audio.play('coin'); this.saveSoon();
+    return { ok: true, message: `Placed ${FURNITURE.find((f) => f.id === id)!.name} in your guildhouse.` };
+  }
+  removeFurniture(index: number): void {
+    const gh = this.save.guildhouse; if (index < 0 || index >= gh.furniture.length) return;
+    gh.furniture.splice(index, 1); this.saveSoon(); this.audio.play('ui');
+  }
+  perfHud(): PerfMetrics { return this.metrics; }
+
+  // ============================================================ MAIN UPDATE
+  update(dt: number, time: number, frameNo: number): void {
+    if (!this.started) return;
+    this.time = time; this.frameNo = frameNo;
+    this.metrics.frameMs = dt * 1000;
+    this.world.update(dt, time, this.pos.x, this.pos.y, this.pos.z, this.continentId);
+    this.metrics.chunks = this.world.ready ? 1 : 0;
+    // Input actions (keyboard shortcuts for gameplay; UI shortcuts are handled by UI).
+    if (this.input.enabled && !this.paused) {
+      if (this.input.attackPressed || (this.input.attackHeld && this.atkCd <= 0)) this.basicAttack();
+      if (this.input.keyPressed('KeyE')) this.interact();
+      if (this.input.keyPressed('KeyR')) this.toggleMount();
+      if (this.input.keyPressed('Digit1')) this.useSkill(0);
+      if (this.input.keyPressed('Digit2')) this.useSkill(1);
+      if (this.input.keyPressed('Digit3')) this.useSkill(2);
+      if (this.input.keyPressed('Digit4')) this.useSkill(3);
+      if (this.input.keyPressed('Digit5')) this.useSkill(4);
+      if (this.input.keyPressed('Digit6')) this.useSkill(5);
+      if (this.input.keyPressed('KeyH')) { const p = this.save.inventory.find((i) => i.baseId === 'potion_health'); if (p) { const r = this.useItem(p.uid); if (r.ok) this.ui?.toast(r.message, 'good'); } }
+    }
+    // Tick player + camera first, then world entities.
+    this.updatePlayer(dt, time);
+    if (this.rig) this.rig.root.visible = !this.gmInvisible;
+    if (this.arena) (this.arena as any).timeLeft -= dt;
+    // Dungeon trigger: boss aggro when close, exit portal.
+    if (this.dungeon) {
+      this.dungeon.rt.update(dt, time);
+      const boss = this.dungeon.boss;
+      if (boss && !boss.dead) {
+        const dx = boss.x - this.pos.x, dz = boss.z - this.pos.z;
+        if (dx * dx + dz * dz < 700) boss.aggro = true;
+      }
+    }
+    if (!this.paused) this.updateMobs(dt, time);
+    if (!this.paused) {
+      this.updatePetAndSummon(dt, time);
+      this.updatePartyAllies(dt, time);
+      this.updateDrops(dt, time);
+      this.updateRemotePlayers(dt, time);
+    }
+    this.effects.update(dt);
+    this.updateCamera(dt, time);
+
+    // Spawn more open-world monsters.
+    if (!this.paused && !this.dungeon && !this.arena) {
+      this.spawnTimer -= dt;
+      if (this.spawnTimer <= 0) {
+        this.spawnTimer = 1.4;
+        let regular = 0, bosses = 0;
+        for (const m of this.openMobs) { if (m.dead) continue; if (m.kind === 'monster') regular++; else bosses++; }
+        if (regular < 9) this.spawnOneMonster(false);
+        // Respawn world bosses whose timer ran out while online.
+        if (this.activeBosses.size < this.content.worldBossesByContinent[this.continentId].length) this.spawnWorldBosses();
+        void bosses;
+      }
+    }
+    // Interaction prompt + quests visits (low frequency).
+    this.trackTimer -= dt;
+    if (this.trackTimer <= 0) {
+      this.trackTimer = 0.15;
+      this.updateInteraction();
+      this.visitedTimer -= 0.15;
+      if (this.visitedTimer <= 0) { this.visitedTimer = 0.5; if (!this.dungeon && !this.arena) this.checkVisits(); }
+      this.ui?.hudDirty();
+      this.applyTrialExpiry();
+      // Network state heartbeat.
+      this.netStateT += dt;
+      if (this.networkConnected && this.frameNo % 6 === 0) {
+        this.onNetworkSend?.({ t: 'state', x: Math.round(this.pos.x * 10) / 10, z: Math.round(this.pos.z * 10) / 10, yaw: Math.round(this.yaw * 100) / 100, continent: this.continentId, hp: Math.round(this.hp), maxHp: Math.round(this.stats.maxHp), inDungeon: !!this.dungeon || !!this.arena, mounted: this.mountOn, tp: this.netTp, inCitadel: this.inCitadel }); this.netTp = false;
+      }
+    }
+    // Autosave.
+    this.saveTimer -= dt;
+    if (this.saveTimer <= 0) { this.saveTimer = this.saveDirty ? 2 : 30; if (this.saveDirty) this.persist(); }
+    // Fashion faint sparkles (modest).
+    if (this.save.activeFashion && this.hasFashion(this.save.activeFashion)) {
+      this.fashionSparkleT -= dt;
+      if (this.fashionSparkleT <= 0) {
+        this.fashionSparkleT = 0.55;
+        const f = findFashion(this.save.activeFashion);
+        if (f) this.effects.burst(this.pos.x + (Math.random() - 0.5) * 0.9, this.pos.y + 0.8 + Math.random() * 1.2, this.pos.z + (Math.random() - 0.5) * 0.9, f.colors.glow, 2, 0.35, 0.22, 0.9, 0.9, -0.4);
+      }
+    }
+  }
+
+  render(): void {
+    this.renderer.setActiveScene(this.activeScene);
+    this.renderer.render();
+  }
+}
+
+export const FURNITURE: { id: string; name: string; price: number; icon: string }[] = [
+  { id: 'furn_table', name: 'Oaken Long Table', price: 1200, icon: '🪵' },
+  { id: 'furn_chair', name: 'Carved High Chair', price: 500, icon: '🪑' },
+  { id: 'furn_banner', name: 'Golden Wolf Banner', price: 1500, icon: '🚩' },
+  { id: 'furn_chest', name: 'Runebound Chest', price: 2200, icon: '🧰' },
+  { id: 'furn_brazier', name: 'Everburning Brazier', price: 1800, icon: '🔥' },
+  { id: 'furn_rug', name: 'Fjordwool Rug', price: 900, icon: '🧶' },
+  { id: 'furn_throne', name: 'Gilded Jarl Throne', price: 6000, icon: '👑' },
+  { id: 'furn_armor', name: 'Display Armor Stand', price: 3200, icon: '🛡' },
+  { id: 'furn_chandelier', name: 'Starlight Chandelier', price: 4500, icon: '💡' },
+  { id: 'furn_trophy', name: 'World Boss Trophy', price: 5200, icon: '🏆' },
+  { id: 'furn_bookshelf', name: 'Saga Bookshelf', price: 2000, icon: '📚' },
+  { id: 'furn_crystal', name: 'Aether Crystal Lamp', price: 2800, icon: '🔮' }
+];
+
+function bits(scale: number): string { return String(Math.round(scale * 100)); }
+function smoothAngle(a: number, b: number, t: number): number {
+  let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+void smoothAngle; void EMPTY_ATTRS; void LEVEL_CAP; void REBIRTH_LEVEL; void GEAR_MAX; void ACC_MAX; void isAccessorySlot; void slotAccepts; void GEAR_STONES; void ACC_STONES; void _v3; void PETS; void MOUNTS; void FASHION_SETS; void xpToNext; void xpForLevel;

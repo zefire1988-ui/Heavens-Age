@@ -1,0 +1,56 @@
+# Heavens Age chat filter word list.
+# One word per line, lowercase. Lines that start with # are comments.
+# The server reads this file at runtime and reloads it when it changes. No rebuild is needed.
+# Whole words are matched. A word inside a longer normal word is NOT masked (for example "class" or "assassin").
+ass
+asses
+asshole
+assholes
+arsehole
+bastard
+bastards
+bitch
+bitches
+bollocks
+bullshit
+cock
+cocks
+crap
+cunt
+cunts
+damn
+dick
+dickhead
+dicks
+douche
+douchebag
+dumbass
+fag
+faggot
+faggots
+fuck
+fucked
+fucker
+fuckers
+fucking
+fucks
+jackass
+motherfucker
+nigga
+nigger
+niggers
+piss
+prick
+pricks
+pussy
+retard
+retards
+shit
+shits
+shitty
+slut
+sluts
+twat
+wanker
+whore
+whores
