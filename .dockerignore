@@ -1,0 +1,13 @@
+node_modules
+dist
+build
+data
+.git
+*.log
+.vite
+*.db
+*.db-shm
+*.db-wal
+gm-accounts.txt
+.env
+.env.*
