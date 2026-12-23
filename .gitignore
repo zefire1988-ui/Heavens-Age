@@ -1,0 +1,26 @@
+# dependencies
+node_modules
+
+# build output
+dist
+build
+.vite
+
+# local runtime data (SQLite database, WAL files, GM passwords)
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+gm-accounts.txt
+
+# environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# logs and OS files
+*.log
+.DS_Store
