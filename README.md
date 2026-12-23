@@ -1,0 +1,78 @@
+# Heavens Age
+
+Browser MMORPG: Three.js client + Node/TypeScript server (WebSocket relay, accounts, server-authoritative economy, Titan Guard).
+
+## Run
+
+```bash
+npm install
+npm run build          # production client build into dist/
+npm start              # production server on http://localhost:3000
+# development: npm run dev  (Vite on :3000, API/WS server on :8080)
+```
+
+`npm start` serves the built client, the account/economy API, premium checkout and the WebSocket relay on port 3000.
+
+## Play
+
+1. Open the title screen. Create an account (username, password, optional email, hero name — blank until you type it) or play offline on this browser.
+2. New heroes get **100 bag slots**, plus a **random gift pickup pet and fashion set borrowed for 7 days** in separate gift slots (outside the bag). Open **Hero (C)** to see the remaining days. After expiry you can delete the gift with the 🗑 button or renew it permanently for Omega Coins.
+3. Controls — PC: click = action, click-and-drag = 360° orbit camera (above and below), scroll = zoom, WASD move. Mobile: virtual stick move, tap = attack, one-finger drag = orbit, pinch = zoom. The camera is damped and never clips the ground.
+4. Each continent capital is a **unique biome citadel** with walls, grand gate, banners, braziers, statues and a central monument. Inside: equipment shop, stone & scroll merchant, bank, job master, forge, guildhouse entrance, arena entrance, mailbox, quest givers, healer.
+
+## Server configuration (environment variables)
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP port for client + server on one port (3000 in production, 8080 in dev; hosts such as Render set it) |
+| `DATABASE_PATH` | Full path of the SQLite database file (for example `/var/data/heavens-age.db`). Default `./data/heavens-age.db`. |
+| `HEAVENS_AGE_DATA_DIR` | Folder for `gm-accounts.txt` and, without `DATABASE_PATH`, for the database (default `./data`) |
+| `POLAR_API_KEY`, `POLAR_PRODUCT_PET|MOUNT|FASHION|BOOST` | Live Polar checkout. Without them the premium shop runs in clearly labelled demo mode. |
+| `POLAR_WEBHOOK_SECRET` | Optional Polar webhook signature check |
+| `RESEND_API_KEY`, `MAIL_FROM` | Password reset emails. Without them the reset flow says clearly that email is not set up and sends nothing. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in. Without them the button is shown as not set up. |
+
+## Security model
+
+- Accounts live in a file-backed SQLite database (`data/heavens-age.db`). Passwords use scrypt with a per-account random salt; plain passwords are never stored. Sessions use random tokens stored hashed.
+- No email is needed to play.
+- The server is the source of truth for inventory, equipment, bank, coins, diamonds, pets, fashion, trial gifts, guildhouse and upgrades. The client sends intents; the server validates and applies them inside a SQLite transaction and returns the authoritative snapshot. Progress sync accepts only XP, quests, position, attributes, flags and settings.
+- Trades settle atomically in one transaction (both sides' items and coins move or nothing moves).
+- **Titan Guard** rejects speed hacks, teleports, impossible acceleration, damage/loot/coin claims outside the rules and packet floods. Every refusal is written to the `guard_log` table and the server console with player, reason and time.
+
+## Checks
+
+```bash
+npx tsc --noEmit
+npm test                       # unit tests
+node scripts/itest_accounts.mjs  # server integration test (server must be running)
+node scripts/balance-sim.ts    # balance simulation
+```
+
+## Feature set: quests, GM, sieges, duels, UI, holidays
+
+- **Quests**: Daily Quest Herald in every citadel (20 daily, 20 guild and 10 bounty quests, reset at 00:00 UTC per account); 2000 main story quests (one long chain per continent, generated into `src/data/generated/quests_extra.json`); 400 side quests. The final bounty of the day is a boss with a server-rolled rare drop and a 5% chance at a $0.25 premium shop coupon (demo credit in the premium wallet). Progress and rewards are validated on the server (`server/quests.ts`).
+- **GM accounts**: two accounts with random passwords are created at first start. Passwords are printed once to the console and saved to `data/gm-accounts.txt` (mode 0600, git-ignored). GM commands go in the chat box (`/help` lists them); every command is logged in `gm_log` (`server/gm.ts`).
+- **Guild sieges**: weekly window (Saturday 18:00-22:00 UTC, `SIEGE_DAY`/`SIEGE_HOURS` env overrides). The winner holds the citadel until the next siege: guild banner and name show in the citadel, members get +5% XP, and the leader sets a 0-7% sales tax on NPC shop purchases in that citadel (goes to the guild bank). See `server/guilds.ts`.
+- **Duels**: right-click (PC) or long-press (touch) another player in the open world to challenge. Refused in citadels, dungeons and during a siege; the server keeps HP and ends the duel on death, surrender or leaving the area.
+- **UI**: `I` inventory, `C` character, `K` skills, `Q` quests, `M` map, `B` bank, `G` guild, `P` premium, `F` forge, `T` chat, `H` potion, `Esc` closes the top window. All menus are under one MENU tab at bottom right (also on mobile). A closable Helper panel sits at bottom left.
+- **Holiday events**: Holiday Handler NPC in every citadel (and towns) with active event, contest, leaderboard, time left and prize claims. Seven events rotate on the real calendar (`shared/events.ts`); citadels get event-coloured lanterns and a centrepiece. Prizes: 1st premium market item, 2nd $1 coupon, 3rd 20,000,000,000 Omega Coins; the server picks winners and grants prizes (`server/events.ts`).
+- **Trade and mail**: the player trade window is in the HUD (right-click / long-press a player, Trade); deals settle atomically on the server and both clients receive the authoritative save. Mail is stored in SQLite and delivered player-to-player (`server/mail.ts`, `/api/mail/*`).
+- **Server validation**: XP claims (`gainXp`) and quest events (`questEvent`) pass Titan Guard caps and rate limits like coins and loot.
+
+### Server checks
+
+```
+npx tsc --noEmit && npm test && npm run build
+npm start &                                   # :3000
+node scripts/itest_accounts.mjs               # 42 checks
+node scripts/itest_features.mjs               # 78 checks
+npx tsx scripts/test_siege.ts                 # 25 checks (temp DB)
+```
+
+## Dungeon parties, profanity filter and phone deploy
+
+- **Party Finder (parties of 3):** `server/parties.ts` + WS messages `party:*` (`shared/protocol.ts`). Queue alone or as a group, pick a dungeon and role (tank / healer / damage). The server joins 3 players per dungeon. If real players do not fill the party in 60 seconds, the server adds AI mercenaries for the missing roles; they scale to the dungeon level. Client: `src/core/game.ts` (AI allies follow the party, tank taunts, healer heals, damage uses skills; boss HP, XP and loot relays), panel in `src/ui/panels.ts` (countdown + Cancel), HUD + invite prompt in `src/ui/ui.ts`, context-menu "Invite to party". Loot goes to one real member in turn; XP is shared and each member claims it through the checked `gainXp` action. The run ends when every real member is out (`party:done`) or the boss dies (`party:bossDead`).
+- **Profanity filter:** `server/chatFilter.ts` reads `config/badwords.txt` (or `BADWORDS_FILE`), reloads on file change, matches whole words only (normal words such as "class" or "assassin" are untouched) and masks the letters with asterisks. Applied to every chat channel, player hero name, guild name, guild message of the day (new `guildSetMotd` action, leader only, 200 chars) and mail subject/body.
+- **Production start:** `npm start` builds and serves client + server on one port (`PORT`); `DATABASE_PATH` sets the database file and `HEAVENS_AGE_DATA_DIR` the folder for `gm-accounts.txt`. `Dockerfile`, `render.yaml`, `DEPLOY.md`.
+- **Checks:** `node --import tsx --test tests/party-filter.test.ts tests/guild-filter.test.ts` (12 new unit tests; full `npm test` now 33 tests), `WAIT_AI=1 node scripts/itest_party.mjs` (32 checks, including the real 60 s AI fill), plus `scripts/itest_accounts.mjs` 42, `scripts/itest_features.mjs` 78, `npx tsx scripts/test_siege.ts` 25.
