@@ -1,0 +1,23 @@
+# Render Blueprint for Heavens Age (one Node web service, one persistent disk, one port).
+# A persistent disk needs a paid instance type on Render, so this Blueprint uses plan "starter".
+# Free plan without a disk: data is lost on every restart/redeploy.
+services:
+  - type: web
+    name: heavens-age
+    runtime: node
+    plan: starter
+    # vite (build) and tsx (server runtime) are dev dependencies, so install them too.
+    buildCommand: npm ci --include=dev --no-audit --no-fund && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: DATABASE_PATH
+        value: /var/data/heavens-age.db
+      - key: HEAVENS_AGE_DATA_DIR
+        value: /var/data
+    disk:
+      name: heavens-data
+      mountPath: /var/data
+      sizeGB: 1
