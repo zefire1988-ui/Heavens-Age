@@ -95,6 +95,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const darkM = H.mat('cit_dark_' + c.id, 0x1a1c22, 0.8, 0.2);
   // CC0 PBR surfaces on the citadel stone, roof and timber.
   useSurface(wallM, 'wall', 1.8, 0.9); useSurface(stoneM, 'cliff', 1.2, 0.9); useSurface(roofM, 'roof', 2.4, 0.95);
+  // Floor materials: the plaza top is one 100 m disc, so it needs its own high repeat to show paving stones.
+  const plazaM = H.mat('cit_plaza_' + c.id, S.stone, 0.9, 0.06); useSurface(plazaM, 'wall', 24, 0.9);
+  const inlayM = H.mat('cit_inlay_' + c.id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15); useSurface(inlayM, 'cliff', 9, 0.8);
   // Merged wooden props near the plaza edge: crates, barrels and fences (one draw call), turned away from the NPC ring.
   const propM = H.mat('cit_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propM, 'wood', 1.6, 0.85);
   const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y), propM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
@@ -104,9 +107,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   };
 
   // Raised stone plaza with a ring inlay. The slab top is exactly CITADEL_FLOOR_Y, the height the player ground function uses.
-  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), stoneM);
+  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
   plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
-  const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), H.mat('cit_inlay_' + c.id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15));
+  const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), inlayM);
   // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
   inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.01; inner.receiveShadow = true; g.add(inner);
 

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
 import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y } from '../../shared/world-data';
+import { anyBlockerContains, makeBlocker, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { DungeonDef, LandmarkDef, TownDef } from '../../shared/types';
@@ -403,6 +404,8 @@ export class World {
 
   private landmarkGroup = new THREE.Group();
   private townGroup = new THREE.Group();
+  // Solid town/citadel buildings for camera collision: oriented boxes that turn with the building (yaw only).
+  private camBlockers: CamBlocker[] = [];
   private portalGroup = new THREE.Group();
   private backdrop = new THREE.Group();
   private spin: { obj: THREE.Object3D; sx: number; sy: number; sz: number; baseY: number; bob: number }[] = [];
@@ -1049,6 +1052,37 @@ export class World {
         buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps });
       } else this.buildTown(t, c);
     }
+    this.rebuildCamBlockers();
+  }
+
+  /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
+  private rebuildCamBlockers(): void {
+    this.camBlockers = [];
+    this.townGroup.updateMatrixWorld(true);
+    const wp = new THREE.Vector3();
+    this.townGroup.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!(mesh as any).isMesh) return;
+      const m = (mesh as any).material as THREE.Material | undefined;
+      if (!m || (m as any).isSpriteMaterial) return;
+      const geo = mesh.geometry as THREE.BufferGeometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      const bb = geo.boundingBox; if (!bb) return;
+      const e = mesh.matrixWorld.elements;
+      const yaw = Math.atan2(e[8], e[0]);
+      const sx = Math.hypot(e[0], e[1], e[2]), sy = Math.hypot(e[4], e[5], e[6]), sz = Math.hypot(e[8], e[9], e[10]);
+      const hx = (bb.max.x - bb.min.x) * 0.5 * sx, hy = (bb.max.y - bb.min.y) * 0.5 * sy, hz = (bb.max.z - bb.min.z) * 0.5 * sz;
+      // Only pieces tall and wide enough to hide the hero: walls, houses, towers, monuments, statues.
+      if (!isFinite(hx) || !isFinite(hy) || !isFinite(hz) || hy * 2 < 2.2 || Math.max(hx, hz) < 1.4) return;
+      mesh.getWorldPosition(wp);
+      const lx = (bb.max.x + bb.min.x) * 0.5 * sx, ly = (bb.max.y + bb.min.y) * 0.5 * sy, lz = (bb.max.z + bb.min.z) * 0.5 * sz;
+      this.camBlockers.push(makeBlocker(wp.x, wp.y, wp.z, yaw, hx, hy, hz, lx, ly, lz));
+    });
+  }
+
+  /** True when a point lies inside a solid town or citadel building (used by the camera boom). */
+  cameraBlocked(x: number, y: number, z: number): boolean {
+    return anyBlockerContains(this.camBlockers, x, y, z);
   }
 
   private buildTown(t: TownDef, c: ContinentDef): void {
@@ -1071,9 +1105,11 @@ export class World {
 
     // Plaza disc slightly raised.
     // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
-    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), stoneM);
+    const plazaM = mat('town_plaza_' + c.id, c.ground.rock, 0.9, 0.06); useSurface(plazaM, 'wall', 20, 0.9);
+    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), plazaM);
     plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
-    const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), mat('town_plaza2', new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex(), 0.8, 0.08));
+    const plaza2M = mat('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex(), 0.8, 0.08); useSurface(plaza2M, 'cliff', 7, 0.8);
+    const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), plaza2M);
     // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
     plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.01; plazaInner.receiveShadow = true; g.add(plazaInner);
 

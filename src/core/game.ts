@@ -2053,37 +2053,60 @@ export class Game {
     this.camPitchCur = lerp(this.camPitchCur, this.camPitch, 1 - Math.exp(-16 * dt));
 
     const cp = Math.cos(this.camPitchCur), sp = Math.sin(this.camPitchCur);
-    const lookX = this.pos.x, lookY = this.pos.y + (showcase ? 1.55 : 2.05) + (this.mountOn ? 0.9 : 0), lookZ = this.pos.z;
+    const baseLookY = this.pos.y + (showcase ? 1.55 : 2.05) + (this.mountOn ? 0.9 : 0);
+    const lookX = this.pos.x, lookZ = this.pos.z;
     const boom = this.camDist;
     const dirX = -Math.sin(this.camYawCur) * cp, dirY = sp, dirZ = -Math.cos(this.camYawCur) * cp;
-    // Terrain collision: shorten the boom along its length so it never passes through the ground.
+    // Collision: shorten the boom so it never passes through terrain, the raised floor or a town building.
+    const blockedAt = (f: number): boolean => {
+      const px = lookX + dirX * boom * f, py = baseLookY + dirY * boom * f, pz = lookZ + dirZ * boom * f;
+      return py < groundAt(px, pz) + 0.65 || this.world.cameraBlocked(px, py, pz);
+    };
     let maxFrac = 1;
-    const steps = 10;
-    for (let i = 2; i <= steps; i++) {
-      const f = i / steps;
-      const px = lookX + dirX * boom * f, py = lookY + dirY * boom * f, pz = lookZ + dirZ * boom * f;
-      if (py < groundAt(px, pz) + 0.65) { maxFrac = Math.max(0.12, (i - 1) / steps); break; }
+    if (blockedAt(1)) {
+      // Coarse scan, then a short bisection so the camera stops right in front of the wall, not a step short.
+      let lo = 0;
+      const steps = 10;
+      for (let i = 1; i <= steps; i++) { const f = i / steps; if (blockedAt(f)) break; lo = f; }
+      let hi = Math.min(1, lo + 1 / steps);
+      for (let k = 0; k < 5; k++) { const mid = (lo + hi) * 0.5; if (blockedAt(mid)) hi = mid; else lo = mid; }
+      maxFrac = Math.max(0.06, lo);
     }
+    // When a wall or the terrain blocks the boom, the camera rises above the hero and looks slightly down,
+    // so the hero stays in view from the feet up instead of filling the screen from waist height.
+    const squeeze = 1 - maxFrac;
+    const pitchEff = clamp(this.camPitchCur + squeeze * 0.3, -1.25, 1.32);
+    const cpE = Math.cos(pitchEff), spE = Math.sin(pitchEff);
+    const dirXe = -Math.sin(this.camYawCur) * cpE, dirZe = -Math.cos(this.camYawCur) * cpE;
+    const lookY = baseLookY - squeeze * 0.95;
     const dist = boom * maxFrac;
-    const tx = lookX + dirX * dist, tz = lookZ + dirZ * dist;
-    let ty = lookY + dirY * dist;
+    const tx = lookX + dirXe * dist, tz = lookZ + dirZe * dist;
+    let ty = lookY + spE * dist + squeeze * 2.2;
     if (this.dungeon) ty = Math.min(ty, 13.5);
     const g = groundAt(tx, tz);
     if (ty < g + 0.6) ty = g + 0.6;
-    // Smooth damping toward the desired boom position (faster when terrain pushes the camera in).
+    // Smooth damping toward the desired boom position (faster when something pushes the camera in).
     const k = 1 - Math.exp(-(maxFrac < 1 ? 22 : 14) * dt);
     _v1.set(tx + sx, ty + sy, tz + sx);
     this.camera.position.lerp(_v1, k);
-    // Hard safety clamp after damping: the actual camera can never sit under the terrain.
-    const cy = this.camera.position.y, cg = groundAt(this.camera.position.x, this.camera.position.z);
-    if (cy < cg + 0.55) this.camera.position.y = cg + 0.55;
+    // Hard safety clamp after damping: never under the terrain and never inside a building.
+    const camP = this.camera.position;
+    const cg = groundAt(camP.x, camP.z);
+    if (camP.y < cg + 0.55) camP.y = cg + 0.55;
+    if (this.world.cameraBlocked(camP.x, camP.y, camP.z)) {
+      for (let f = 0.85; f >= 0.1; f -= 0.15) {
+        const nx = _v1.x + (camP.x - _v1.x) * f, nz = _v1.z + (camP.z - _v1.z) * f;
+        const ny = Math.max(groundAt(nx, nz) + 0.55, _v1.y + (camP.y - _v1.y) * f);
+        if (!this.world.cameraBlocked(nx, ny, nz)) { camP.set(nx, ny, nz); break; }
+      }
+    }
     // Shoulder framing: shift the look point a little to the hero's right so the hero sits off-centre.
     const rightX = Math.cos(this.camYawCur), rightZ = -Math.sin(this.camYawCur);
-    const shoulder = showcase ? 0 : 0.42;
+    const shoulder = showcase ? 0 : 0.42 * (1 - squeeze * 0.6);
     _v2.set(lookX + rightX * shoulder + sx * 0.4, lookY, lookZ + rightZ * shoulder + sy * 0.4);
     this.camera.lookAt(_v2);
-    // Field of view: wide (60°) or the narrower cinematic 46°. Eases between the two.
-    this.setFovTarget(showcase ? 38 : this.fovMode === 'cinematic' ? 46 : 60);
+    // Field of view: wide (60°) or the narrower cinematic 46°. When the camera is squeezed against a wall it widens a little so the full hero stays in frame.
+    this.setFovTarget(showcase ? 38 : (this.fovMode === 'cinematic' ? 46 : 60) + squeeze * 12);
     this.renderer.setDepthOfField(showcase, Math.max(4, this.camDist), 0.00014);
     void time;
   }
