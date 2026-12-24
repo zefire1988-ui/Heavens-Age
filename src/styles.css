@@ -413,3 +413,7 @@ body.touch .touch-layer { display: block; }
 @media (prefers-reduced-motion: reduce) { .title-showcase { display: none; } }
 .title-showcase { -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 58%, transparent 82%); mask-image: radial-gradient(ellipse at 50% 46%, #000 58%, transparent 82%); }
 @media (max-height: 700px) { .account-card { padding: 16px 28px 14px; } .account-card .game-title { font-size: 44px; margin-top: 0; } .account-card p.lead { margin-bottom: 10px; font-size: 13px; } }
+/* Hero sheet 3D preview */
+.char-card { padding-bottom: 10px; }
+.char-stage { position: relative; border-radius: 10px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #16233a 0%, #070b16 70%); border: 1px solid rgba(120,160,220,0.22); }
+.char-stage canvas { display: block; width: 100%; max-width: 380px; height: auto; margin: 0 auto; }

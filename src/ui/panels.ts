@@ -4,6 +4,7 @@ import type { Game } from '../core/game';
 import { FURNITURE } from '../core/game';
 import type { UI } from './ui';
 import { escapeHtml, formatNum, SLOT_ORDER } from './ui';
+import { HeroRig } from '../entities/rig';
 import type { DungeonDef, ItemBase, ItemInstance, Slot, WorldBossDef } from '../../shared/types';
 import {
   ATTR_INFO, GEAR_STONES, ACC_STONES, K_SCROLL, V_SCROLL, JOB_LINES, JOB_LEVELS, levelFromXp, REBIRTH_LEVEL, REBIRTH_STAT_BONUS, REBIRTH_XP_BONUS,
@@ -113,6 +114,73 @@ class ForgePreview {
   }
 }
 
+// ------------------------------------------------------------------ Hero sheet 3D preview (same hero rig, high detail, dark cinematic stage)
+class HeroPreview {
+  private target: THREE.WebGLRenderTarget;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private rig: HeroRig | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private pixels: Uint8Array;
+  private img: ImageData | null = null;
+  private w = 380; private h = 470;
+  private raf = 0; private last = 0; private t = 0; private failed = false;
+  private rim: THREE.DirectionalLight;
+  constructor(private renderer: Game['renderer']) {
+    this.target = new THREE.WebGLRenderTarget(this.w, this.h, { depthBuffer: true });
+    this.target.texture.colorSpace = THREE.SRGBColorSpace;
+    this.camera = new THREE.PerspectiveCamera(31, this.w / this.h, 0.05, 40);
+    this.camera.position.set(0.85, 1.66, 4.95); this.camera.lookAt(0, 1.28, 0);
+    this.scene.background = new THREE.Color(0x070b16);
+    this.scene.fog = new THREE.FogExp2(0x070b16, 0.04);
+    const key = new THREE.DirectionalLight(0xffe2bc, 3.4); key.position.set(2.2, 3.4, 3.4); this.scene.add(key);
+    this.rim = new THREE.DirectionalLight(0x74b6ff, 5.0); this.rim.position.set(-2.8, 2.9, -2.8); this.scene.add(this.rim);
+    const gold = new THREE.DirectionalLight(0xffb066, 1.8); gold.position.set(2.6, 1.4, -2.6); this.scene.add(gold);
+    this.scene.add(new THREE.HemisphereLight(0x8fb4ea, 0x1a1622, 0.42));
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 1.05, 0.16, 40), new THREE.MeshStandardMaterial({ color: 0x33506f, roughness: 0.32, metalness: 0.75 }));
+    disc.position.y = -0.09; this.scene.add(disc);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.96, 0.02, 8, 48), new THREE.MeshBasicMaterial({ color: 0x9fd0ff }));
+    ring.rotation.x = Math.PI / 2; this.scene.add(ring);
+    // Night sky environment for metal reflections (Poly Haven, CC0).
+    new THREE.TextureLoader().load((import.meta as any).env?.BASE_URL + 'hero/env_night.jpg', (tex) => {
+      tex.mapping = THREE.EquirectangularReflectionMapping; tex.colorSpace = THREE.SRGBColorSpace;
+      try { const pm = new THREE.PMREMGenerator(this.renderer.gl); const rt = pm.fromEquirectangular(tex); this.scene.environment = rt.texture; (this.scene as any).environmentIntensity = 0.9; pm.dispose(); } catch { /* lights only */ }
+    }, undefined, () => { /* lights only */ });
+    this.pixels = new Uint8Array(this.w * this.h * 4);
+  }
+  setHero(lineId: string | null, tier: number, fashion: any): void {
+    if (this.rig) this.rig.root.removeFromParent();
+    this.rig = new HeroRig(lineId, tier, fashion);
+    this.rig.root.rotation.y = 0.12;
+    this.rig.auraRing.visible = false;
+    if (this.rig.auraGlow) this.rig.auraGlow.visible = false;
+    this.scene.add(this.rig.root);
+  }
+  attach(canvas: HTMLCanvasElement): void {
+    this.canvas = canvas; this.ctx = canvas.getContext('2d');
+    try { if (!this.img) this.img = new ImageData(this.w, this.h); this.failed = false; } catch { this.failed = true; }
+  }
+  start(): void { if (this.raf) return; const loop = (t: number): void => { this.raf = requestAnimationFrame(loop); this.tick(t); }; this.raf = requestAnimationFrame(loop); }
+  stop(): void { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; }
+  tick(t: number): void {
+    if (this.failed || !this.ctx || !this.canvas || !this.rig) return;
+    if (t - this.last < 50) return; const dt = Math.min(0.1, (t - this.last) / 1000 || 0.016); this.last = t; this.t += dt;
+    // Slow turn with a pause toward the viewer, breathing and blinking from the rig itself.
+    this.rig.root.rotation.y = 0.12 + Math.sin(this.t * 0.45) * 0.6;
+    this.rig.update(dt, this.t, { state: 'idle', move: 0, attack: -1, cast: -1 });
+    this.rim.intensity = 4.8 + Math.sin(this.t * 0.8) * 0.5;
+    try {
+      this.renderer.renderToTarget(this.target, this.scene, this.camera);
+      this.renderer.gl.readRenderTargetPixels(this.target, 0, 0, this.w, this.h, this.pixels);
+      const img = this.img!; const dst = img.data; const row = this.w * 4;
+      for (let y = 0; y < this.h; y++) { const src = (this.h - 1 - y) * row; dst.set(this.pixels.subarray(src, src + row), y * row); }
+      for (let i = 3; i < dst.length; i += 4) dst[i] = 255;
+      this.ctx.putImageData(img, 0, 0);
+    } catch { this.failed = true; this.stop(); }
+  }
+}
+
 interface PanelModel { title: string; sub?: string; body: string; foot?: string; size?: '' | 'narrow' | 'wide'; }
 type Tab = { id: string; label: string; render: () => PanelModel };
 type DailyView = { id: string; title: string; desc: string; kind: string; target: string; count: number; xp: number; coins: number; progress: number; done: boolean; claimed: boolean };
@@ -129,6 +197,8 @@ export class Panels {
   private forgeBusy = false;
   private forgeResult: { success: boolean; text: string } | null = null;
   private preview: ForgePreview | null = null;
+  private heroPreview: HeroPreview | null = null;
+  private heroPreviewKey = '';
   private previewKindKey = '';
   private timerA = 0; private timerB = 0;
   private mapCont = 0;
@@ -164,6 +234,7 @@ export class Panels {
     if (this.kind === 'arena' && this.arenaQueued) { this.ui.onArenaCancelQueue?.(); }
     this.arenaQueued = false; this.forgeBusy = false; this.forgeResult = null;
     if (this.preview) this.preview.stop();
+    if (this.heroPreview) this.heroPreview.stop();
     this.backdrop.classList.add('hidden');
     this.backdrop.innerHTML = '';
     this.kind = null; this.data = null; this.selectedShopId = null; this.confirmRebirth = false;
@@ -230,6 +301,7 @@ export class Panels {
     // Post-render hooks.
     if (k === 'map') this.paintBigMap();
     if (k === 'forge') this.setupForgePreview();
+    if (k === 'character') this.setupHeroPreview(); else if (this.heroPreview) this.heroPreview.stop();
     // Party Finder: refresh each second while queued so the countdown ticks.
     window.clearInterval(this.partyInt);
     if (k === 'party' && this.game.partyQueue) this.partyInt = window.setInterval(() => { if (this.kind === 'party') { if (this.game.partyQueue) this.render(); else { window.clearInterval(this.partyInt); this.rerender(); } } }, 1000);
@@ -333,6 +405,7 @@ export class Panels {
     ].map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join('');
     const body = `<div class="cols">
       <div>
+        <div class="card char-card"><h3>Hero</h3><div class="char-stage"><canvas id="hero-canvas" width="380" height="470"></canvas></div></div>
         <div class="card"><h3>Stats</h3>${statRows}
           ${save.rebirths > 0 ? `<div class="stat-row"><span>Rebirth bonus</span><b class="gold">×${save.rebirths} · +${Math.round(save.rebirths * REBIRTH_STAT_BONUS * 100)}% power, +${Math.round(save.rebirths * REBIRTH_XP_BONUS * 100)}% XP</b></div>` : ''}
         </div>
@@ -679,6 +752,15 @@ export class Panels {
       if (key !== this.previewKindKey) { this.previewKindKey = key; this.preview.setItem(sel.base.kind, colorHex, sel.inst.plus); }
     }
     this.preview.attach(cv); this.preview.start();
+  }
+  private setupHeroPreview(): void {
+    const cv = this.backdrop.querySelector('#hero-canvas') as HTMLCanvasElement | null; if (!cv) return;
+    if (!this.heroPreview) this.heroPreview = new HeroPreview(this.game.renderer);
+    const save = this.game.save; const tier = save.tier ?? 0;
+    const fashion = save.activeFashion && this.game.hasFashion(save.activeFashion) ? findFashion(save.activeFashion) ?? null : null;
+    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}`;
+    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion); }
+    this.heroPreview.attach(cv); this.heroPreview.start();
   }
 
   // ============================================================ SHOP
