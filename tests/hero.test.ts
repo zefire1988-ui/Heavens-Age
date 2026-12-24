@@ -72,7 +72,7 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 
 test('hero material set is complete and used on every preset', () => {
   const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'skin', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow'] as const;
+  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -85,6 +85,11 @@ test('hero material set is complete and used on every preset', () => {
     assert.ok(m.fur.normalMap, 'fur normal map');
     assert.ok(m.leather.normalMap, 'leather normal map');
     assert.ok(m.skin.map && m.skin.normalMap && m.skin.roughnessMap, 'skin maps');
+    assert.ok(m.face.map && m.face.normalMap && m.face.roughnessMap, 'painted face atlas maps');
+    assert.ok(m.face.map.image.width >= 768 && m.face.map.image.height >= 768, 'face atlas is high resolution');
+    assert.ok(m.brow.map && m.brow.alphaTest > 0 && m.brow.side === THREE.DoubleSide, 'brows are alpha hair cards');
+    assert.ok(m.hairCard.map.image.width === 256 && m.hairCard.map.image.height === 512, 'hair strand card texture');
+    assert.ok(m.hairShell.map === m.hairCard.map, 'strand shell shares the hair strand texture');
     assert.ok(m.hair.map && m.hairCard.map && m.hairShell.map, 'hair cap, cards and volume shell maps');
     assert.ok(m.hairCard.alphaTest > 0 && m.hairShell.alphaTest > 0, 'hair cards and shell are alpha-tested');
     assert.ok(m.blade.emissiveMap && m.blade.metalness === 1, 'rune blade map');
@@ -187,6 +192,79 @@ test('contact shadow, rim light mapping and the showcase views', () => {
   const game = readFileSync(new URL('../src/core/game.ts', import.meta.url), 'utf8');
   assert.ok(/updateHeroLight/.test(game) && /heroDetailForQuality\(this\.renderer\.quality\)/.test(game), 'game wires the hero rim and preset detail');
   assert.ok(/new HeroRig\(p\.lineId, p\.tier, f, \{ detail: 'low' \}\)/.test(game), 'remote heroes use the low-detail copy');
+});
+
+test('face and hair parts: painted head, wrapping lids, card brows and layered hair cards on every preset', () => {
+  for (const d of HERO_DETAILS) {
+    const rig = hero(d);
+    const m = rig.mats;
+    let faceMesh: any = null, browVerts = 0, lidChild: any = null, lipMesh: any = null, scalpVerts = 0, shellVerts = 0;
+    const cardMeshes: any[] = [];
+    rig.root.traverse((o: any) => {
+      if (!o.isMesh) return;
+      if (o.material === m.face && o !== rig.lidMesh && o.parent && o.parent.scale.x > 0.7) faceMesh = o;
+      if (o.material === m.brow) { if (o.parent === rig.lidMesh) lidChild = o; else browVerts += o.geometry.attributes.position.count; }
+      if (o.material === m.lip) lipMesh = o;
+      if (o.material === m.hair) scalpVerts += o.geometry.attributes.position.count;
+      if (o.material === m.hairShell) shellVerts += o.geometry.attributes.position.count;
+      if (o.material === m.hairCard) cardMeshes.push(o);
+    });
+    // Painted sculpted head uses the face atlas and planar UVs; the static lower lids are merged into it.
+    assert.ok(faceMesh, `${d}: face mesh missing`);
+    assert.ok(faceMesh.geometry.attributes.uv && faceMesh.geometry.attributes.normal, `${d}: face mesh needs uv and normals`);
+    const fv = faceMesh.geometry.attributes.position.count;
+    assert.ok(fv > 600, `${d}: face mesh is too coarse (${fv} verts)`);
+    assert.ok(fv > rig.lidMesh.geometry.attributes.position.count, `${d}: lower lids must be merged into the face mesh`);
+    // Upper lids: one mesh on the face material, wrapping both eyeballs, with a lash mesh child on the brow cards.
+    assert.equal(rig.lidMesh.material, m.face, `${d}: upper lids share the face material`);
+    rig.lidMesh.geometry.computeBoundingBox();
+    const lb = rig.lidMesh.geometry.boundingBox!;
+    assert.ok(lb.min.x < -0.09 && lb.max.x > 0.09 && lb.min.y > 0.03 && lb.max.y < 0.09, `${d}: upper lids cover both eyes`);
+    assert.ok(lidChild && lidChild.geometry.attributes.position.count >= 30, `${d}: upper lash cards ride the lid mesh`);
+    // Brows: alpha hair-card strips on the brow ridge plus short lower lashes in the same mesh.
+    assert.ok(browVerts >= 60, `${d}: brow card mesh too small (${browVerts} verts)`);
+    // Wet line, tear ducts and eye-corner shade.
+    assert.ok(lipMesh && lipMesh.geometry.attributes.position.count >= 120, `${d}: wet line mesh missing`);
+    // Eyes: the iris is a spherical cap mesh (not a flat disc) on the gaze pivot, with the cornea dome.
+    assert.ok(rig.eyeGaze && rig.eyeGaze.position.y > 0.03 && rig.eyeGaze.position.z > 0.1, `${d}: eye gaze pivot`);
+    let irisMesh: any = null, corneaMesh: any = null;
+    rig.eyeGaze.children.forEach((c: any) => { if (c.material === m.iris) irisMesh = c; if (c.material === m.cornea) corneaMesh = c; });
+    assert.ok(irisMesh && corneaMesh, `${d}: iris and cornea meshes`);
+    assert.ok(irisMesh.geometry.attributes.position.count >= 100, `${d}: iris is a spherical cap`);
+    const ip = irisMesh.geometry.attributes.position;
+    let zMin = 9, zMax = -9; for (let i = 0; i < ip.count; i++) { zMin = Math.min(zMin, ip.getZ(i)); zMax = Math.max(zMax, ip.getZ(i)); }
+    assert.ok(zMax - zMin > 0.006, `${d}: iris cap must curve with the eyeball (depth ${(zMax - zMin).toFixed(4)})`);
+    // Hair: scalp under-layer, alpha strand shell and two card meshes (back/crown and front/face-framing).
+    assert.ok(scalpVerts >= 100, `${d}: scalp under-layer missing`);
+    assert.ok(shellVerts >= 50, `${d}: strand shell missing`);
+    assert.equal(cardMeshes.length, 2, `${d}: hair card meshes`);
+    const cardVerts = cardMeshes.reduce((s, c) => s + c.geometry.attributes.position.count, 0);
+    assert.ok(cardVerts >= 200, `${d}: hair cards too sparse (${cardVerts} verts)`);
+    // Hair cards carry flow UVs from root (v = 1) to tip (v = 0).
+    for (const c of cardMeshes) {
+      const uv = c.geometry.attributes.uv; let vMin = 9, vMax = -9;
+      for (let i = 0; i < uv.count; i++) { vMin = Math.min(vMin, uv.getY(i)); vMax = Math.max(vMax, uv.getY(i)); }
+      assert.ok(vMax > 0.95 && vMin < 0.05, `${d}: card UVs run from root to tip`);
+    }
+  }
+  // The high-detail head and hair have more geometry than the low copy.
+  const v = (rig: HeroRig, mat: any): number => { let n = 0; rig.root.traverse((o: any) => { if (o.isMesh && o.material === mat) n += o.geometry.attributes.position.count; }); return n; };
+  const hi = hero('high'), lo = hero('low');
+  assert.ok(v(hi, hi.mats.hairCard) > v(lo, lo.mats.hairCard), 'high has more hair card geometry than low');
+  assert.ok(v(hi, hi.mats.face) > v(lo, lo.mats.face), 'high has a denser head than low');
+});
+
+test('lids blink by rotating around the eye centres and the gaze drifts slightly', () => {
+  const rig = hero('high');
+  rig.update(1 / 60, 0, IDLE);
+  assert.ok(Math.abs(rig.lidMesh.rotation.x) < 1e-6 && Math.abs(rig.lidMesh.position.z) < 1e-6, 'lids rest open at the eye centres');
+  rig.triggerBlink();
+  rig.update(0.04, 0.04, IDLE);
+  assert.ok(rig.lidMesh.rotation.x < -0.3, `upper lids rotate down on blink: ${rig.lidMesh.rotation.x}`);
+  assert.ok(rig.lidMesh.position.y < -0.02, `upper lids pivot on the eye centres: y ${rig.lidMesh.position.y}`);
+  let gMin = 9, gMax = -9;
+  for (let i = 0; i < 600; i++) { rig.update(1 / 60, 1 + i / 60, IDLE); gMin = Math.min(gMin, rig.eyeGaze.rotation.y); gMax = Math.max(gMax, rig.eyeGaze.rotation.y); }
+  assert.ok(gMax - gMin > 0.01 && gMax < 0.08 && gMin > -0.08, `gaze stays forward within a small range (${gMin.toFixed(3)}..${gMax.toFixed(3)})`);
 });
 
 test('idle breathing, walk cycle and run cycle are distinct', () => {

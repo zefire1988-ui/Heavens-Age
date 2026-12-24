@@ -20,6 +20,8 @@ export interface ArmorMats {
   hairCard: THREE.MeshStandardMaterial;
   brow: THREE.MeshStandardMaterial;
   skin: THREE.MeshStandardMaterial;
+  /** Painted face atlas material for the head and lids (skin tone, lips, stubble, socket shading, pores). */
+  face: THREE.MeshPhysicalMaterial;
   lip: THREE.MeshStandardMaterial;
   eye: THREE.MeshStandardMaterial;
   eyeWhite: THREE.MeshStandardMaterial;
@@ -116,30 +118,46 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   });
   const bladeCore = new THREE.MeshBasicMaterial({ color: 0xfff2c0 }) as unknown as THREE.MeshStandardMaterial;
 
-  // Hair: solid cap with soft sheen, plus alpha strand cards for the layered locks.
+  // Hair: dark-rooted scalp under-layer (strand tile), plus alpha strand cards and a strand shell for the layered locks.
   const hair = new THREE.MeshPhysicalMaterial({
-    color: 0xe2e8f2, map: proc.hairTile, roughness: 0.5, metalness: 0.0, emissive: 0x1a2438, emissiveIntensity: 0.22,
+    color: 0xb9c3d6, map: proc.hairTile, roughness: 0.62, metalness: 0.0, emissive: 0x141c2e, emissiveIntensity: 0.16,
     normalMap: proc.hairNormal, normalScale: new THREE.Vector2(1.2, 1.2),
     sheen: 1.0, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.8
   });
   const hairCard = new THREE.MeshPhysicalMaterial({
-    map: proc.hair, alphaTest: 0.38, transparent: false, side: THREE.DoubleSide, roughness: 0.44, metalness: 0.0,
-    normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.8, 0.8),
-    emissive: 0x141c30, emissiveIntensity: 0.25, sheen: 1.0, sheenRoughness: 0.3, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.7
+    map: proc.hair, alphaTest: 0.3, transparent: false, side: THREE.DoubleSide, roughness: 0.42, metalness: 0.0,
+    normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.9, 0.9),
+    emissive: 0x1c263c, emissiveIntensity: 0.3, sheen: 1.0, sheenRoughness: 0.28, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.85
   });
-  // Volume shell over the scalp cap: same strand card map, alpha-tested, slightly above the cap.
+  // Alpha strand shell just above the scalp under-layer: adds strand break-up and depth between the cards.
   const hairShell = new THREE.MeshPhysicalMaterial({
-    map: proc.hair, alphaTest: 0.32, transparent: false, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.0,
-    normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.6, 0.6),
-    emissive: 0x141c30, emissiveIntensity: 0.22, sheen: 1.0, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.7
+    map: proc.hair, alphaTest: 0.26, transparent: false, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.0,
+    normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.7, 0.7),
+    emissive: 0x161f34, emissiveIntensity: 0.22, sheen: 1.0, sheenRoughness: 0.34, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.75
   });
   // Cornea dome: clear, glossy shell over the iris that catches the environment and the key highlight.
   const cornea = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.02, metalness: 0.0, transparent: true, opacity: 0.16, depthWrite: false,
-    clearcoat: 1.0, clearcoatRoughness: 0.02, envMapIntensity: 2.6, ior: 1.376
+    color: 0xffffff, roughness: 0.02, metalness: 0.0, transparent: true, opacity: 0.045, depthWrite: false,
+    clearcoat: 1.0, clearcoatRoughness: 0.02, envMapIntensity: 1.1, ior: 1.376
   });
-  // Eyebrows are solid sculpted strips; a soft grey-white tone keeps them visible on pale skin.
-  const brow = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.0, color: 0x6e5a50 });
+  // Eyebrows and upper lashes: alpha-tested hair cards (dark ash-brown strands with soft edges).
+  const brow = new THREE.MeshStandardMaterial({ map: proc.brow, alphaTest: 0.28, side: THREE.DoubleSide, roughness: 0.7, metalness: 0.0, color: 0xffffff });
+  // Painted face atlas: pore and lip-line normal map, glossy lips and oily T-zone in the roughness map, no plastic look.
+  const face = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, map: proc.faceMap, normalMap: proc.faceNormal, normalScale: new THREE.Vector2(0.16, 0.16),
+    roughness: 1.0, roughnessMap: proc.faceRough, metalness: 0.0,
+    sheen: 0.28, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffd2bc),
+    clearcoat: 0.03, clearcoatRoughness: 0.55, emissive: 0x3a1a12, emissiveIntensity: 0.07, envMapIntensity: 0.5
+  });
+  // Soft subsurface-style terminator: warm forward scatter where the skin turns away from the viewer.
+  face.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      { float _nv = saturate(dot(normalize(normal), normalize(vViewPosition)));
+        float _w = pow(1.0 - _nv, 2.0);
+        outgoingLight += vec3(0.62, 0.20, 0.11) * diffuseColor.rgb * _w * 0.42; }
+      #include <opaque_fragment>`);
+  };
+  face.customProgramCacheKey = () => 'hero_face_sss';
 
   // Skin: soft physical material with pore normal, oily roughness variation, sheen and a warm subsurface glow.
   const skin = new THREE.MeshPhysicalMaterial({
@@ -151,18 +169,18 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   });
   skin.map!.repeat.set(2, 2);
   skin.normalMap!.repeat.set(3, 3);
+  // Wet line of the lids, tear ducts and canthus shade (lips are painted on the face atlas).
   const lip = new THREE.MeshPhysicalMaterial({
-    color: 0xbc8279, normalMap: proc.skinNormal, normalScale: new THREE.Vector2(0.12, 0.12),
-    roughness: 0.36, metalness: 0.0, clearcoat: 0.35, clearcoatRoughness: 0.3,
-    sheen: 0.4, sheenColor: new THREE.Color(0xffc0b0), emissive: 0x3a1210, emissiveIntensity: 0.12
+    color: 0xd6a49b, roughness: 0.2, metalness: 0.0, clearcoat: 0.7, clearcoatRoughness: 0.12,
+    sheen: 0.4, sheenColor: new THREE.Color(0xffc0b0), emissive: 0x3a1614, emissiveIntensity: 0.1
   });
-  const eyeWhite = new THREE.MeshPhysicalMaterial({ color: 0xf2ede6, roughness: 0.12, metalness: 0.0, clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 1.1 });
+  const eyeWhite = new THREE.MeshPhysicalMaterial({ color: 0xc2b8ad, roughness: 0.26, metalness: 0.0, clearcoat: 0.45, clearcoatRoughness: 0.08, envMapIntensity: 0.4 });
   // Eye shader: procedural iris (fibres, limbal ring, live pupil), a dark lid shadow and a sharp key-light highlight
   // on the cornea. uLight is the key light direction in view space; uPupil scales the pupil; uTime animates the fibres.
-  const eyeCol = new THREE.Color(0x6fb4f0).lerp(new THREE.Color(c.glow), 0.35);
+  const eyeCol = new THREE.Color(0x3d7fca).lerp(new THREE.Color(c.glow), 0.14);
   const iris = new THREE.ShaderMaterial({
     uniforms: {
-      uTime: { value: 0 }, uPupil: { value: 0.17 }, uLid: { value: 0 }, uLight: { value: new THREE.Vector3(-0.32, 0.42, 0.72).normalize() },
+      uTime: { value: 0 }, uPupil: { value: 0.2 }, uLid: { value: 0 }, uLight: { value: new THREE.Vector3(0.34, 0.40, 0.82).normalize() },
       uInner: { value: eyeCol }, uRim: { value: new THREE.Color(0x0b1a33) }, uSclera: { value: new THREE.Color(0xf4efe8) }
     },
     vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
@@ -185,8 +203,8 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         // Pupil (breathes a little).
         float pr = uPupil * (1.0 + 0.06 * sin(uTime * 0.9));
         col = mix(col, vec3(0.008, 0.012, 0.022), smoothstep(pr + 0.025, pr - 0.015, r));
-        // Upper lid shadow.
-        col *= 1.0 - uLid * smoothstep(-0.1, 0.95, p.y);
+        // Upper lid shadow: a soft constant shade under the lid plus the blink shade.
+        col *= (0.68 + 0.32 * smoothstep(0.9, 0.15, p.y)) * (1.0 - uLid * smoothstep(-0.1, 0.95, p.y));
         // Cornea highlight: reflection of the key light.
         vec3 n = normalize(vN); vec3 v = normalize(vV);
         vec3 rfl = reflect(-v, n);
@@ -205,7 +223,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     blending: THREE.AdditiveBlending, depthWrite: false
   });
   const shadow = new THREE.MeshBasicMaterial({ map: tex.blob, transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, lip, eye, eyeWhite, iris, cornea, emblem, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
+  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, lip, eye, eyeWhite, iris, cornea, emblem, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;
 }

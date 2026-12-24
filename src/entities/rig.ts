@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getArmorMats, type ArmorMats } from '../core/materials';
+import { FACE, FACE_UV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
 
@@ -31,9 +32,9 @@ interface DetailCfg {
   headW: number; headH: number; capeW: number; capeH: number; shieldSeg: number; shieldTube: number;
 }
 const DETAIL: Record<HeroDetail, DetailCfg> = {
-  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 44, headH: 30, capeW: 12, capeH: 18, shieldSeg: 32, shieldTube: 8 },
-  medium: { seg: 0.76, rbox: 1, rivets: true, fingerSegs: 3, hair: 0.68, headW: 36, headH: 26, capeW: 10, capeH: 14, shieldSeg: 24, shieldTube: 6 },
-  low: { seg: 0.52, rbox: 1, rivets: false, fingerSegs: 2, hair: 0.42, headW: 26, headH: 18, capeW: 8, capeH: 10, shieldSeg: 16, shieldTube: 5 }
+  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 52, headH: 38, capeW: 12, capeH: 18, shieldSeg: 32, shieldTube: 8 },
+  medium: { seg: 0.76, rbox: 1, rivets: true, fingerSegs: 3, hair: 0.68, headW: 42, headH: 30, capeW: 10, capeH: 14, shieldSeg: 24, shieldTube: 6 },
+  low: { seg: 0.52, rbox: 1, rivets: false, fingerSegs: 2, hair: 0.42, headW: 30, headH: 22, capeW: 8, capeH: 10, shieldSeg: 16, shieldTube: 5 }
 };
 let D: DetailCfg = DETAIL.high;
 
@@ -93,74 +94,235 @@ class Bin {
   }
 }
 
-// ---------------------------------------------------------------- sculpted head
-// Unit head built on an ellipsoid, then displaced: brow ridge, eye sockets, cheekbones, nose, lips, chin and jaw.
-const headCache = new Map<string, THREE.BufferGeometry>();
-function makeHeadGeo(ws: number, hs: number): THREE.BufferGeometry {
-  const key = `${ws}_${hs}`; const hit = headCache.get(key); if (hit) return hit;
-  const g = new THREE.SphereGeometry(1, ws, hs);
-  const pos = g.attributes.position;
-  const rx = 0.176, ry = 0.208, rz = 0.19;
-  const n = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    n.fromBufferAttribute(pos, i);
-    const len = Math.hypot(n.x / rx, n.y / ry, n.z / rz) || 1;
-    let x = n.x / len, y = n.y / len, z = n.z / len;
-    const nx = n.x, ny = n.y, nz = n.z;
-    const fy = Math.max(0, Math.min(1, (nz - 0.05) / 0.45));
-    if (nz < -0.2) z += 0.012;
-    z += fy * 0.014 * gauss(ny, 0.30, 0.13) * gauss(nx, 0, 0.62);
-    z -= fy * 0.004 * gauss(ny, 0.52, 0.14);
-    for (const s of [-1, 1]) {
-      z -= fy * 0.017 * gauss(nx, s * 0.37, 0.14) * gauss(ny, 0.16, 0.10);
-      const w = fy * gauss(nx, s * 0.56, 0.15) * gauss(ny, -0.14, 0.13);
-      z += 0.011 * w; x += s * 0.006 * w;
-      z -= fy * 0.004 * gauss(nx, s * 0.42, 0.12) * gauss(ny, -0.42, 0.12);
-      x -= s * 0.006 * gauss(ny, 0.2, 0.16) * gauss(nx, s * 0.82, 0.14) * Math.max(0, nz + 0.2);
-      z += fy * 0.020 * gauss(nx, s * 0.16, 0.07) * gauss(ny, -0.29, 0.06);
-      z -= fy * 0.006 * gauss(nx, s * 0.42, 0.08) * gauss(ny, -0.52, 0.05);
-    }
-    const nxw = gauss(nx, 0, 0.11);
-    z += fy * nxw * (0.016 * gauss(ny, 0.12, 0.11) + 0.030 * gauss(ny, -0.10, 0.09) + 0.040 * gauss(ny, -0.22, 0.075));
-    z -= fy * 0.006 * gauss(nx, 0, 0.05) * gauss(ny, -0.33, 0.03);
-    z += fy * 0.012 * gauss(nx, 0, 0.22) * gauss(ny, -0.44, 0.045);
-    z += fy * 0.015 * gauss(nx, 0, 0.20) * gauss(ny, -0.57, 0.055);
-    z -= fy * 0.006 * gauss(nx, 0, 0.30) * gauss(ny, -0.50, 0.022);
-    z += fy * 0.016 * gauss(nx, 0, 0.22) * gauss(ny, -0.82, 0.11);
-    const low = Math.max(0, Math.min(1, (-ny - 0.15) / 0.8));
-    x *= 1 - 0.22 * low * low;
-    for (const s of [-1, 1]) x += s * 0.013 * gauss(ny, -0.62, 0.14) * gauss(Math.abs(nx), 0.55, 0.25) * Math.max(0, nz + 0.3);
-    if (ny < -0.9) y += 0.008;
-    pos.setXYZ(i, x, y, z);
+// ---------------------------------------------------------------- sculpted head, eyes and hair cards
+// Head sculpt: an ellipsoid shaped into a human face. Every feature is a function of the base point (x = left/right,
+// y = up, z = forward, metres in headCore space); the painted face atlas uses the same coordinates.
+const HR = { x: 0.151, y: 0.200, z: 0.19 };
+const sm = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const g1x = (x: number, y: number, cx: number, cy: number, sx: number, sy: number): number => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
+function headSculpt(nx: number, ny: number, nz: number): [number, number, number] {
+  const len = Math.hypot(nx / HR.x, ny / HR.y, nz / HR.z) || 1;
+  let x = nx / len, y = ny / len, z = nz / len;
+  const F = sm(0.0, 0.42, nz); // front mask
+  // Skull: forehead slopes back, temples flatten a little, the lower face tapers to the jaw and chin.
+  z -= 0.012 * F * sm(0.09, 0.19, y);
+  x *= 1 - 0.05 * sm(0.72, 1.0, Math.abs(nx)) * (1 - sm(0.35, 0.8, ny));
+  const jt = sm(0.015, -0.185, y);
+  x *= 1 - 0.27 * jt * jt;
+  // Jaw corners (gonion) give the lower face a square, masculine frame.
+  for (const s of [-1, 1]) x += s * 0.008 * g1x(x, y, s * 0.086, -0.112, 0.03, 0.03) * F;
+  // The lower face fills forward: the jaw runs down to a real chin instead of following the ellipsoid underneath.
+  const jawFill = 0.064 * Math.pow(sm(-0.085, -0.19, y), 1.15);
+  z += F * jawFill;
+  // Shorten the lower face a little: the chin sits higher, so the face is not long or horsey.
+  if (y < -0.150) y = -0.150 + (y + 0.150) * 0.86;
+  let dz = 0;
+  const g = (cx: number, cy: number, sx: number, sy: number): number => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
+  // Cheekbones and cheek hollows.
+  dz += 0.007 * (g(0.090, 0.010, 0.032, 0.020) + g(-0.090, 0.010, 0.032, 0.020));
+  dz -= 0.004 * (g(0.086, -0.050, 0.030, 0.022) + g(-0.086, -0.050, 0.030, 0.022));
+  // Eye sockets: a deep soft bowl, deeper toward the nose.
+  for (const s of [-1, 1]) {
+    dz -= 0.029 * g(s * FACE.eyeX, FACE.eyeY + 0.001, 0.038, 0.027);
+    dz -= 0.005 * g(s * 0.036, FACE.eyeY + 0.004, 0.020, 0.05);
   }
-  g.computeVertexNormals();
-  headCache.set(key, g);
+  // Brow ridge and glabella.
+  dz += 0.010 * (g(0.060, 0.086, 0.046, 0.014) + g(-0.060, 0.086, 0.046, 0.014));
+  dz += 0.004 * g(0, 0.090, 0.022, 0.014);
+  // Nose: root, bridge, tip, wings, nostril dents and the tucked-under base.
+  dz += 0.004 * g(0, 0.050, 0.011, 0.016);
+  dz += 0.005 * g(0, -0.004, 0.013, 0.028) + 0.011 * g(0, -0.024, 0.013, 0.020);
+  dz += 0.019 * g(0, -0.037, 0.019, 0.016);
+  dz += 0.012 * (g(0.021, -0.051, 0.011, 0.011) + g(-0.021, -0.051, 0.011, 0.011));
+  dz -= 0.007 * (g(0.0105, -0.059, 0.0048, 0.0038) + g(-0.0105, -0.059, 0.0048, 0.0038));
+  dz -= 0.008 * g(0, -0.064, 0.016, 0.005);
+  dz -= 0.004 * g(0, 0.062, 0.013, 0.008);
+  // Muzzle, sculpted lips (same curves as the painted lips) and chin.
+  dz += 0.006 * g(0, -0.106, 0.060, 0.042);
+  const lp = lipCurves(x);
+  const inX = sm(FACE.lipHalf + 0.004, FACE.lipHalf - 0.012, Math.abs(x));
+  const upM = inX * sm(lp.top + 0.004, lp.top - 0.003, y) * sm(lp.yl - 0.004, lp.yl + 0.002, y);
+  const loM = inX * sm(lp.bot - 0.005, lp.bot + 0.003, y) * sm(lp.yl + 0.004, lp.yl - 0.002, y);
+  dz += (0.0085 * upM + 0.0105 * loM) * (0.35 + 0.65 * Math.pow(1 - Math.min(1, Math.abs(x) / FACE.lipHalf) ** 2, 0.6));
+  dz -= 0.0065 * inX * Math.exp(-(((y - lp.yl) / 0.0032) ** 2));
+  dz -= 0.003 * (g(0.047, -0.1105, 0.007, 0.007) + g(-0.047, -0.1105, 0.007, 0.007));
+  dz -= 0.0025 * g(0, -0.090, 0.0045, 0.010);
+  dz -= 0.006 * g(0, -0.152, 0.034, 0.0075);
+  dz += 0.012 * g(0, -0.176, 0.036, 0.021);
+  z += F * dz;
+  return [x, y, z];
+}
+
+const place = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): THREE.BufferGeometry =>
+  g.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+
+// Eyelid margins in eyeball-relative angles (a = azimuth around the eye, negative toward the inner corner).
+const LID_A = 1.05, LID_R = 0.0322, LID_Z = 0.95, LID_PIVOT_Y = FACE.eyeY, LID_PIVOT_Z = FACE.eyeZ;
+const lidMargin = (a: number, upper: boolean): number => {
+  const bc = 0.01 + 0.0714 * a; // inner corner low, outer corner a little higher (heroic tilt)
+  const k = 1 - Math.min(1, (a / LID_A) ** 2);
+  return upper ? bc + 0.23 * k : bc - 0.40 * k;
+};
+// Spherical lid band around one eyeball: wraps the eye from its margin up (upper) or down (lower) under the skin.
+function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number): THREE.BufferGeometry {
+  const far = upper ? 1.58 : -1.12;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= segsA; i++) {
+    const ap = -LID_A + 2 * LID_A * (i / segsA); const a = ap * side;
+    const b0 = lidMargin(ap, upper);
+    for (let j = 0; j <= segsB; j++) {
+      const s = j / segsB;
+      const b = b0 + (far - b0) * Math.pow(s, 0.85);
+      const roll = 1 + 0.05 * (1 - Math.min(1, s / 0.16)); // slightly thicker rolled lid edge
+      const st = Math.sin(b), ct = Math.cos(b);
+      const px = cx + LID_R * roll * ct * Math.sin(a), py = LID_PIVOT_Y + LID_R * roll * st, pz = LID_PIVOT_Z + LID_R * roll * LID_Z * ct * Math.cos(a);
+      pos.push(px, py, pz); uv.push(0.5 + px / (2 * FACE_UV.hw), 0.5 + py / (2 * FACE_UV.hh));
+    }
+  }
+  for (let i = 0; i < segsA; i++) for (let j = 0; j < segsB; j++) {
+    const a0 = i * (segsB + 1) + j, b0 = (i + 1) * (segsB + 1) + j;
+    const rev = side < 0 ? upper : !upper;
+    if (!rev) idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1); else idx.push(a0, a0 + 1, b0, b0, a0 + 1, b0 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// Spherical cap for the iris: sits on the eyeball surface (no floating disc) with radial UVs for the iris shader.
+function makeIrisCap(r: number, zs: number, theta: number, segs: number, rings: number): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= rings; j++) {
+    const th = theta * (j / rings), st = Math.sin(th), ct = Math.cos(th);
+    for (let i = 0; i <= segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pos.push(r * st * Math.cos(a), r * st * Math.sin(a), r * zs * ct);
+      uv.push(0.5 + 0.5 * (j / rings) * Math.cos(a), 0.5 + 0.5 * (j / rings) * Math.sin(a));
+    }
+  }
+  for (let j = 0; j < rings; j++) for (let i = 0; i < segs; i++) {
+    const a = j * (segs + 1) + i, b = a + segs + 1;
+    idx.push(a, a + 1, b, a + 1, b + 1, b);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
 
-// Hair lock card: a curved, tapered plane with the top edge at the origin.
-function makeLock(w: number, h: number, curve: number, taper: number): THREE.BufferGeometry {
-  const g = new THREE.PlaneGeometry(w, h, 3, 8);
-  g.translate(0, -h / 2, 0);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i);
-    const t = Math.max(0, Math.min(1, -y / h));
-    p.setX(i, x * (1 - taper * t));
-    p.setZ(i, p.getZ(i) - curve * t * t + Math.sin(t * Math.PI) * curve * 0.25);
+const headCache = new Map<string, THREE.BufferGeometry>();
+// Face mesh geometry: the sculpted head (planar atlas UVs) plus the static lower lids, merged into one mesh.
+function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number): THREE.BufferGeometry {
+  const key = `${ws}_${hs}_${lidSegsA}_${lidSegsB}`; const hit = headCache.get(key); if (hit) return hit;
+  const src = new THREE.SphereGeometry(1, ws, hs);
+  const sp = src.attributes.position;
+  const pos = new Float32Array(sp.count * 3), uv = new Float32Array(sp.count * 2);
+  for (let i = 0; i < sp.count; i++) {
+    const [x, y, z] = headSculpt(sp.getX(i), sp.getY(i), sp.getZ(i));
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+    uv[i * 2] = 0.5 + x / (2 * FACE_UV.hw); uv[i * 2 + 1] = 0.5 + y / (2 * FACE_UV.hh);
   }
-  g.computeVertexNormals();
+  const head = new THREE.BufferGeometry();
+  head.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  head.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  head.setIndex(src.index!.clone());
+  head.computeVertexNormals();
+  const parts = [head, makeLidBand(-FACE.eyeX, -1, false, lidSegsA, lidSegsB), makeLidBand(FACE.eyeX, 1, false, lidSegsA, lidSegsB)];
+  src.dispose();
+  const merged = mergeGeometries(parts, false)!;
+  headCache.set(key, merged);
+  return merged;
+}
+
+// Hairline on the scalp: high across the forehead, down at the temples, sideburn in front of the ear, low at the nape.
+function hairlineNy(a: number): number {
+  const w = ((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const t = (w > Math.PI ? Math.PI * 2 - w : w) / Math.PI;
+  return 0.60 - 0.07 * sm(0.10, 0.26, t) - 0.16 * sm(0.22, 0.38, t) - 0.30 * sm(0.38, 0.50, t) - 0.58 * sm(0.50, 0.72, t) + 0.06 * sm(0.80, 1.0, t);
+}
+// Scalp under-layer / strand shell: follows the skull from the hairline to the crown (azimuth 0 = front).
+function makeScalpGeo(segsA: number, rings: number, lift: number, uRep: number, aOffset: number, nyBias = 0): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= segsA; i++) {
+    const a = (i / segsA) * Math.PI * 2 + aOffset;
+    const ny0 = Math.min(0.92, hairlineNy(a) + nyBias);
+    for (let j = 0; j <= rings; j++) {
+      const t = j / rings;
+      const ny = ny0 + (0.988 - ny0) * (1 - Math.pow(1 - t, 1.6));
+      const c = Math.sqrt(Math.max(0, 1 - ny * ny));
+      const k = 1 + lift / 0.19;
+      pos.push(c * Math.sin(a) * HR.x * k, ny * HR.y * k, c * Math.cos(a) * HR.z * k);
+      uv.push((i / segsA) * uRep, t);
+    }
+  }
+  for (let i = 0; i < segsA; i++) for (let j = 0; j < rings; j++) {
+    const a0 = i * (rings + 1) + j, b0 = (i + 1) * (rings + 1) + j;
+    idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-const LOCK_CACHE = new Map<string, THREE.BufferGeometry>();
-function lock(w: number, h: number, curve: number, taper: number): THREE.BufferGeometry {
-  const k = `${w}_${h}_${curve}_${taper}`;
-  let g = LOCK_CACHE.get(k);
-  if (!g) { g = makeLock(w, h, curve, taper); LOCK_CACHE.set(k, g); }
+// Hair flow card: starts on the skull, sweeps along it and drapes toward gravity. Tapered, cupped, root at v = 1.
+function flowCard(p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs: number, seed: number): THREE.BufferGeometry {
+  const radial = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(v.x / HR.x, v.y / HR.y, v.z / HR.z);
+  const outN = (v: THREE.Vector3): THREE.Vector3 => radial(v).normalize();
+  const n0 = new THREE.Vector3(p0[0], p0[1], p0[2]).normalize();
+  const k0 = 1 + lift0 / 0.19;
+  let p = new THREE.Vector3(n0.x * HR.x * k0, n0.y * HR.y * k0, n0.z * HR.z * k0);
+  let nrm = outN(n0);
+  let d = new THREE.Vector3(d0[0], d0[1], d0[2]);
+  d.addScaledVector(nrm, -d.dot(nrm));
+  if (d.lengthSq() < 1e-6) d.set(0, -1, 0); d.normalize();
+  const down = new THREE.Vector3(0, -1, 0);
+  const ds = len / segs;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const b = new THREE.Vector3(), dir = new THREE.Vector3();
+  for (let j = 0; j <= segs; j++) {
+    const s = j / segs;
+    if (j > 0) {
+      const g = Math.min(1, grav * Math.pow(s, 1.35));
+      dir.copy(d).multiplyScalar(1 - g).addScaledVector(down, g);
+      b.crossVectors(nrm, dir).normalize();
+      if (curl !== 0) dir.addScaledVector(b, curl * s);
+      dir.normalize();
+      p.addScaledVector(dir, ds);
+      nrm = outN(p);
+      // Bend the flow to stay tangent to the skull, so the lock wraps around the head instead of shooting off it.
+      dir.addScaledVector(nrm, -dir.dot(nrm));
+      if (dir.lengthSq() > 1e-6) dir.normalize();
+      const q = radial(p); const rq = q.length();
+      const lift = lift0 + (lift1 - lift0) * s;
+      const target = 1 + lift / 0.19;
+      if (rq < target) p.multiplyScalar(target / Math.max(1e-4, rq));
+      d.copy(dir);
+    }
+    const g = Math.min(1, grav * Math.pow(Math.min(1, s + 0.06), 1.35));
+    dir.copy(d).multiplyScalar(1 - g).addScaledVector(down, g).normalize();
+    b.crossVectors(nrm, dir).normalize();
+    const w = w0 + (Math.max(w1, w0 * 0.46) - w0) * Math.pow(s, 1.1);
+    const wave = Math.sin(s * len * 34 + seed * 2.3) * 0.006 * s;
+    for (let c = 0; c < 3; c++) {
+      const off = (c - 1) * w / 2;
+      pos.push(p.x + b.x * off + nrm.x * (wave + (c === 1 ? 0.0045 : 0)), p.y + b.y * off + nrm.y * (wave + (c === 1 ? 0.0045 : 0)), p.z + b.z * off + nrm.z * (wave + (c === 1 ? 0.0045 : 0)));
+      uv.push(c / 2, 1 - s);
+    }
+  }
+  for (let j = 0; j < segs; j++) for (let c = 0; c < 2; c++) {
+    const a = j * 3 + c, bb = a + 3;
+    idx.push(a, bb, a + 1, bb, bb + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
   return g;
 }
-const place = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx: number, ry: number, rz: number): THREE.BufferGeometry =>
-  g.clone().applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(1, 1, 1)));
+
 
 // Single-edged rune greatsword blade: straight spine, curved belly and a clipped point (our own shape).
 function makeBladeGeo(): THREE.ExtrudeGeometry {
@@ -175,20 +337,6 @@ function makeBladeGeo(): THREE.ExtrudeGeometry {
   return g;
 }
 let bladeGeo: THREE.ExtrudeGeometry | null = null;
-
-function lipGeo(upper: boolean): THREE.ExtrudeGeometry {
-  const sh = new THREE.Shape();
-  if (upper) {
-    sh.moveTo(-0.046, -0.006); sh.quadraticCurveTo(-0.024, 0.009, 0, 0.003); sh.quadraticCurveTo(0.024, 0.009, 0.046, -0.006);
-    sh.quadraticCurveTo(0.022, -0.015, 0, -0.016); sh.quadraticCurveTo(-0.022, -0.015, -0.046, -0.006);
-  } else {
-    sh.moveTo(-0.042, 0); sh.quadraticCurveTo(0, 0.012, 0.042, 0); sh.quadraticCurveTo(0.03, -0.024, 0, -0.026); sh.quadraticCurveTo(-0.03, -0.024, -0.042, 0);
-  }
-  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.008, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.004, bevelSegments: 1, curveSegments: 4 });
-  g.translate(0, 0, -0.004);
-  g.computeVertexNormals();
-  return g;
-}
 
 // Split cloak: shoulders narrow at the top, two long tails with a V notch at the hem and baked drape folds.
 const capeCache = new Map<string, THREE.BufferGeometry>();
@@ -289,8 +437,14 @@ export class HeroRig {
   weapon!: THREE.Group;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
-  /** Upper eyelids (one merged mesh for both eyes); move down for the blink. */
+  /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
   lidMesh!: THREE.Mesh;
+  /** Iris and cornea meshes pivoting on the eyeball centres for the living gaze. */
+  eyeGaze!: THREE.Group;
+  private gazeT = 0.7;
+  private gazeX = 0;
+  private gazeY = 0;
+  private gazeCur = { x: 0, y: 0 };
   blink = 0;
   blinkT = 2.2;
   /** 0..1 how closed the lids are right now (updated every frame). */
@@ -342,8 +496,8 @@ export class HeroRig {
 
     // ============================================================ PELVIS, BELT, TASSETS
     const pel = mk();
-    pel.k(sph(20, 14), 0, 1.11, 0, 0, 0, 0, 0.19, 0.15, 0.15);
-    pel.k(sph(18, 12), 0, 1.2, 0, 0, 0, 0, 0.178, 0.1, 0.145);
+    pel.k(sph(14, 10), 0, 1.11, 0, 0, 0, 0, 0.19, 0.15, 0.15);
+    pel.k(sph(12, 8), 0, 1.2, 0, 0, 0, 0, 0.178, 0.1, 0.145);
     // Wide leather belt with a gold buckle, bronze bands, keeper loops and a small red gem.
     pel.add(cyl(0.186, 0.19, 0.085, 26, true), m.leather, 0, 1.245, 0, 0, 0, 0, 1, 1, 0.82);
     pel.b(cyl(0.192, 0.192, 0.014, 26, true), 0, 1.286, 0, 0, 0, 0, 1, 1, 0.82);
@@ -371,8 +525,8 @@ export class HeroRig {
     // ============================================================ TORSO
     this.torso.position.set(0, this.torsoBaseY, 0);
     const t = mk();
-    t.k(sph(22, 16), 0, 0.2, 0, 0, 0, 0, 0.185, 0.24, 0.135);
-    t.k(sph(20, 14), 0, 0.52, -0.01, 0, 0, 0, 0.2, 0.2, 0.14);
+    t.k(sph(14, 10), 0, 0.2, 0, 0, 0, 0, 0.185, 0.24, 0.135);
+    t.k(sph(12, 8), 0, 0.52, -0.01, 0, 0, 0, 0.2, 0.2, 0.14);
     // Breastplate: sculpted cuirass with raised pectoral swell and a raised central keel.
     t.g(sph(32, 24), 0, 0.44, 0.02, 0, 0, 0, 0.235, 0.24, 0.175);
     for (const sx of [-1, 1]) t.g(sph(20, 14), sx * 0.085, 0.5, 0.135, 0.12, 0, sx * -0.12, 0.1, 0.08, 0.066);
@@ -394,7 +548,7 @@ export class HeroRig {
       t.b(cyl(0.2 + i * 0.012, 0.2 + i * 0.012, 0.012, 28, true), 0, 0.084 - i * 0.062, 0.005, 0, 0, 0, 1, 1, 0.8);
     }
     // Backplate and spine ridge.
-    t.g(sph(24, 18), 0, 0.43, -0.07, 0, 0, 0, 0.205, 0.24, 0.155);
+    t.g(sph(18, 14), 0, 0.43, -0.07, 0, 0, 0, 0.205, 0.24, 0.155);
     t.b(rbox(0.035, 0.36, 0.03, 0.01), 0, 0.42, -0.2);
     for (const sx of [-1, 1]) {
       t.k(rbox(0.035, 0.2, 0.16, 0.012), sx * 0.2, 0.36, 0, 0, 0, sx * 0.05);
@@ -406,7 +560,7 @@ export class HeroRig {
     t.b(tor(0.145, 0.014, 22, 8), 0, 0.705, 0.005, Math.PI / 2, 0, 0);
     t.g(rbox(0.034, 0.17, 0.2, 0.016), 0, 0.83, -0.135, -0.3, 0, 0);
     t.b(rbox(0.022, 0.09, 0.16, 0.01), 0, 0.885, -0.16, -0.36, 0, 0);
-    t.add(cyl(0.074, 0.088, 0.2, 16), m.skin, 0, 0.82, 0.004);
+    t.add(cyl(0.066, 0.086, 0.24, 18), m.skin, 0, 0.80, -0.002);
     // Fur mantle across the shoulders (kept low so it never reads as a beard).
     t.add(tor(0.23, 0.05, 30, 8), m.fur, 0, 0.675, -0.075, Math.PI / 2, 0, 0.04, 1.28, 0.72, 0.95);
     t.add(tor(0.2, 0.038, 26, 7), m.fur, 0, 0.7, -0.12, Math.PI / 2, 0, -0.05, 1.3, 0.7, 0.9);
@@ -443,117 +597,305 @@ export class HeroRig {
     headCore.position.set(0, 0.07, 0.0);
     headCore.scale.setScalar(0.72);
     this.head.add(headCore);
-    const h = mk();
-    h.add(makeHeadGeo(cfg.headW, cfg.headH), m.skin, 0, 0, 0);
-    for (const sx of [-1, 1]) {
-      h.add(sph(12, 10), m.skin, sx * 0.17, 0.022, -0.015, 0, sx * 0.35, sx * 0.1, 0.016, 0.05, 0.032);
-      h.add(sph(8, 6), m.lip, sx * 0.175, 0.019, -0.004, 0, sx * 0.35, 0, 0.008, 0.03, 0.017);
-      // Static lower lid.
-      h.add(new THREE.SphereGeometry(0.042, 14, 5, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5), m.skin, sx * 0.072, 0.036, 0.133, 0.1, 0, 0, 1.06, 0.62, 1.02);
-      // Sclera.
-      h.add(sph(18, 12), m.eyeWhite, sx * 0.072, 0.045, 0.133, 0, 0, 0, 0.039, 0.038, 0.032);
-      // Sculpted brows just above the eyes (dark warm tone so they read on pale skin).
-      h.add(rbox(0.05, 0.007, 0.011, 0.003), m.brow, sx * 0.072, 0.094, 0.166, -0.2, sx * -0.22, sx * 0.1);
-      h.add(rbox(0.046, 0.005, 0.011, 0.0025), m.brow, sx * 0.116, 0.088, 0.148, -0.2, sx * -0.52, sx * 0.28);
-      // Lash line over the eye.
-      if (trim) h.add(new THREE.TorusGeometry(0.0408, 0.0017, 4, 12, Math.PI * 0.9), m.leather, sx * 0.072, 0.045, 0.1505, 0.3, 0, 0.12);
+    const EX = FACE.eyeX, EY = FACE.eyeY, EZ = FACE.eyeZ, ER = FACE.eyeR;
+    const lidSegA = Math.round(12 * Math.max(0.6, cfg.seg)), lidSegB = Math.max(3, Math.round(5 * Math.max(0.55, cfg.seg)));
+    // Face mesh: sculpted head (painted atlas UVs) plus the static lower lids, one draw on the face material.
+    {
+      const fm = new THREE.Mesh(makeHeadGeo(cfg.headW, cfg.headH, lidSegA, lidSegB), m.face);
+      fm.castShadow = true; fm.receiveShadow = true;
+      headCore.add(fm);
     }
-    h.add(lipGeo(true), m.lip, 0, -0.094, 0.173, -0.12, 0, 0, 0.84);
-    h.add(lipGeo(false), m.lip, 0, -0.118, 0.169, 0.06, 0, 0, 0.84);
+    // Skin bin: sculpted ears (helix rim, concha bowl, lobe and tragus).
+    const h = mk();
+    for (const sx of [-1, 1]) {
+      h.add(new THREE.TorusGeometry(0.019, 0.0046, Math.max(4, Math.round(6 * cfg.seg)), Math.max(8, Math.round(16 * cfg.seg)), Math.PI * 1.6), m.skin, sx * 0.164, 0.021, -0.014, 0.12, sx * (Math.PI / 2 + 0.22), sx * (0.35 + Math.PI * 0.45), 1, 1.22, 0.92);
+      h.add(sph(10, 8), m.skin, sx * 0.162, 0.021, -0.014, 0.1, sx * 0.45, 0, 0.006, 0.019, 0.013);
+      h.add(sph(8, 6), m.skin, sx * 0.160, -0.003, -0.008, 0, 0, 0, 0.006, 0.010, 0.008);
+      h.add(sph(8, 6), m.skin, sx * 0.160, 0.014, 0.005, 0, 0, 0, 0.005, 0.007, 0.005);
+    }
     h.build(headCore);
 
-    // Eye shader discs (iris, pupil, fibres, limbal ring, cornea highlight) and clear cornea domes.
+    // Eyes: sclera (static), live iris caps that sit on the eyeball, clear corneas and the blinking upper lids.
     {
-      const irisParts: THREE.BufferGeometry[] = [];
-      const corneaParts: THREE.BufferGeometry[] = [];
-      const seg = Math.max(10, Math.round(20 * Math.max(0.6, cfg.seg)));
+      const segs = Math.max(10, Math.round(14 * Math.max(0.6, cfg.seg)));
+      const sclera = mergeGeometries([-1, 1].map((sx) => place(new THREE.SphereGeometry(ER, segs, Math.max(8, Math.round(segs * 0.72))), sx * EX, EY, EZ, 0, 0, 0, 1, 1, 0.95)), false)!;
+      const sm2 = new THREE.Mesh(sclera, m.eyeWhite);
+      sm2.castShadow = false; sm2.receiveShadow = false;
+      headCore.add(sm2);
+
+      // Gaze group: iris and cornea meshes pivot on the eyeball centres so the eyes can drift and make tiny saccades.
+      this.eyeGaze = new THREE.Group();
+      this.eyeGaze.position.set(0, EY, EZ);
+      headCore.add(this.eyeGaze);
+      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, 0.0216 / irisR));
+      const iSeg = Math.max(12, Math.round(22 * Math.max(0.6, cfg.seg))), iRing = Math.max(3, Math.round(4 * Math.max(0.6, cfg.seg)));
+      const irisParts: THREE.BufferGeometry[] = [], corneaParts: THREE.BufferGeometry[] = [];
+      const cSeg = Math.max(10, Math.round(16 * Math.max(0.6, cfg.seg))), cRing = Math.max(6, Math.round(9 * Math.max(0.6, cfg.seg)));
       for (const sx of [-1, 1]) {
-        irisParts.push(new THREE.CircleGeometry(0.027, seg).applyMatrix4(new THREE.Matrix4().makeTranslation(sx * 0.072, 0.044, 0.1655)));
-        corneaParts.push(new THREE.SphereGeometry(0.0405, Math.max(10, Math.round(16 * Math.max(0.6, cfg.seg))), Math.max(6, Math.round(8 * Math.max(0.6, cfg.seg)))).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(sx * 0.072, 0.044, 0.1335), new THREE.Quaternion(), new THREE.Vector3(1, 1, 0.84))));
+        irisParts.push(place(makeIrisCap(irisR, 0.95, theta, iSeg, iRing), sx * EX, 0, 0));
+        corneaParts.push(place(new THREE.SphereGeometry(ER + 0.0014, cSeg, cRing), sx * EX, 0, 0, 0, 0, 0, 1, 1, 0.95));
       }
       const eyes = new THREE.Mesh(mergeGeometries(irisParts, false)!, m.iris);
       eyes.castShadow = false; eyes.receiveShadow = false; eyes.renderOrder = 2;
-      headCore.add(eyes);
+      this.eyeGaze.add(eyes);
       const cornea = new THREE.Mesh(mergeGeometries(corneaParts, false)!, m.cornea);
       cornea.castShadow = false; cornea.receiveShadow = false; cornea.renderOrder = 3;
-      headCore.add(cornea);
+      this.eyeGaze.add(cornea);
     }
-    // Blinking upper eyelids: both lids in one mesh so the blink is one draw; moved down in update().
+    // Upper lids: both in one mesh, a spherical band over each eyeball; the blink rotates it down around the eye centres.
     {
-      const seg = Math.max(8, Math.round(14 * Math.max(0.6, cfg.seg)));
-      const parts: THREE.BufferGeometry[] = [];
-      for (const sx of [-1, 1]) {
-        parts.push(new THREE.SphereGeometry(0.042, seg, 4, 0, Math.PI * 2, 0, Math.PI * 0.5).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(sx * 0.072, 0.0745, 0.1335), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0)), new THREE.Vector3(1.06, 0.8, 1.02))));
-      }
-      this.lidMesh = new THREE.Mesh(mergeGeometries(parts, false)!, m.skin);
-      this.lidMesh.castShadow = false;
+      const upper = mergeGeometries([makeLidBand(-EX, -1, true, lidSegA, lidSegB), makeLidBand(EX, 1, true, lidSegA, lidSegB)], false)!;
+      this.lidMesh = new THREE.Mesh(upper, m.face);
+      this.lidMesh.castShadow = false; this.lidMesh.receiveShadow = true;
       headCore.add(this.lidMesh);
     }
+    // Upper lashes: curved cards rooted at the upper lid margin; children of the lid mesh so they blink with it.
+    {
+      const lpos: number[] = [], luv: number[] = [], lidx: number[] = [];
+      const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.035, 0.035); return i; };
+      for (const sx of [-1, 1]) {
+        const nL = this.detail === 'low' ? 5 : 9;
+        for (let i = 0; i < nL; i++) {
+          const u = (i + 0.5) / nL, ap = -0.86 + 1.78 * u, a = ap * sx;
+          const b = lidMargin(ap, true) + 0.035;
+          const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
+          const rr = LID_R * 1.02;
+          const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
+          // outward lid normal and the tangent along the margin (lash width direction)
+          let nx2 = ct * sa, ny2 = st, nz2 = LID_Z * ct * ca; const nl = Math.hypot(nx2, ny2, nz2) || 1; nx2 /= nl; ny2 /= nl; nz2 /= nl;
+          let tx = ct * ca, ty2 = 0, tz = -ct * sa; const tl = Math.hypot(tx, ty2, tz) || 1; tx /= tl; tz /= tl;
+          const len = 0.0065 + 0.0042 * u * (0.7 + 0.3 * (i % 2));
+          const dx = nx2 * 0.42 + 0.26 * u * sx, dy = ny2 * 0.42 + 0.34 + 0.18 * u, dz = nz2 * 0.42;
+          const i0 = push(bx - tx * 0.0011, by, bz - tz * 0.0011), i1 = push(bx + tx * 0.0011, by, bz + tz * 0.0011);
+          const tip = push(bx + dx * len, by + dy * len, bz + dz * len);
+          lidx.push(i0, i1, tip);
+        }
+      }
+      const lg = new THREE.BufferGeometry();
+      lg.setAttribute('position', new THREE.Float32BufferAttribute(lpos, 3));
+      lg.setAttribute('uv', new THREE.Float32BufferAttribute(luv, 2));
+      lg.setIndex(lidx); lg.computeVertexNormals();
+      const lash = new THREE.Mesh(lg, m.brow);
+      lash.castShadow = false; lash.receiveShadow = false;
+      this.lidMesh.add(lash);
+    }
+    // Brows (alpha hair cards on the brow ridge) and short lower lashes in one draw.
+    {
+      const parts: THREE.BufferGeometry[] = [];
+      const n = this.detail === 'low' ? 6 : 10;
+      for (const sx of [-1, 1]) {
+        const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+        const P = (u: number): [number, number, number] => {
+          const nx = (1 - u) * (1 - u) * 0.12 + 2 * u * (1 - u) * 0.40 + u * u * 0.70;
+          const ny = (1 - u) * (1 - u) * 0.30 + 2 * u * (1 - u) * 0.40 + u * u * 0.27;
+          return [nx, ny, Math.sqrt(Math.max(0.02, 1 - nx * nx - ny * ny))];
+        };
+        for (let i = 0; i <= n; i++) {
+          const u = i / n; const c = P(u);
+          const d2 = P(Math.min(1, u + 0.02)), d1 = P(Math.max(0, u - 0.02));
+          let tx = d2[0] - d1[0], ty = d2[1] - d1[1]; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+          const hx = -ty, hy = tx;
+          const hwB = 0.046 * Math.pow(1 - u, 0.6) + 0.009;
+          for (let ci = 0; ci < 3; ci++) {
+            const off = (ci - 1) * hwB;
+            const bx = c[0] + hx * off, by = c[1] + hy * off;
+            const bz = Math.sqrt(Math.max(0.02, 1 - bx * bx - by * by));
+            const [px, py, pz] = headSculpt(sx * bx, by, bz);
+            const nl = Math.hypot(bx / HR.x, by / HR.y, bz / HR.z) || 1;
+            const lift = 0.0035 + 0.002 * (ci === 1 ? 1 : 0.35) + 0.0015 * Math.sin(u * Math.PI);
+            pos.push(px + (bx / HR.x) / nl * sx * lift, py + (by / HR.y) / nl * lift, pz + (bz / HR.z) / nl * lift);
+            uv.push(u, 1 - ci / 2);
+          }
+        }
+        for (let i = 0; i < n; i++) for (let ci = 0; ci < 2; ci++) {
+          const a = i * 3 + ci, bb = a + 3;
+          idx.push(a, bb, a + 1, bb, bb + 1, a + 1);
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(idx); g.computeVertexNormals();
+        parts.push(g);
+        // lower lashes (static, short, angled down and out)
+        const nLo = this.detail === 'low' ? 4 : 6;
+        const lpos: number[] = [], luv: number[] = [], lidx: number[] = [];
+        const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.035, 0.035); return i; };
+        for (let i = 0; i < nLo; i++) {
+          const u2 = (i + 0.6) / (nLo + 0.4), ap = -0.7 + 1.4 * u2, a = ap * sx;
+          const b = lidMargin(ap, false) - 0.02;
+          const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
+          const rr = ER + 0.0022;
+          const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
+          const len = 0.0042 + 0.0016 * u2;
+          const dx = 0.22 * u2 * sx, dy = -0.55, dz = 0.3;
+          const i0 = push(bx - 0.0009, by, bz), i1 = push(bx + 0.0009, by, bz);
+          const tip = push(bx + dx * len, by + dy * len, bz + dz * len);
+          lidx.push(i0, i1, tip);
+        }
+        const lg = new THREE.BufferGeometry();
+        lg.setAttribute('position', new THREE.Float32BufferAttribute(lpos, 3));
+        lg.setAttribute('uv', new THREE.Float32BufferAttribute(luv, 2));
+        lg.setIndex(lidx); lg.computeVertexNormals();
+        parts.push(lg);
+      }
+      const browMesh = new THREE.Mesh(mergeGeometries(parts, false)!, m.brow);
+      browMesh.castShadow = false; browMesh.receiveShadow = true;
+      headCore.add(browMesh);
+    }
+    // Wet line of both lids, tear ducts and the dark outer eye corners (lip material, one draw).
+    {
+      const parts: THREE.BufferGeometry[] = [];
+      const band = (sx: number, upper: boolean): THREE.BufferGeometry => {
+        const segsA = 10, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+        const R = ER + 0.0007;
+        for (let i = 0; i <= segsA; i++) {
+          const ap = -0.9 + 1.8 * (i / segsA), a = ap * sx, m0 = lidMargin(ap, upper);
+          const bs = upper ? [m0 - 0.055, m0 + 0.02] : [m0, m0 + 0.06];
+          for (let j = 0; j < 2; j++) {
+            const b = bs[j];
+            pos.push(sx * EX + R * Math.cos(b) * Math.sin(a), EY + R * Math.sin(b), EZ + R * LID_Z * Math.cos(b) * Math.cos(a));
+            uv.push(0, 0);
+          }
+        }
+        for (let i = 0; i < segsA; i++) { const a0 = i * 2, b0 = a0 + 2; idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1); }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(idx); g.computeVertexNormals();
+        return g;
+      };
+      for (const sx of [-1, 1]) {
+        parts.push(band(sx, true), band(sx, false));
+        parts.push(place(new THREE.SphereGeometry(1, 8, 6), sx * (EX - 0.0245), EY - 0.003, EZ + 0.0152, 0, 0, sx * 0.35, 0.0052, 0.0042, 0.0048));
+        parts.push(place(new THREE.SphereGeometry(1, 8, 6), sx * (EX + 0.0255), EY + 0.002, EZ + 0.0125, 0, 0, 0, 0.0038, 0.0068, 0.004));
+      }
+      const lipMesh = new THREE.Mesh(mergeGeometries(parts, false)!, m.lip);
+      lipMesh.castShadow = false; lipMesh.receiveShadow = true;
+      headCore.add(lipMesh);
+    }
 
-    // ---------- Hair: solid cap + alpha volume shell + strand cards
+    // ---------- Hair: dark scalp under-layer, alpha strand shell, swept crown, sides, fringe and long shoulder locks
     const hairRoot = new THREE.Group();
-    hairRoot.position.set(0, 0.07, 0.0);
-    hairRoot.scale.setScalar(0.72);
-    this.head.add(hairRoot);
+    headCore.add(hairRoot);
+    const scalpSeg = this.detail === 'low' ? 14 : this.detail === 'medium' ? 22 : 30;
+    const scalpRings = this.detail === 'high' ? 6 : 4;
     const hb = mk();
-    const hairCapGeo = new THREE.SphereGeometry(1, Math.max(12, Math.round(30 * cfg.seg)), Math.max(9, Math.round(20 * cfg.seg)), 0, Math.PI * 2, 0, Math.PI * 0.64);
-    hb.add(hairCapGeo, m.hair, 0, 0.1, -0.018, -0.55, 0, 0, 0.186, 0.194, 0.2);
-    hb.add(sph(16, 12), m.hair, 0, -0.055, -0.088, 0.25, 0, 0, 0.16, 0.17, 0.125);
-    hb.build(hairRoot);
-    // Volume shell: strand-trimmed alpha layer hovering just over the cap.
-    const shell = new THREE.Mesh(hairCapGeo, m.hairShell);
-    shell.position.set(0, 0.104, -0.02); shell.rotation.set(-0.55, 0.35, 0); shell.scale.set(0.199, 0.206, 0.214);
+    hb.add(makeScalpGeo(scalpSeg, scalpRings, 0.005, 1, 0, 0.02), m.hair, 0, 0, 0);
+    hb.build(hairRoot, false);
+    const shell = new THREE.Mesh(makeScalpGeo(scalpSeg, Math.max(3, scalpRings - 1), 0.012, 2, Math.PI, 0.09), m.hairShell);
     shell.castShadow = false; shell.receiveShadow = true;
     hairRoot.add(shell);
 
-    this.hairBack.position.set(0, 0.1, -0.02);
-    hairRoot.add(this.hairBack);
-    const pick = <T,>(arr: T[], n: number): T[] => { const out: T[] = []; const cnt = Math.max(1, Math.min(arr.length, n)); for (let i = 0; i < cnt; i++) out.push(arr[Math.round((i / (cnt - 1 || 1)) * (arr.length - 1))]); return out; };
-    const cards: THREE.BufferGeometry[] = [];
-    const backA = [2.08, 2.32, 2.56, 2.8, 3.05, 3.3, 3.54, 3.78, 4.02, 4.2];
-    for (const a of pick(backA, Math.round(10 * cfg.hair))) {
-      const i = Math.round(((a - 2.08) / 2.12) * 9 + 0.01);
-      const len = 0.62 + Math.sin(i * 1.7) * 0.07 + (i < 3 || i > 6 ? 0.05 : 0);
-      cards.push(place(lock(0.12 + (i % 2) * 0.025, len, 0.05 + (i % 3) * 0.012, 0.4), Math.sin(a) * 0.148, 0.115, Math.cos(a) * 0.155, -0.1, a, 0));
+    // Flow cards in two groups (back/crown pivots at the crown, front/face-framing pivots at the crown-front).
+    const backPivot = new THREE.Vector3(0, 0.16, -0.07), frontPivot = new THREE.Vector3(0, 0.16, -0.01);
+    this.hairBack.position.copy(backPivot);
+    this.hairFront.position.copy(frontPivot);
+    hairRoot.add(this.hairBack, this.hairFront);
+    const backCards: THREE.BufferGeometry[] = [], frontCards: THREE.BufferGeometry[] = [];
+    const C = (arr: THREE.BufferGeometry[], pivot: THREE.Vector3, p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs = 5, seed = 1): void => {
+      const g = flowCard(p0, d0, len, w0, w1, lift0, lift1, grav, curl, segs, seed);
+      g.translate(-pivot.x, -pivot.y, -pivot.z);
+      arr.push(g);
+    };
+    // Crown: swept from a side part on his right across the top and back, lying close to the skull (two layers).
+    C(backCards, backPivot, [-0.30, 0.70, 0.62], [0.58, 0.30, -0.72], 0.30, 0.135, 0.045, 0.010, 0.042, 0.42, 0.04, 5, 1);
+    C(backCards, backPivot, [-0.34, 0.86, 0.36], [0.58, 0.10, -0.80], 0.34, 0.14, 0.048, 0.010, 0.046, 0.44, 0.03, 5, 2);
+    C(backCards, backPivot, [-0.36, 0.90, 0.02], [0.52, -0.22, -0.82], 0.36, 0.145, 0.05, 0.010, 0.048, 0.48, 0.02, 6, 3);
+    C(backCards, backPivot, [-0.34, 0.80, -0.38], [0.40, -0.55, -0.72], 0.36, 0.14, 0.05, 0.010, 0.046, 0.56, 0.0, 6, 4);
+    C(backCards, backPivot, [0.02, 0.86, 0.50], [0.58, 0.26, -0.78], 0.30, 0.135, 0.045, 0.010, 0.042, 0.40, 0.04, 5, 5);
+    C(backCards, backPivot, [0.30, 0.82, 0.42], [0.44, 0.10, -0.88], 0.32, 0.14, 0.046, 0.010, 0.042, 0.44, 0.03, 5, 6);
+    C(backCards, backPivot, [0.52, 0.72, 0.20], [0.25, -0.25, -0.90], 0.34, 0.135, 0.045, 0.010, 0.044, 0.50, 0.0, 5, 7);
+    C(backCards, backPivot, [0.42, 0.84, -0.22], [0.20, -0.45, -0.85], 0.36, 0.135, 0.048, 0.010, 0.046, 0.54, -0.03, 6, 8);
+    C(backCards, backPivot, [-0.62, 0.62, 0.36], [-0.24, 0.10, -0.95], 0.32, 0.12, 0.04, 0.010, 0.040, 0.44, 0.04, 5, 9);
+    C(backCards, backPivot, [-0.66, 0.52, -0.20], [-0.20, -0.40, -0.88], 0.34, 0.12, 0.04, 0.010, 0.042, 0.52, -0.03, 5, 10);
+    // Second top layer: a little shorter, offset between the first, to close every gap on the crown.
+    C(backCards, backPivot, [-0.16, 0.74, 0.62], [0.62, 0.18, -0.76], 0.28, 0.13, 0.042, 0.016, 0.040, 0.42, 0.04, 5, 51);
+    C(backCards, backPivot, [-0.14, 0.88, 0.32], [0.60, -0.04, -0.80], 0.30, 0.135, 0.045, 0.016, 0.040, 0.45, 0.03, 5, 52);
+    C(backCards, backPivot, [-0.12, 0.88, -0.08], [0.52, -0.32, -0.80], 0.32, 0.135, 0.045, 0.016, 0.041, 0.50, 0.02, 6, 53);
+    C(backCards, backPivot, [0.18, 0.88, 0.36], [0.46, -0.06, -0.86], 0.30, 0.135, 0.042, 0.015, 0.040, 0.44, 0.03, 5, 54);
+    C(backCards, backPivot, [0.46, 0.80, 0.02], [0.26, -0.36, -0.88], 0.32, 0.13, 0.042, 0.015, 0.040, 0.50, 0.0, 5, 55);
+    C(backCards, backPivot, [-0.48, 0.74, 0.40], [0.20, 0.08, -0.94], 0.30, 0.125, 0.04, 0.015, 0.038, 0.44, 0.04, 5, 56);
+    C(backCards, backPivot, [0.66, 0.64, 0.02], [-0.06, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 57);
+    C(backCards, backPivot, [-0.70, 0.66, 0.0], [0.04, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 58);
+    // Hairline layer: cards rooted on the front hairline sweeping across and back over the forehead, plus two lifted quiff cards.
+    C(frontCards, frontPivot, [-0.34, 0.60, 0.72], [0.72, 0.20, -0.60], 0.20, 0.12, 0.04, 0.010, 0.034, 0.22, 0.05, 5, 11);
+    C(frontCards, frontPivot, [-0.08, 0.62, 0.76], [0.76, 0.16, -0.58], 0.22, 0.105, 0.036, 0.010, 0.036, 0.22, 0.05, 5, 12);
+    C(frontCards, frontPivot, [0.18, 0.62, 0.74], [0.68, 0.08, -0.68], 0.24, 0.105, 0.036, 0.010, 0.036, 0.26, 0.04, 5, 13);
+    C(frontCards, frontPivot, [0.42, 0.58, 0.66], [0.52, -0.10, -0.80], 0.26, 0.095, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 14);
+    C(frontCards, frontPivot, [-0.52, 0.58, 0.60], [-0.40, 0.12, -0.88], 0.24, 0.09, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 15);
+    C(frontCards, frontPivot, [-0.10, 0.66, 0.74], [0.55, 0.48, -0.58], 0.24, 0.095, 0.036, 0.020, 0.066, 0.12, 0.06, 5, 16);
+    C(frontCards, frontPivot, [0.16, 0.66, 0.72], [0.60, 0.42, -0.64], 0.26, 0.095, 0.036, 0.020, 0.062, 0.13, 0.06, 5, 17);
+    // Sides: both sides flow down and back over the temples and behind the ears; wisps frame the face.
+    for (const s of [-1, 1]) {
+      const k = s > 0 ? 20 : 0;
+      C(frontCards, frontPivot, [s * 0.72, 0.44, 0.50], [s * 0.26, -0.28, -0.90], 0.30, 0.10, 0.036, 0.010, 0.032, 0.45, 0.03, 5, k + 1);
+      C(frontCards, frontPivot, [s * 0.82, 0.30, 0.36], [s * 0.12, -0.46, -0.86], 0.30, 0.09, 0.036, 0.010, 0.030, 0.55, 0.02, 6, k + 2);
+      C(frontCards, frontPivot, [s * 0.66, 0.50, 0.56], [s * 0.22, -0.86, 0.04], 0.23, 0.05, 0.022, 0.010, 0.024, 0.82, s * 0.04, 5, k + 3);
+      C(frontCards, frontPivot, [s * 0.60, 0.54, 0.64], [s * 0.55, -0.16, -0.80], 0.24, 0.09, 0.032, 0.010, 0.030, 0.42, 0.03, 5, k + 8);
+      C(frontCards, frontPivot, [s * 0.78, 0.68, 0.10], [0, -0.35, -0.94], 0.30, 0.125, 0.04, 0.009, 0.022, 0.5, 0.02, 5, k + 9);
+      C(backCards, backPivot, [s * 0.96, 0.34, -0.05], [0, -0.75, -0.65], 0.30, 0.115, 0.04, 0.009, 0.024, 0.6, 0.02, 5, k + 10);
+      C(backCards, backPivot, [s * 0.86, 0.55, 0.05], [0, -0.45, -0.85], 0.30, 0.09, 0.03, 0.012, 0.034, 0.5, 0.03, 5, k + 4);
+      C(backCards, backPivot, [s * 0.82, 0.60, -0.36], [-s * 0.05, -0.5, -0.85], 0.32, 0.095, 0.03, 0.012, 0.034, 0.5, 0.0, 5, k + 5);
+      C(backCards, backPivot, [s * 0.70, 0.36, 0.25], [s * 0.15, -0.80, -0.45], 0.34, 0.09, 0.03, 0.011, 0.034, 0.6, 0.03, 6, k + 6);
+      // long shoulder-front lock falling from behind the ear onto the chest
+      C(frontCards, frontPivot, [s * 0.86, 0.18, 0.30], [s * 0.04, -0.85, 0.22], 0.50, 0.072, 0.028, 0.03, 0.05, 0.95, -s * 0.08, 7, k + 7);
     }
-    for (let i = 0; i < Math.round(7 * cfg.hair); i++) {
-      const a = 2.28 + (i / Math.max(1, Math.round(7 * cfg.hair) - 1)) * 1.72;
-      cards.push(place(lock(0.095, 0.46 + (i % 2) * 0.07, 0.04, 0.45), Math.sin(a) * 0.168, 0.14, Math.cos(a) * 0.172, -0.16, a, 0));
+    // Back: long shoulder-length locks, outer layer then inner layer.
+    {
+      const br = (a: number, ny: number): [number, number, number] => { const c = Math.sqrt(1 - ny * ny); return [c * Math.sin(a), ny, c * Math.cos(a)]; };
+      for (let i = 0; i < 7; i++) {
+        const u = (i + 0.5) / 7, a = Math.PI * 0.62 + u * Math.PI * 0.76;
+        C(backCards, backPivot, br(a, 0.36 - 0.16 * Math.sin(u * Math.PI)), [Math.sin(a) * 0.35, -0.75, Math.cos(a) * 0.35], 0.56 + 0.09 * Math.sin(i * 2.1), 0.11, 0.05, 0.035, 0.075, 0.85, i % 2 ? 0.1 : -0.08, 7, 30 + i);
+      }
+      for (let i = 0; i < 5; i++) {
+        const u = (i + 0.5) / 5, a = Math.PI * 0.72 + u * Math.PI * 0.56;
+        C(backCards, backPivot, br(a, 0.12), [Math.sin(a) * 0.3, -0.9, Math.cos(a) * 0.3], 0.42 + 0.06 * Math.sin(i * 1.7), 0.105, 0.046, 0.022, 0.046, 0.9, i % 2 ? -0.08 : 0.08, 6, 40 + i);
+      }
     }
-    const topCards: THREE.BufferGeometry[] = [];
-    const nTop = 0; // crown strands are carried by the hair shell; loose cards above the head read as a fountain
-    for (let i = 0; i < nTop; i++) {
-      const u = nTop > 1 ? ((i / (nTop - 1)) * 2 - 1) : 0;
-      const x = u * 0.135, y = 0.112 - u * u * 0.028, z = 0.168 - u * u * 0.075;
-      topCards.push(place(lock(0.085, 0.2, 0.08, 0.3), x, y - 0.006, z, 2.3, 0, -u * 1.1));
-      topCards.push(place(lock(0.075, 0.15, 0.06, 0.4), x * 0.8, y + 0.004, z + 0.012, 2.4, 0, -u * 1.25));
+    // Preset thinning: medium drops every third card, low keeps every other card.
+    const keepCards = (list: THREE.BufferGeometry[]): THREE.BufferGeometry[] => list.filter((_, i) => cfg.hair >= 0.99 || (cfg.hair >= 0.6 ? i % 3 !== 2 : i % 2 === 0));
+    {
+      const bk = keepCards(backCards);
+      const backMesh = new THREE.Mesh(mergeGeometries(bk, false)!, m.hairCard);
+      backMesh.castShadow = false; backMesh.receiveShadow = true;
+      this.hairBack.add(backMesh);
+      const fr = keepCards(frontCards);
+      const frontMesh = new THREE.Mesh(mergeGeometries(fr, false)!, m.hairCard);
+      frontMesh.castShadow = false; frontMesh.receiveShadow = true;
+      this.hairFront.add(frontMesh);
     }
-    const backMesh = new THREE.Mesh(mergeGeometries(cards.concat(topCards), false)!, m.hairCard);
-    backMesh.castShadow = false; backMesh.receiveShadow = true;
-    this.hairBack.add(backMesh);
 
-    // Side locks and swept fringe framing the face.
-    this.hairFront.position.copy(hairRoot.position);
-    this.hairFront.scale.copy(hairRoot.scale);
-    this.head.add(this.hairFront);
-    const front: THREE.BufferGeometry[] = [];
-    for (const sx of [-1, 1]) {
-      front.push(place(lock(0.085, 0.47, 0.05, 0.5), sx * 0.142, 0.13, 0.045, -0.06, sx * 1.2, sx * 0.06));
-      front.push(place(lock(0.065, 0.33, 0.035, 0.55), sx * 0.128, 0.14, 0.085, -0.08, sx * 0.92, sx * 0.1));
-      if (cfg.hair > 0.5) for (let k = 0; k < 2; k++) front.push(place(lock(0.08, 0.16, 0.028, 0.3), sx * (0.05 + k * 0.055), 0.185, 0.1 - k * 0.03, -1.82 + k * 0.1, 0, sx * -0.3));
-    }
-    // The fringe is left out on purpose: alpha strand cards over the face read as scratches at close range.
-    const frontMesh = new THREE.Mesh(mergeGeometries(front, false)!, m.hairCard);
-    frontMesh.castShadow = false; frontMesh.receiveShadow = true;
-    this.hairFront.add(frontMesh);
-
-    // Gold circlet with a diamond brow ornament and the brow gem.
+    // Fitted gold circlet that follows the skull surface, with the diamond brow ornament and the brow gem.
     if (trim) {
       const hc = mk();
-      hc.g(tor(0.178, 0.011, 30, 8), 0, 0.135, -0.005, Math.PI / 2 - 0.14, 0, 0, 1, 1, 1);
-      hc.g(rbox(0.04, 0.04, 0.02, 0.008), 0, 0.15, 0.186, -0.2, 0, Math.PI / 4);
-      hc.add(octGeo, m.gem, 0, 0.152, 0.2, 0, 0, 0, 0.017, 0.021, 0.014);
-      hc.build(hairRoot, false);
+      const cs = this.detail === 'low' ? 16 : this.detail === 'medium' ? 40 : 56, ringN = 6;
+      const cpos: number[] = [], cidx: number[] = [];
+      for (let i = 0; i <= cs; i++) {
+        const a = (i / cs) * Math.PI * 2;
+        const ny = 0.555 + 0.03 * (1 - Math.cos(a)) * 0.5;
+        const c = Math.sqrt(1 - ny * ny);
+        const nx = c * Math.sin(a), nz = c * Math.cos(a);
+        const [px, py, pz] = headSculpt(nx, ny, nz);
+        let ox = nx / HR.x, oz = nz / HR.z; const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol;
+        const cx0 = px + ox * 0.006, cz0 = pz + oz * 0.006;
+        for (let j = 0; j < ringN; j++) {
+          const th = (j / ringN) * Math.PI * 2;
+          cpos.push(cx0 + ox * 0.0045 * Math.cos(th), py + 0.011 * Math.sin(th), cz0 + oz * 0.0045 * Math.cos(th));
+        }
+      }
+      for (let i = 0; i < cs; i++) for (let j = 0; j < ringN; j++) {
+        const a0 = i * ringN + j, a1 = i * ringN + (j + 1) % ringN, b0 = a0 + ringN, b1 = a1 + ringN;
+        cidx.push(a0, b0, a1, b0, b1, a1);
+      }
+      const cg = new THREE.BufferGeometry();
+      cg.setAttribute('position', new THREE.Float32BufferAttribute(cpos, 3));
+      cg.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(cpos.length / 3 * 2), 2));
+      cg.setIndex(cidx); cg.computeVertexNormals();
+      hc.g(cg, 0, 0, 0);
+      const [fx, fy, fz] = headSculpt(0, 0.545, Math.sqrt(1 - 0.545 * 0.545));
+      hc.g(rbox(0.046, 0.046, 0.02, 0.008), fx, fy, fz + 0.011, -0.18, 0, Math.PI / 4);
+      hc.add(octGeo, m.gem, fx, fy + 0.002, fz + 0.023, 0, 0, 0, 0.018, 0.022, 0.014);
+      hc.build(headCore, false);
     }
     if (tier >= 1) {
       const halo = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.022, 8, 36), m.emblem);
@@ -563,14 +905,15 @@ export class HeroRig {
       this.halo = halo;
     }
 
+
     // ============================================================ ARMS
     this.armL.position.set(-0.355, 0.615, 0.0);
     this.armR.position.set(0.355, 0.615, 0.0);
     this.torso.add(this.armL, this.armR);
     for (const [arm, fore, sx] of [[this.armL, this.foreL, -1], [this.armR, this.foreR, 1]] as [THREE.Group, THREE.Group, number][]) {
       const ab = mk();
-      ab.k(sph(16, 12), sx * 0.015, -0.01, 0, 0, 0, 0, 0.105, 0.105, 0.105);
-      ab.k(cyl(0.098, 0.08, 0.34, 16), 0, -0.21, 0, 0, 0, 0, 1, 1, 0.95);
+      ab.k(sph(10, 8), sx * 0.015, -0.01, 0, 0, 0, 0, 0.105, 0.105, 0.105);
+      ab.k(cyl(0.098, 0.08, 0.34, 10), 0, -0.21, 0, 0, 0, 0, 1, 1, 0.95);
       // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
       ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
       ab.g(rbox(0.148, 0.16, 0.142, 0.04), 0, -0.22, 0.008);
@@ -587,7 +930,7 @@ export class HeroRig {
       fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
       fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
       // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
-      fb.add(cyl(0.086, 0.068, 0.3, 16), m.leather, 0, -0.16, 0);
+      fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0);
       fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
       fb.b(tor(0.075, 0.012, 18, 6), 0, -0.305, 0, Math.PI / 2, 0, 0);
       fb.b(tor(0.088, 0.011, 18, 6), 0, -0.045, 0, Math.PI / 2, 0, 0);
@@ -629,8 +972,8 @@ export class HeroRig {
       leg.position.set(sx * 0.16, 1.12, 0);
       this.body.add(leg);
       const lb = mk();
-      lb.k(sph(16, 12), 0, -0.02, 0, 0, 0, 0, 0.118, 0.118, 0.115);
-      lb.k(cyl(0.118, 0.098, 0.38, 18), 0, -0.24, 0, 0, 0, 0, 1, 1, 0.95);
+      lb.k(sph(10, 8), 0, -0.02, 0, 0, 0, 0, 0.118, 0.118, 0.115);
+      lb.k(cyl(0.118, 0.098, 0.38, 12), 0, -0.24, 0, 0, 0, 0, 1, 1, 0.95);
       // Cuisse: shaped thigh plate, raised centre, bronze bands and rivets.
       lb.g(sph(22, 16), sx * 0.004, -0.16, 0.05, 0.06, 0, sx * -0.03, 0.128, 0.16, 0.12);
       lb.g(rbox(0.19, 0.2, 0.045, 0.035), 0, -0.27, 0.088, 0.08, 0, 0);
@@ -647,7 +990,7 @@ export class HeroRig {
       sb.b(rbox(0.135, 0.048, 0.045, 0.014), 0, -0.04, 0.098);
       sb.g(cone(0.045, 0.1, 10), sx * 0.108, -0.01, 0.02, 0, 0, sx * 1.9);
       // Greave: shaped shin plate with a centre ridge, two bronze bands and rivets.
-      sb.k(cyl(0.09, 0.07, 0.4, 18), 0, -0.26, 0);
+      sb.k(cyl(0.09, 0.07, 0.40, 12), 0, -0.26, 0);
       sb.g(rbox(0.142, 0.38, 0.056, 0.035), 0, -0.26, 0.06);
       sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.09, 0.064);
       sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.43, 0.06);
@@ -927,10 +1270,12 @@ export class HeroRig {
     // Tabard sway.
     this.tabard.rotation.x = 0.05 + walkK * 0.08 + runK * 0.22 + Math.sin(time * 2.6) * 0.035;
     this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + runK * Math.sin(runPh) * 0.04;
-    // Hair sway.
-    this.hairBack.rotation.x = Math.sin(time * 1.3) * 0.025 + walkK * 0.03 + runK * 0.09;
-    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.018 + runK * Math.sin(runPh) * 0.03 + this.body.rotation.z * 0.6;
-    this.hairFront.rotation.z = Math.sin(time * 0.8) * 0.006;
+    // Hair sway: crown and back locks move with the wind and the gait, the front wisps barely move.
+    const wind = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 2.7 + 0.6) * 0.012;
+    this.hairBack.rotation.x = wind + walkK * 0.03 + runK * 0.09;
+    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + runK * Math.sin(runPh) * 0.03 + this.body.rotation.z * 0.6;
+    this.hairFront.rotation.z = Math.sin(time * 0.8) * 0.008;
+    this.hairFront.rotation.x = wind * 0.35;
 
     // Gems: emissive pulse above the bloom threshold, plus the small additive glow sprites.
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
@@ -940,7 +1285,7 @@ export class HeroRig {
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;
     iu.uTime.value = time;
-    iu.uPupil.value = 0.17 + 0.018 * Math.sin(time * 0.7);
+    iu.uPupil.value = 0.27 + 0.018 * Math.sin(time * 0.7);
     this.blinkT -= dt;
     if (this.blinkT <= 0) { this.blinkT = 3.0 + Math.random() * 2.4; this.blink = 1; }
     let amt = 0;
@@ -950,8 +1295,19 @@ export class HeroRig {
       amt = this.blink > 0 ? Math.max(k, this.blink * 0.6) : k;
     }
     this.blinkAmt = amt;
-    this.lidMesh.position.y = -amt * 0.034;
+    // The upper lids rotate down around the eye centres; the mesh is shifted so the rotation pivots there.
+    const bth = -amt * 0.66, bcs = Math.cos(bth), bsn = Math.sin(bth);
+    this.lidMesh.rotation.x = bth;
+    this.lidMesh.position.y = LID_PIVOT_Y * (1 - bcs) + LID_PIVOT_Z * bsn;
+    this.lidMesh.position.z = LID_PIVOT_Z * (1 - bcs) - LID_PIVOT_Y * bsn;
     iu.uLid.value = amt * 0.75;
+    // Living gaze: tiny saccades and a slow drift, always forward.
+    this.gazeT -= dt;
+    if (this.gazeT <= 0) { this.gazeT = 1.4 + Math.random() * 2.4; this.gazeX = (Math.random() - 0.5) * 0.05; this.gazeY = (Math.random() - 0.5) * 0.022; }
+    const gk = Math.min(1, dt * 16);
+    this.gazeCur.x += (this.gazeX - this.gazeCur.x) * gk; this.gazeCur.y += (this.gazeY - this.gazeCur.y) * gk;
+    this.eyeGaze.rotation.y = this.gazeCur.x + Math.sin(time * 0.43) * 0.01;
+    this.eyeGaze.rotation.x = -this.gazeCur.y;
 
     if (this.aura.visible) {
       const ap = 0.5 + Math.sin(time * 3.2) * 0.12;
