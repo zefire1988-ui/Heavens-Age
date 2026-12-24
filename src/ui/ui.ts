@@ -29,6 +29,7 @@ const SLOT_ORDER: { slot: string; label: string }[] = [
 export class UI implements GameUi {
   game!: Game;
   private uiEl: HTMLElement;
+  private showcase: { stop(): void } | null = null;
   private hudEl: HTMLElement;
   private hudMounted = false;
   private accountEl: HTMLElement | null = null;
@@ -85,6 +86,7 @@ export class UI implements GameUi {
     const el = document.createElement('div');
     el.className = 'screen'; el.id = 'account-screen';
     const bgHtml = `<div class="snow-layer"></div>
+      <canvas class="title-showcase" id="title-showcase" aria-label="Hero showcase"></canvas>
       <div class="mountains">
         <svg viewBox="0 0 1440 520" preserveAspectRatio="none" aria-hidden="true">
           <defs>
@@ -205,6 +207,15 @@ export class UI implements GameUi {
         <div class="account-note" id="acc-foot">${server.accounts ? 'Signed-in heroes get server-authoritative inventory, coins, upgrades, banks and trades, protected by Titan Guard.' : 'Your hero name is blank until you type it. Progress is saved locally in this browser.'}</div>
       </div>`;
     this.uiEl.appendChild(el); this.accountEl = el;
+    // Title showcase: a close camera circles the hero on the title screen (loaded after the screen is visible).
+    this.showcase?.stop(); this.showcase = null;
+    const tsCanvas = el.querySelector('#title-showcase') as HTMLCanvasElement | null;
+    if (tsCanvas && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      void import('../core/showcase').then((m) => {
+        if (!document.body.contains(tsCanvas)) return;
+        try { const s = new m.TitleShowcase(tsCanvas); s.start(); this.showcase = s; } catch { /* showcase is optional */ }
+      });
+    }
 
     // ---------------- local/offline flow
     const finishLocal = (fn: () => void): void => { this.accountEl?.remove(); this.accountEl = null; fn(); };
@@ -292,6 +303,7 @@ export class UI implements GameUi {
   // ============================================================ LOADING
   showLoading(title: string, sub: string): void {
     this.hideLoading();
+    this.showcase?.stop(); this.showcase = null;
     const el = document.createElement('div');
     el.className = 'loading-wrap';
     el.innerHTML = `<h2>${escapeHtml(title)}</h2><div class="game-sub" style="margin-bottom:4px">${escapeHtml(sub)}</div>
@@ -380,7 +392,9 @@ export class UI implements GameUi {
             <button type="submit">Send</button>
           </form>
         </div>
+        <div class="orb hp-orb clickable" id="orb-hp" title="Health"><i id="orb-hp-fill"></i><b>HP</b></div>
         <div class="action-bar" id="hud-actions"></div>
+        <div class="orb mp-orb clickable" id="orb-mp" title="Mana"><i id="orb-mp-fill"></i><b>MP</b></div>
         <div class="menu-tab clickable">
           <div class="menu-pop hidden" id="menu-pop">
             <button class="btn tiny" data-ui="panel" data-panel="character">🎒 Inventory <kbd>I</kbd></button>
@@ -420,10 +434,12 @@ export class UI implements GameUi {
         <div class="duel-prompt clickable" id="duel-prompt"></div>
         <div class="ctx-menu clickable" id="ctx-menu"></div>
         <div class="trade-modal hidden clickable" id="trade-modal"></div>
+        <div class="reward-modal hidden clickable" id="reward-modal"></div>
         <div class="touch-layer">
           <div class="joystick clickable" id="joy"><div class="joystick-knob" id="joy-knob"></div></div>
           <div class="touch-actions clickable">
             <button class="btn" id="touch-attack">⚔</button>
+            <button class="btn" id="touch-dodge">ROLL</button>
             <button class="btn" id="touch-interact">E</button>
             <button class="btn" id="touch-potion">🧪</button>
           </div>
@@ -540,6 +556,20 @@ export class UI implements GameUi {
     atk.addEventListener('pointerleave', () => this.game?.input.releaseAttack());
     q('touch-interact').addEventListener('click', () => this.game?.interact());
     q('touch-potion').addEventListener('click', () => this.quickPotion());
+    q('touch-dodge').addEventListener('pointerdown', (e) => { e.preventDefault(); this.game?.dodge(); });
+    // White orbs: click / tap the health orb to drink a potion; the mana orb shows the current resource.
+    q('orb-hp').addEventListener('click', () => this.quickPotion());
+    // Reward panel close.
+    const rm = q('reward-modal');
+    rm.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('[data-reward-close]')) rm.classList.add('hidden'); });
+  }
+
+  /** Boss reward panel shown after a boss kill. */
+  bossReward(title: string, sub: string, lines: string[]): void {
+    const id = 'reward-modal'; const el = document.getElementById(id); if (!el) return;
+    el.innerHTML = `<div class="reward-card"><div class="reward-glow"></div><div class="reward-kicker">Boss Defeated</div><h3>${escapeHtml(title)}</h3><div class="small muted">${escapeHtml(sub)}</div><ul class="reward-list">${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul><button class="btn primary" data-reward-close>Claim</button></div>`;
+    el.classList.remove('hidden');
+    window.setTimeout(() => { if (el.dataset.closed !== '1') { /* stays until dismissed */ } }, 100);
   }
 
   private quickPotion(): void {
@@ -863,6 +893,10 @@ export class UI implements GameUi {
     const mpW = Math.max(0, Math.min(100, (g.mp / g.stats.maxMp) * 100));
     if (Math.abs(mpW - this.last.mpW) > 0.2) { this.last.mpW = mpW; this.elMpFill.style.width = `${mpW}%`; }
     const mpT = `${Math.floor(g.mp)} / ${g.stats.maxMp}`; if (mpT !== this.last.mpT) { this.last.mpT = mpT; this.elMp.textContent = mpT; }
+    // Resource orbs at the bottom of the screen.
+    const ohp = document.getElementById('orb-hp-fill'), omp = document.getElementById('orb-mp-fill');
+    if (ohp) ohp.style.height = `${hpW}%`;
+    if (omp) omp.style.height = `${mpW}%`;
     const cur = g.xp - xpForLevelLocal(g.level); const need = xpToNextLocal(g.level);
     const xpW = g.level >= LEVEL_CAP ? 100 : Math.max(0, Math.min(100, (cur / Math.max(1, need)) * 100));
     if (Math.abs(xpW - this.last.xpW) > 0.3) { this.last.xpW = xpW; this.elXpFill.style.width = `${xpW}%`; }
@@ -893,7 +927,7 @@ export class UI implements GameUi {
       this.elSkillBtns = []; this.elSkillCds = [];
       const basic = BASIC_ATTACKS[g.jobId] ?? BASIC_ATTACKS.adventurer;
       const skills = skillsFor(g.jobId).slice(0, 6);
-      let html = `<button class="attack-btn" data-act="basic" title="${escapeHtml(basic.name)} · ${escapeHtml(basic.style)} basic attack. Left click or Space."><span class="sk-icon">⚔</span>Attack<small>LMB</small></button><div class="divider"></div>`;
+      let html = `<button class="attack-btn" data-act="basic" title="${escapeHtml(basic.name)} · ${escapeHtml(basic.style)} main attack. Right mouse (hold), or click a monster."><span class="sk-icon">⚔</span>Attack<small>RMB</small></button><button class="skill-btn dodge-skill" data-act="dodge" title="Dodge roll with a short burst of speed and brief invulnerability."><span class="sk-key">Space</span><span class="sk-icon">〰</span><span class="sk-name">Dodge</span><span class="sk-cd"></span></button><div class="divider"></div>`;
       for (let i = 0; i < 6; i++) {
         const s = skills[i];
         if (s) html += `<button class="skill-btn" data-act="skill" data-idx="${i}" title="${escapeHtml(s.name)} — ${escapeHtml(s.desc)} (${s.mp} MP, ${s.cd}s)"><span class="sk-key">${i + 1}</span><span class="sk-mp">${s.mp}</span><span class="sk-icon">${s.icon}</span><span class="sk-name">${escapeHtml(s.name)}</span><span class="sk-cd"></span></button>`;
@@ -907,6 +941,7 @@ export class UI implements GameUi {
         b.addEventListener('click', (ev) => {
           const btn = ev.currentTarget as HTMLButtonElement; const act = btn.dataset.act;
           if (act === 'basic') g.basicAttack();
+          else if (act === 'dodge') g.dodge();
           else if (act === 'skill') { const r = g.useSkill(Number(btn.dataset.idx)); if (!r.ok && r.message && r.message !== 'Busy.') { if (r.message === 'Not enough mana.') g.audio.play('error'); } }
           else if (act === 'potion') this.quickPotion();
         });
@@ -916,9 +951,21 @@ export class UI implements GameUi {
     for (let i = 0; i < this.elSkillBtns.length; i++) {
       const s = skills[i]; const btn = this.elSkillBtns[i]; if (!s) continue;
       const cd = g.skillCd[i] ?? 0;
-      if (cd > 0.05) { if (!btn.classList.contains('on-cd')) btn.classList.add('on-cd'); const txt = cd >= 1 ? String(Math.ceil(cd)) : cd.toFixed(1); if (this.elSkillCds[i].textContent !== txt) this.elSkillCds[i].textContent = txt; }
-      else if (btn.classList.contains('on-cd')) { btn.classList.remove('on-cd'); this.elSkillCds[i].textContent = ''; }
+      if (cd > 0.05) {
+        if (!btn.classList.contains('on-cd')) btn.classList.add('on-cd');
+        const txt = cd >= 1 ? String(Math.ceil(cd)) : cd.toFixed(1);
+        if (this.elSkillCds[i].textContent !== txt) this.elSkillCds[i].textContent = txt;
+        // Radial cooldown sweep on the button face.
+        btn.style.setProperty('--cd', `${Math.max(0, Math.min(1, cd / Math.max(0.1, s.cd))) * 360}deg`);
+      } else if (btn.classList.contains('on-cd')) { btn.classList.remove('on-cd'); this.elSkillCds[i].textContent = ''; btn.style.setProperty('--cd', '0deg'); }
       const noMp = g.mp < s.mp; if (btn.classList.contains('no-mp') !== noMp) btn.classList.toggle('no-mp', noMp);
+    }
+    // Dodge cooldown indicator.
+    const db = this.elActionBar.querySelector('.dodge-skill') as HTMLElement | null;
+    if (db) {
+      const dcd = g.dodgeCd ?? 0;
+      if (dcd > 0.05) { db.classList.add('on-cd'); db.style.setProperty('--cd', `${Math.min(1, dcd / 0.85) * 360}deg`); const c = db.querySelector('.sk-cd'); if (c) c.textContent = dcd.toFixed(1); }
+      else if (db.classList.contains('on-cd')) { db.classList.remove('on-cd'); db.style.setProperty('--cd', '0deg'); const c = db.querySelector('.sk-cd'); if (c) c.textContent = ''; }
     }
   }
 

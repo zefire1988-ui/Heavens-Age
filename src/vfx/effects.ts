@@ -201,6 +201,12 @@ export class Effects {
 
   addShake(v: number): void { if (v > this.shake) this.shake = Math.min(1.4, v); }
 
+  /** Short white-hot hit flash sprite on a struck target. Pooled through the ring slots' material budget (one shared material per colour). */
+  hitFlash(x: number, y: number, z: number, size: number, color = 0xffffff): void {
+    this.ring(x, y - 0.2, z, color, Math.max(0.8, size * 0.45), 0.16);
+    this.burst(x, y, z, color, 5, 3.4, 0.22, 0.8, 0.2, 2);
+  }
+
   // ---------- Skill choreography: each kind + vfx string makes a different show ----------
   playSkill(kind: string, vfx: string, x: number, y: number, z: number, yaw: number, range: number, radius: number, color: number, color2 = 0xffffff): void {
     const fx = Math.sin(yaw), fz = Math.cos(yaw);

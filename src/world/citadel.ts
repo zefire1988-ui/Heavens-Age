@@ -26,6 +26,8 @@ export interface CitadelCtx {
   ownedTownId: string | null;
   owner?: { guildName: string; tax: number } | null;
   event?: { id: string; name: string; icon: string; palette: number[] } | null;
+  /** Warm glows that switch on at night (windows, braziers). */
+  lamps?: THREE.Sprite[];
 }
 
 /** Canvas-text sprite used for the owning guild's name above the citadel banner. */
@@ -50,6 +52,10 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const bannerM = H.mat('cit_banner_' + c.id, S.banner, 0.8, 0.05, S.banner, 0.18);
   const winM = H.mat('cit_win_' + c.id, S.glow, 0.4, 0.0, S.glow, 2.4);
   const darkM = H.mat('cit_dark_' + c.id, 0x1a1c22, 0.8, 0.2);
+  const lamp = (parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.7): void => {
+    const s = H.glowSprite(parent, color, scale, x, y, z, opacity);
+    ctx.lamps?.push(s);
+  };
 
   // Raised stone plaza with a ring inlay.
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(48, 50, 0.8, 40), stoneM);
@@ -67,10 +73,24 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.box(g, wallM, 4.2, 6.5, 17.4, x, 5.6, z, -a);
     H.box(g, trimM, 4.6, 0.5, 17.8, x, 9.0, z, -a, 0, 0, false);
     if (i % 3 === 0) {
-      H.cyl(g, stoneM, 3.4, 4.0, 14, x, 7, z, 10);
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(4.2, 5, 10), i % 2 ? roofM : trimM); cap.position.set(x, 16.6, z); cap.castShadow = true; g.add(cap);
-      H.glowSprite(g, S.glow, 10, x, 19.5, z, 0.55);
+      // Tall watch tower with a battlement and a steep spire.
+      const tall = 18 + (i % 2) * 6;
+      H.cyl(g, stoneM, 3.4, 4.4, tall, x, tall * 0.5, z, 10);
+      H.cyl(g, wallM, 4.4, 4.4, 1.4, x, tall, z, 10);
+      for (let k = 0; k < 6; k++) { const a2 = k / 6 * Math.PI * 2; H.box(g, stoneM, 1.0, 1.6, 1.0, x + Math.cos(a2) * 3.7, tall + 1.3, z + Math.sin(a2) * 3.7, 0, 0, 0, false); }
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(4.4, 9, 10), i % 2 ? roofM : trimM); cap.position.set(x, tall + 5.6, z); cap.castShadow = true; g.add(cap);
+      lamp(g, S.glow, 12, x, tall + 2.0, z, 0.65);
     }
+  }
+  // Inner skyline: a ring of tall slender towers behind the houses so the citadel reads as a real city silhouette from afar.
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + 0.2;
+    if (Math.abs(a - Math.PI / 2) < 0.75) continue;
+    const r = 58 + (i % 2) * 6; const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const th = 26 + (i % 3) * 7;
+    H.cyl(g, stoneM, 2.6, 3.6, th, x, th * 0.5 + 1, z, 9);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(3.6, 12 + (i % 2) * 4, 8), i % 2 ? roofM : trimM); spike.position.set(x, th + 7 + (i % 2) * 2, z); spike.castShadow = true; g.add(spike);
+    lamp(g, S.glow, 9, x, th - 2, z + 0.6, 0.5);
   }
 
   // Grand gate on the south side: twin towers, arch, portcullis, banners, braziers and guardian statues.
@@ -93,7 +113,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     // Gate braziers.
     H.cyl(gate, darkM, 0.5, 0.8, 2.4, sx * 4.2, 1.8, 5.4, 8);
     H.cyl(gate, glowM, 1.0, 0.6, 0.9, sx * 4.2, 3.4, 5.4, 8, 0, 0, 0, false);
-    H.glowSprite(gate, S.glow, 13, sx * 4.2, 4.2, 5.4, 0.85);
+    lamp(gate, S.glow, 13, sx * 4.2, 4.2, 5.4, 0.85);
     // Guardian statues facing the road.
     const st = new THREE.Group(); st.position.set(sx * 17.5, 0.6, 5.5); st.rotation.y = Math.PI + sx * 0.25; gate.add(st);
     H.box(st, stoneM, 3.6, 2.6, 3.6, 0, 1.3, 0);
@@ -127,7 +147,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     const r = 24; const x = Math.cos(a) * r, z = Math.sin(a) * r;
     H.cyl(g, darkM, 0.42, 0.85, 1.9, x, 1.45, z, 8);
     H.cyl(g, glowM, 0.95, 0.55, 0.8, x, 3.0, z, 8, 0, 0, 0, false);
-    H.glowSprite(g, S.glow, 10, x, 3.8, z, 0.8);
+    lamp(g, S.glow, 10, x, 3.8, z, 0.8);
   }
   // Inner statue pairs on the main avenue.
   for (const sx of [-1, 1]) {
@@ -173,7 +193,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.box(house, darkM, 2.0, 3.0, 0.3, 0, 2.9, d / 2 + 0.05, 0, 0, 0, false);
     H.box(house, winM, 1.2, 1.7, 0.2, w / 2 - 2.4, 1.4 + h * 0.62, d / 2 + 0.04, 0, 0, 0, false);
     H.box(house, winM, 1.2, 1.7, 0.2, -w / 2 + 2.4, 1.4 + h * 0.62, d / 2 + 0.04, 0, 0, 0, false);
-    H.glowSprite(house, S.glow, 6.5, 0, 3.6, d / 2 + 0.9, 0.5);
+    lamp(house, S.glow, 6.5, 0, 3.6, d / 2 + 0.9, 0.5);
+    lamp(house, 0xffc878, 5.0, w / 2 - 2.4, 1.4 + h * 0.62, d / 2 + 0.7, 0.6);
     if (kind === 'forge') {
       H.box(house, stoneM, 4, 7.5, 3.2, w / 2 + 1.6, 4.0, -1.2);
       H.box(house, H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 3.2), 1.8, 1.6, 0.3, w / 2 + 1.6, 3.4, 0.45, 0, 0, 0, false);

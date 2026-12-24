@@ -375,3 +375,41 @@ body.touch .touch-layer { display: block; }
 .party-dungeon:hover { border-color: rgba(255,210,120,0.55); background: rgba(255,210,120,0.08); }
 .party-dungeon.active { border-color: #ffd27a; background: rgba(255,210,120,0.16); box-shadow: 0 0 0 1px rgba(255,210,120,0.35) inset; }
 @media (max-width: 720px) { .party-hud { top: 64px; left: 8px; min-width: 150px; max-width: 200px; padding: 6px 8px; } .party-prompt { top: 70px; max-width: 94vw; flex-wrap: wrap; justify-content: center; } body.touch .party-hud { top: 150px; } }
+
+/* ---------- Cinematic overhaul: resource orbs, cooldown sweep, reward panel, phone dodge ---------- */
+.orb { position: absolute; bottom: 26px; width: 78px; height: 78px; border-radius: 50%; border: 2px solid rgba(255, 214, 130, 0.55); background: radial-gradient(circle at 35% 28%, rgba(255, 255, 255, 0.14), rgba(4, 8, 16, 0.92) 70%); box-shadow: 0 0 0 3px rgba(6, 10, 18, 0.85), 0 10px 28px rgba(0, 0, 0, 0.6), inset 0 0 18px rgba(0, 0, 0, 0.6); overflow: hidden; pointer-events: auto; z-index: 4; }
+.orb i { position: absolute; left: 0; right: 0; bottom: 0; height: 100%; display: block; transition: height 0.18s ease-out; }
+.orb b { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-display); font-size: 14px; letter-spacing: 0.08em; color: #fff; text-shadow: 0 2px 6px #000; }
+.hp-orb { left: calc(50% - 388px); }
+.hp-orb i { background: linear-gradient(180deg, #ff7a5a 0%, #d42a2a 45%, #6a0c0c 100%); box-shadow: inset 0 0 18px rgba(255, 140, 120, 0.55); }
+.mp-orb { right: calc(50% - 388px); }
+.mp-orb i { background: linear-gradient(180deg, #7ac8ff 0%, #2a6ad4 45%, #0c1e6a 100%); box-shadow: inset 0 0 18px rgba(150, 210, 255, 0.55); }
+.skill-btn { --cd: 0deg; }
+.skill-btn.on-cd .sk-cd { display: flex; background: conic-gradient(rgba(3, 6, 12, 0.84) 0deg var(--cd, 0deg), rgba(3, 6, 12, 0.08) var(--cd, 0deg) 360deg); text-shadow: 0 2px 8px #000; }
+.dodge-skill { border-color: rgba(150, 220, 255, 0.4); }
+.dodge-skill .sk-key { font-size: 8px; }
+.reward-modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 50% 40%, rgba(20, 16, 8, 0.55), rgba(2, 4, 10, 0.86)); backdrop-filter: blur(3px); }
+.reward-modal.hidden { display: none; }
+.reward-card { position: relative; width: min(460px, 92vw); padding: 26px 26px 22px; border-radius: 18px; text-align: center; background: linear-gradient(180deg, rgba(30, 26, 20, 0.97), rgba(12, 12, 18, 0.98)); border: 1px solid rgba(255, 205, 110, 0.55); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.7), inset 0 0 40px rgba(255, 190, 80, 0.08); overflow: hidden; }
+.reward-glow { position: absolute; top: -70px; left: 50%; width: 280px; height: 180px; transform: translateX(-50%); background: radial-gradient(ellipse at center, rgba(255, 200, 90, 0.35), transparent 70%); pointer-events: none; }
+.reward-kicker { font-size: 11px; letter-spacing: 0.24em; text-transform: uppercase; color: #ffca6a; }
+.reward-card h3 { margin: 6px 0 2px; font-family: var(--font-display); font-size: 28px; background: linear-gradient(180deg, #fff6d8, #ffca50); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.reward-list { list-style: none; margin: 16px 0 18px; padding: 0; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+.reward-list li { padding: 8px 12px; border-radius: 10px; background: rgba(255, 210, 120, 0.08); border: 1px solid rgba(255, 210, 120, 0.2); color: #f2ead6; font-size: 13px; }
+.reward-list li::before { content: '◆ '; color: #ffca6a; }
+@media (max-width: 900px), (max-height: 640px) {
+  .orb { width: 52px; height: 52px; bottom: 88px; }
+  .orb b { font-size: 10px; }
+  .hp-orb { left: 14px; }
+  .mp-orb { right: 14px; }
+  .reward-card { padding: 20px 16px 16px; }
+  .reward-card h3 { font-size: 22px; }
+}
+
+/* ---------- Title screen hero showcase ---------- */
+.title-showcase { position: absolute; right: 6vw; top: 50%; transform: translateY(-50%); width: min(30vw, 430px); height: min(66vh, 540px); z-index: 1; pointer-events: none; opacity: 0.96; filter: drop-shadow(0 24px 48px rgba(0, 0, 0, 0.65)); }
+@media (min-width: 900px) { .screen:has(#title-showcase) .account-card { transform: translateX(-13vw); } .title-showcase { width: min(27vw, 400px); } }
+@media (max-width: 899px) { .title-showcase { right: 50%; transform: translate(50%, -50%); width: min(74vw, 340px); height: 44vh; opacity: 0.3; z-index: 0; } }
+@media (prefers-reduced-motion: reduce) { .title-showcase { display: none; } }
+.title-showcase { -webkit-mask-image: radial-gradient(ellipse at 50% 46%, #000 58%, transparent 82%); mask-image: radial-gradient(ellipse at 50% 46%, #000 58%, transparent 82%); }
+@media (max-height: 700px) { .account-card { padding: 16px 28px 14px; } .account-card .game-title { font-size: 44px; margin-top: 0; } .account-card p.lead { margin-bottom: 10px; font-size: 13px; } }

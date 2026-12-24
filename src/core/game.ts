@@ -27,6 +27,7 @@ import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInve
 import { addXp as addXpPure, chooseJob as chooseJobPure, advanceJob as advanceJobPure, performRebirth as performRebirthPure, restatAttributes, allocateAttr, canRestatNow, canRebirth, jobGate, levelOf, rebirthBonusPercent } from '../systems/progression';
 import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
 import { getTextures } from './textures';
+import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
 
 export interface GameUi {
@@ -45,6 +46,7 @@ export interface GameUi {
   closeTopPanel(): void;
   showDuelPrompt(from: string, name: string): void;
   duelHudUpdate(): void;
+  bossReward(title: string, sub: string, lines: string[]): void;
 }
 export interface PerfMetrics { frameMs: number; avgFrameMs: number; fps: number; loadMs: number; quality: QualityName; drawCalls: number; triangles: number; chunks: number; }
 export interface InteractTarget { type: 'npc' | 'portal' | 'exit'; label: string; npcType?: string; npcName?: string; townId?: string; portal?: DungeonDef; }
@@ -58,8 +60,9 @@ interface Mob {
   dead: boolean; aggro: boolean; state: 'idle' | 'chase' | 'attack'; attackCd: number; abilityCd: number[];
   abilities: MobAbility[]; drops: { baseId: string; chance: number; count?: number }[]; special?: { kind: 'dungeon'; def: DungeonDef } | { kind: 'worldboss'; def: WorldBossDef };
   attackAnim: number; castAnim: number; aiTimer: number; stagger: number; wanderT: number; wanderA: number; deathT: number; hitT: number; damageDealt: number; phase: number; enraged: boolean; sizeScale: number;
+  elite?: 'elite' | 'champion' | null; packAlert?: boolean; kbT?: number; kbX?: number; kbZ?: number;
 }
-interface DropEntity { group: THREE.Group; baseId: string; count: number; x: number; y: number; z: number; t: number; pulling: boolean; vx: number; vy: number; vz: number; size: number; }
+interface DropEntity { group: THREE.Group; kind: 'item' | 'gold' | 'orb'; baseId: string; count: number; amount: number; x: number; y: number; z: number; t: number; pulling: boolean; vx: number; vy: number; vz: number; size: number; }
 interface PartyMember { token: string; name: string; ai: boolean; role: 'tank' | 'healer' | 'dps'; lineId: string | null; tier: number; level: number; maxHp: number; }
 interface PartyAlly { token: string; name: string; role: 'tank' | 'healer' | 'dps'; rig: HeroRig; maxHp: number; level: number; x: number; z: number; yaw: number; cd: number; tauntCd: number; healCd: number; attackAnim: number; phase: number; }
 interface PetEntity { defId: string; visual: PetVisual; x: number; y: number; z: number; yaw: number; phase: number; }
@@ -100,6 +103,16 @@ export class Game {
   level = 1; jobId = 'adventurer'; stats!: DerivedStats;
   hp = 100; mp = 50; xp = 0;
   pos = new THREE.Vector3(); yaw = 0; camYaw = 0; camPitch = 0.32; camDist = 10.5; camDistTarget = 10.5;
+  private camYawCur = 0; private camPitchCur = 0.32; private camFov = 60; private camFovTarget = 60;
+  /** Camera framing: wide (60°) for open play, cinematic (46°) for a tighter film look. */
+  fovMode: 'wide' | 'cinematic' = 'wide';
+  // Combat feel: hit stop, slow motion, dodge, click-to-move, boss cut-ins.
+  private hitStop = 0; private slowMo = 0; private lastDt = 0.016;
+  dodgeT = 0; dodgeCd = 0; private dodgeDx = 0; private dodgeDz = 0; private lean = 0;
+  private moveTarget: { x: number; z: number } | null = null;
+  private cutIn: { t: number; dur: number; kind: 'bossIntro' | 'bossKill'; x: number; y: number; z: number; name: string } | null = null;
+  private bossIntroShown = new Set<string>();
+  private fadeOut = 0;
   atkCd = 0; attackAnim = -1; castAnim = -1; castVfxPending: { skillIndex: number } | null = null;
   skillCd: number[] = [0, 0, 0, 0, 0, 0];
   buffs: Buff[] = []; shieldAbsorb = 0; lastCombatT = -100; private time = 0;
@@ -154,6 +167,7 @@ export class Game {
     this.scene.add(this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot);
     this.effects = new Effects(this.scene);
     this.effects.onFlash = (color, strength) => this.ui?.flash(color, strength);
+    try { if (localStorage.getItem('ha_fov') === 'cinematic') this.fovMode = 'cinematic'; } catch { /* ignore */ }
   }
 
   // ============================================================ START
@@ -786,12 +800,43 @@ export class Game {
     if (!pt) return;
     // Avoid spawning inside a world boss.
     for (const [, b] of this.activeBosses) { if (!b.dead && (b.x - pt.x) ** 2 + (b.z - pt.z) ** 2 < 150) return; }
-    const mob = this.createMonsterMob(def);
-    mob.x = pt.x; mob.y = pt.y; mob.z = pt.z; mob.homeX = pt.x; mob.homeZ = pt.z; mob.yaw = Math.random() * 6.28;
-    mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
-    this.openMobs.push(mob); this.mobRoot.add(mob.group);
-    // Template scale already sits on the cloned root; keep sizeScale for hit reactions.
-    if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
+    // Packs: monsters gather in small groups so fights feel like swarms, not single duels.
+    const packSize = initial ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1 + Math.floor(Math.random() * 3) + (Math.random() < 0.25 ? 1 : 0);
+    const aliveRegular = this.openMobs.reduce((n, m) => n + (!m.dead && m.kind === 'monster' ? 1 : 0), 0);
+    const room = Math.max(0, 16 - aliveRegular);
+    for (let i = 0; i < Math.min(packSize, room); i++) {
+      const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : 2.2 + Math.random() * 2.6;
+      const mx = clamp(pt.x + Math.cos(a) * r, -5950, 5950), mz = clamp(pt.z + Math.sin(a) * r, -7450, 7450);
+      if (continentAt(mx, mz) !== this.continentId) continue;
+      const mob = this.createMonsterMob(def);
+      const roll = Math.random();
+      // Elites and champions: tougher with a visible aura. Rewards and drop chances stay exactly the same.
+      const elite: 'elite' | 'champion' | null = roll < 0.025 ? 'champion' : roll < 0.11 ? 'elite' : null;
+      mob.x = mx; mob.y = worldHeight(mx, mz); mob.z = mz; mob.homeX = mx; mob.homeZ = mz; mob.yaw = Math.random() * 6.28;
+      if (elite) this.makeElite(mob, elite);
+      mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
+      this.openMobs.push(mob); this.mobRoot.add(mob.group);
+      // Template scale already sits on the cloned root; keep sizeScale for hit reactions.
+      if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
+    }
+  }
+  /** Marks a monster as elite or champion: bigger, tougher, with a coloured affix aura and a title. */
+  private makeElite(mob: Mob, kind: 'elite' | 'champion'): void {
+    const mult = kind === 'champion' ? 1.48 : 1.24;
+    mob.elite = kind;
+    mob.name = `${kind === 'champion' ? 'Champion' : 'Elite'} ${mob.name}`;
+    mob.maxHp = Math.round(mob.maxHp * (kind === 'champion' ? 3.2 : 2.1)); mob.hp = mob.maxHp;
+    mob.atk = Math.round(mob.atk * (kind === 'champion' ? 1.25 : 1.12));
+    mob.radius *= mult;
+    mob.sizeScale *= mult;
+    mob.group.scale.setScalar(mob.sizeScale);
+    const color = kind === 'champion' ? 0xffc83a : 0x8fd8ff;
+    const aura = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color, transparent: true, opacity: kind === 'champion' ? 0.75 : 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    aura.scale.set(6.5, 6.5, 1); aura.position.y = 1.4; mob.group.add(aura);
+    // Affix ring on the ground under the elite.
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.0, 28), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.65, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.08; ring.scale.setScalar(1.9 / mult); mob.group.add(ring);
+    if (mob.refs) { const m = mob.refs; void m; }
   }
 
   // ============================================================ MOB MANAGEMENT / DAMAGE
@@ -823,7 +868,21 @@ export class Game {
     mob.damageDealt += source === 'player' ? dmg : 0;
     mob.hitT = 0.18;
     if (!mob.aggro) mob.aggro = true;
-    this.effects.damageNumber(mob.x + (Math.random() - 0.5) * 0.8, mob.y + (mob.refs?.height ?? 2.4) * mob.sizeScale + (mob.kind === 'worldboss' ? 3 : 0.8), mob.z, String(dmg), crit ? '#ffe27a' : color, crit);
+    const topY = mob.y + (mob.refs?.height ?? 2.4) * mob.sizeScale + (mob.kind === 'worldboss' ? 3 : 0.8);
+    // Crit numbers pop bigger and float with a crit tag.
+    this.effects.damageNumber(mob.x + (Math.random() - 0.5) * 0.8, topY, mob.z, crit ? `${dmg}!` : String(dmg), crit ? '#ffe27a' : color, crit);
+    // Hit flash on the struck model plus a bright spark burst.
+    this.effects.hitFlash(mob.x, mob.y + 1.2 * mob.sizeScale, mob.z, 1.4 * mob.sizeScale, crit ? 0xffe27a : 0xffffff);
+    // Brief hit stop on heavy hits and crits (deliberate impact beat).
+    if (source === 'player' && (crit || dmg >= mob.maxHp * 0.18)) this.hitStop = Math.max(this.hitStop, crit ? 0.055 : 0.035);
+    // Knockback on crits: small shove away from the hero, bosses only wobble.
+    if (crit && source === 'player' && mob.kind !== 'arena' && mob.kind !== 'dungeonboss' && mob.kind !== 'worldboss') {
+      const kx = mob.x - this.pos.x, kz = mob.z - this.pos.z; const kl = Math.hypot(kx, kz) || 1;
+      const push = mob.elite === 'champion' ? 0.25 : 0.55;
+      mob.x += (kx / kl) * push; mob.z += (kz / kl) * push;
+      mob.kbT = 0.16; mob.kbX = (kx / kl) * push; mob.kbZ = (kz / kl) * push;
+      if (!this.dungeon && !this.arena) mob.y = worldHeight(mob.x, mob.z);
+    }
     if (crit) this.audio.play('crit'); else if (Math.random() < 0.5) this.audio.play('hit');
     this.lastCombatT = this.time;
     // Multiplayer: tell server about damage to shared world bosses.
@@ -839,22 +898,29 @@ export class Game {
 
   private killMob(mob: Mob): void {
     if (mob.dead) return;
-    mob.dead = true; mob.hp = 0; mob.aggro = false; mob.deathT = 1.0;
+    mob.dead = true; mob.hp = 0; mob.aggro = false; mob.deathT = 3.2;
     this.lastCombatT = this.time;
     if (mob.kind === 'arena') { if (!this.arena?.pvp) this.finishArena(true); return; }
+    // Death visual: a quick collapse pulse and a burst of soul motes while the body stays as a short-lived corpse.
+    this.effects.burst(mob.x, mob.y + 1.0 * mob.sizeScale, mob.z, mob.kind === 'dungeonboss' || mob.kind === 'worldboss' ? 0xffd27a : 0xbfe0ff, mob.kind === 'monster' ? 10 : 30, 3.4, 0.4, 2.2, 0.7, 2);
+    if (mob.kind !== 'monster') this.effects.ring(mob.x, mob.y, mob.z, 0xffd27a, 5.5, 0.7);
     // XP and loot.
     if (mob.xp > 0) this.gainXp(mob.xp);
     this.questEvent('kill', mob.defId, 1);
     const coinGain = Math.round(6 + mob.level * 2.2 + Math.random() * mob.level * 2);
     this.partyShareXp(mob.xp);
+    const rewards: string[] = []; let bossTitle = ''; let bossSub = '';
     if (mob.kind === 'dungeonboss' && mob.special?.kind === 'dungeon') {
       const dd = mob.special.def;
       const first = !this.save.clearedDungeons.includes(dd.id);
       if (first) this.save.clearedDungeons.push(dd.id);
       const coins = dd.coins * (first ? 2 : 1);
       this.awardCoins(coins, 'dungeon');
+      rewards.push(`Omega Coins: ${formatCoins(BigInt(coins))}${first ? ' (first clear ×2)' : ''}`);
+      bossTitle = dd.boss.name; bossSub = `${dd.name}${first ? ' · First clear bonus' : ''}`;
       if (this.dungeon) { this.dungeon.cleared = true; this.dungeon.firstClear = first; }
       this.gainXp(Math.round(dd.xp * (first ? 1.5 : 1)));
+      rewards.push(`XP: ${formatCoins(BigInt(Math.round(dd.xp * (first ? 1.5 : 1))))}`);
       this.partyShareXp(Math.round(dd.xp * (first ? 1.5 : 1)));
       this.questEvent('dungeon', dd.id, 1);
       if (this.party) this.onNetworkSend?.({ t: 'party:bossDead' });
@@ -864,15 +930,16 @@ export class Game {
       if (set) {
         const piece = set.pieces[Math.floor(Math.random() * set.pieces.length)];
         this.spawnDrop(piece, 1, mob.x + 1.3, mob.y, mob.z + 0.5, true);
+        rewards.push(`Set piece: ${this.content.items.get(piece)?.name ?? piece}`);
       }
       if (Math.random() < this.rareChance()) {
         const sid2 = Math.random() < 0.5 ? dd.setIds[0] : dd.setIds[1];
         const set2 = this.content.sets.get(sid2);
-        if (set2) this.spawnDrop(set2.pieces[Math.floor(Math.random() * set2.pieces.length)], 1, mob.x - 1.3, mob.y, mob.z + 0.5, true);
-        else this.spawnDrop(this.randomRareItem(mob.level), 1, mob.x - 1.3, mob.y, mob.z + 0.5, true);
+        if (set2) { const rp = set2.pieces[Math.floor(Math.random() * set2.pieces.length)]; this.spawnDrop(rp, 1, mob.x - 1.3, mob.y, mob.z + 0.5, true); rewards.push(`Rare bonus: ${this.content.items.get(rp)?.name ?? rp}`); }
+        else { const ri = this.randomRareItem(mob.level); this.spawnDrop(ri, 1, mob.x - 1.3, mob.y, mob.z + 0.5, true); rewards.push(`Rare bonus: ${this.content.items.get(ri)?.name ?? ri}`); }
       }
       const tier = dd.level < 50 ? 2 : dd.level < 100 ? 3 : 4;
-      if (Math.random() < 0.5) this.spawnDrop(Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`, 1, mob.x, mob.y, mob.z - 1.2, true);
+      if (Math.random() < 0.5) { const st = Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`; this.spawnDrop(st, 1, mob.x, mob.y, mob.z - 1.2, true); rewards.push(`Forge stone: ${this.content.items.get(st)?.name ?? st}`); }
       this.ui?.toast(`${dd.boss.name} is defeated! ${first ? 'First clear bonus!' : ''}`, 'good');
       this.ui?.banner('Dungeon Cleared', `${dd.name} · ${dd.boss.name} has fallen.`);
     } else if (mob.kind === 'worldboss' && mob.special?.kind === 'worldboss') {
@@ -880,12 +947,15 @@ export class Game {
       this.save.bossKills++;
       this.save.flags[`wb_${wb.id}_respawn`] = Date.now() + wb.respawn * 1000;
       this.awardCoins(coinGain * 8, 'boss');
+      rewards.push(`Omega Coins: ${formatCoins(BigInt(coinGain * 8))}`);
+      rewards.push(`XP: ${formatCoins(BigInt(mob.xp))}`);
+      bossTitle = wb.name; bossSub = `World boss · ${CONTINENTS[wb.continent].name}`;
       for (const l of wb.loot) {
         if (l.baseId === 'coins') continue;
         const chance = l.baseId.startsWith('acc_') || l.baseId.startsWith('scroll') ? Math.max(l.chance, this.rareChance()) : l.chance;
-        if (Math.random() < chance) this.spawnDrop(l.baseId, l.count ?? 1, mob.x + (Math.random() - 0.5) * 3, mob.y, mob.z + (Math.random() - 0.5) * 3, true);
+        if (Math.random() < chance) { this.spawnDrop(l.baseId, l.count ?? 1, mob.x + (Math.random() - 0.5) * 3, mob.y, mob.z + (Math.random() - 0.5) * 3, true); rewards.push(this.content.items.get(l.baseId)?.name ?? l.baseId); }
       }
-      if (Math.random() < this.rareChance()) this.spawnDrop(this.randomRareItem(wb.level), 1, mob.x, mob.y, mob.z + 1.5, true);
+      if (Math.random() < this.rareChance()) { const rw = this.randomRareItem(wb.level); this.spawnDrop(rw, 1, mob.x, mob.y, mob.z + 1.5, true); rewards.push(`Rare bonus: ${this.content.items.get(rw)?.name ?? rw}`); }
       this.questEvent('boss', wb.id, 1);
       this.ui?.banner('World Boss Defeated', `${wb.name} falls in ${CONTINENTS[wb.continent].name}.`);
       this.ui?.toast(`${wb.name} drops rare loot!`, 'good');
@@ -896,7 +966,38 @@ export class Game {
       if (Math.random() < this.rareChance()) this.spawnDrop(this.randomRareItem(mob.level), 1, mob.x, mob.y, mob.z, false);
       else if (Math.random() < 0.3) this.spawnDrop('potion_health', 1, mob.x, mob.y, mob.z, false);
     }
+    // End-of-fight loot shower: gold piles arc out, health orbs drop for the hero to walk over. Drop rates and coin values are unchanged.
+    this.spawnGoldPile(mob.x, mob.y, mob.z, coinGain);
+    if (Math.random() < 0.16) this.spawnHealthOrb(mob.x + (Math.random() - 0.5) * 2.4, mob.y, mob.z + (Math.random() - 0.5) * 2.4);
+    if (mob.kind === 'dungeonboss' || mob.kind === 'worldboss') {
+      for (let i = 0; i < 3; i++) this.spawnHealthOrb(mob.x + (Math.random() - 0.5) * 4, mob.y, mob.z + (Math.random() - 0.5) * 4);
+      this.bossKillMoment(bossTitle || mob.name, bossSub || mob.name, rewards);
+    }
     this.saveSoon();
+  }
+
+  /** Boss kill moment: brief slow motion, rising loot burst, camera cut-in and a reward panel. */
+  private bossKillMoment(title: string, sub: string, rewards: string[]): void {
+    this.slowMo = Math.max(this.slowMo, 1.15);
+    this.effects.addShake(0.7);
+    this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xffe08a, 9, 0.9);
+    this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xffffff, 5.5, 0.7, 0.08);
+    this.effects.beam(this.pos.x, this.pos.y, this.pos.z, this.yaw, 0xffe08a, 0, 2.2, 1.0, true, 16);
+    this.effects.burst(this.pos.x, this.pos.y + 1.2, this.pos.z, 0xffd27a, 60, 9, 0.55, 6, 1.1, 4);
+    if (QUALITY_PRESETS[this.renderer.quality].cutIns) this.cutIn = { t: 0, dur: 1.9, kind: 'bossKill', x: this.pos.x, y: this.pos.y, z: this.pos.z, name: title };
+    this.ui?.banner('Victory', `${title} has fallen.`);
+    this.ui?.bossReward(title, sub, rewards.length ? rewards : ['The battle is won.']);
+  }
+
+  /** Boss intro: name banner, roar shockwave and a short camera cut-in (skipped on low quality). */
+  private startBossIntro(mob: Mob): void {
+    if (this.bossIntroShown.has(mob.uid)) return;
+    this.bossIntroShown.add(mob.uid);
+    this.effects.addShake(0.45);
+    for (let i = 0; i < 3; i++) this.effects.ring(mob.x, mob.y, mob.z, mob.kind === 'dungeonboss' ? 0xff7a4a : 0xffd27a, 6 + i * 4, 0.7 + i * 0.2, i * 0.12);
+    this.effects.playSkill('aoe', 'roar', mob.x, mob.y, mob.z, mob.yaw, 0, 6, mob.kind === 'dungeonboss' ? 0xff7a4a : 0xffd27a, 0xffffff);
+    if (QUALITY_PRESETS[this.renderer.quality].cutIns) this.cutIn = { t: 0, dur: 2.1, kind: 'bossIntro', x: mob.x, y: mob.y, z: mob.z, name: mob.name };
+    this.ui?.banner(mob.name, mob.enraged ? 'is enraged!' : 'enters the fray!');
   }
   private randomRareItem(level: number): string {
     const tier = level < 35 ? 1 : level < 75 ? 2 : level < 120 ? 3 : 4;
@@ -918,6 +1019,12 @@ export class Game {
   }
   damagePlayer(dmg: number, _source: string): void {
     if (this.arena?.over) return;
+    // A real dodge: the roll has short invulnerability frames at the start.
+    if (this.dodgeT > 0.1) {
+      this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, 'Dodge', '#bfe6ff', false);
+      this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xbfe6ff, 2.0, 0.3);
+      return;
+    }
     if (this.shieldAbsorb > 0) {
       const absorbed = Math.min(this.shieldAbsorb, dmg); this.shieldAbsorb -= absorbed; dmg -= absorbed;
       if (absorbed > 0) this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, `absorbed ${Math.round(absorbed)}`, '#9ad8ff', false);
@@ -958,31 +1065,72 @@ export class Game {
   }
 
   // ============================================================ LOOT DROPS + PET PICKUP
-  private spawnDrop(baseId: string, count: number, x: number, y: number, z: number, directToPlayer = false): void {
-    if (!this.content.items.has(baseId)) return;
-    const drop: DropEntity = { group: new THREE.Group(), baseId, count, x, y, z, t: 0, pulling: false, vx: (Math.random() - 0.5) * 2.2, vy: 3.2 + Math.random(), vz: (Math.random() - 0.5) * 2.2, size: 0.34 };
-    this.buildDropVisual(drop);
-    drop.group.position.set(x, y + 0.6, z);
+  private addDropEntity(drop: DropEntity): void {
+    drop.group.position.set(drop.x, drop.y + 0.6, drop.z);
     this.lootRoot.add(drop.group);
     if (this.dungeon) this.hostileDrops().push(drop); else this.openDrops.push(drop);
-    if (directToPlayer) { drop.vx *= 0.3; drop.vz *= 0.3; drop.vy = 2; }
+  }
+  private spawnDrop(baseId: string, count: number, x: number, y: number, z: number, directToPlayer = false): void {
+    if (!this.content.items.has(baseId)) return;
+    const drop: DropEntity = { group: new THREE.Group(), kind: 'item', baseId, count, amount: 0, x, y, z, t: 0, pulling: false, vx: (Math.random() - 0.5) * 2.2, vy: 3.2 + Math.random(), vz: (Math.random() - 0.5) * 2.2, size: 0.34 };
+    this.buildDropVisual(drop);
+    if (directToPlayer) { drop.vx *= 0.3; drop.vz *= 0.3; drop.vy = 2.6; }
+    this.addDropEntity(drop);
+  }
+  /** Gold pile visual (the coin amount was already awarded by killMob; this is the arc-and-land shower). */
+  private spawnGoldPile(x: number, y: number, z: number, amount: number): void {
+    const n = amount > 400 ? 3 : amount > 80 ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      const drop: DropEntity = { group: new THREE.Group(), kind: 'gold', baseId: '', count: 1, amount: Math.max(1, Math.round(amount / n)), x, y, z, t: -i * 0.05, pulling: false, vx: (Math.random() - 0.5) * 4.2, vy: 4.2 + Math.random() * 2.4, vz: (Math.random() - 0.5) * 4.2, size: 0.22 };
+      this.buildDropVisual(drop);
+      this.addDropEntity(drop);
+    }
+  }
+  /** Health orb: a glowing red orb the hero walks over to heal a small share of health. */
+  private spawnHealthOrb(x: number, y: number, z: number): void {
+    const drop: DropEntity = { group: new THREE.Group(), kind: 'orb', baseId: '', count: 1, amount: 0.08, x, y, z, t: 0, pulling: false, vx: (Math.random() - 0.5) * 3.0, vy: 3.6 + Math.random() * 1.4, vz: (Math.random() - 0.5) * 3.0, size: 0.3 };
+    this.buildDropVisual(drop);
+    this.addDropEntity(drop);
   }
   private dungeonDrops: DropEntity[] = [];
   private hostileDrops(): DropEntity[] { return this.dungeonDrops; }
   private buildDropVisual(drop: DropEntity): void {
+    if (drop.kind === 'gold') {
+      const gm = stdMat('drop_gold', { color: 0xffcf4a, emissive: 0xffb020, emissiveIntensity: 1.2, metalness: 1.0, roughness: 0.22, envMapIntensity: 2.0 });
+      for (let i = 0; i < 3; i++) {
+        const coin = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.06, 12), gm);
+        coin.rotation.set(0.2 + i * 0.1, i * 0.8, 0.15 * (i - 1)); coin.position.set((i - 1) * 0.16, 0.42 + i * 0.05, (i % 2) * 0.12); drop.group.add(coin);
+      }
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color: 0xffc84a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+      halo.scale.set(1.5, 1.5, 1); halo.position.y = 0.5; drop.group.add(halo);
+      return;
+    }
+    if (drop.kind === 'orb') {
+      const om = new THREE.MeshStandardMaterial({ color: 0xff3a3a, emissive: 0xff1a1a, emissiveIntensity: 2.4, roughness: 0.1, metalness: 0.2 });
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), om); orb.position.y = 0.6; drop.group.add(orb);
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color: 0xff4a3a, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
+      halo.scale.set(2.6, 2.6, 1); halo.position.y = 0.62; drop.group.add(halo);
+      return;
+    }
     const base = this.content.items.get(drop.baseId)!;
-    const col = new THREE.Color(RARITY_COLORS[base.rarity] ?? '#c9d2dc').getHex();
+    const rarity = base.rarity;
+    const col = new THREE.Color(RARITY_COLORS[rarity] ?? '#c9d2dc').getHex();
     const kind = base.kind;
     const geo = kind === 'weapon' ? new THREE.BoxGeometry(0.12, 0.9, 0.12) : kind === 'armor' ? new THREE.OctahedronGeometry(0.34, 0) : kind === 'stone_eq' || kind === 'stone_acc' ? new THREE.IcosahedronGeometry(0.24, 0) : kind === 'scroll' ? new THREE.BoxGeometry(0.3, 0.4, 0.08) : new THREE.OctahedronGeometry(0.26, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: base.rarity === 'common' ? 0.4 : 1.4, metalness: 0.6, roughness: 0.25 });
+    const mat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: rarity === 'common' ? 0.4 : 1.4, metalness: 0.6, roughness: 0.25 });
     const mesh = new THREE.Mesh(geo, mat); mesh.position.y = 0.6; drop.group.add(mesh);
-    const beamGeo = new THREE.CylinderGeometry(0.05, 0.42, 3.6, 8, 1, true);
-    const beamMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: base.rarity === 'common' ? 0.18 : 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    const beam = new THREE.Mesh(beamGeo, beamMat); beam.position.y = 1.8; drop.group.add(beam);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color: col, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
-    s.scale.set(2.2, 2.2, 1); s.position.y = 0.7; drop.group.add(s); (drop as any).sprite = s;
+    // Rare and better drops get a tall pillar of light so they read from across the field.
+    const rarePlus = rarity === 'rare' || rarity === 'epic' || rarity === 'legendary' || rarity === 'celestial';
+    const beamH = rarity === 'celestial' || rarity === 'legendary' ? 7.5 : rarePlus ? 5.2 : 3.2;
+    const beamGeo = new THREE.CylinderGeometry(0.05, rarePlus ? 0.55 : 0.42, beamH, 8, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: rarity === 'common' ? 0.16 : rarePlus ? 0.6 : 0.4, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const beam = new THREE.Mesh(beamGeo, beamMat); beam.position.y = beamH * 0.5; drop.group.add(beam);
+    if (rarePlus) { const inner = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, beamH * 1.3, 6, 1, true), beamMat); inner.position.y = beamH * 0.65; drop.group.add(inner); }
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: getTextures().glow, color: col, transparent: true, opacity: rarePlus ? 0.85 : 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+    s.scale.set(rarePlus ? 3.2 : 2.2, rarePlus ? 3.2 : 2.2, 1); s.position.y = 0.7; drop.group.add(s); (drop as any).sprite = s;
   }
   private collectDrop(drop: DropEntity): void {
+    if (drop.kind !== 'item') return;
     if ((drop as any).collected) return;
     (drop as any).collected = true;
     const base = this.content.items.get(drop.baseId);
@@ -1520,7 +1668,9 @@ export class Game {
   // ============================================================ INPUT ACTIONS
   toggleMountFromUi(): void { this.toggleMount(); }
   basicAttack(): boolean {
-    if (this.atkCd > 0 || this.attackAnim >= 0 || this.paused) return false;
+    if (this.atkCd > 0 || this.paused) return false;
+    this.moveTarget = null;
+    this.attackAnim = -1;
     const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
     const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
     this.atkCd = 0.72 / Math.min(2.5, haste);
@@ -1564,13 +1714,15 @@ export class Game {
     const s = skills[index]; if (!s) return { ok: false, message: 'No skill in that slot.' };
     if (this.skillCd[index] > 0) return { ok: false, message: `${s.name} is not ready.` };
     if (this.mp < s.mp) return { ok: false, message: 'Not enough mana.' };
-    if (this.attackAnim >= 0 || this.castAnim >= 0) return { ok: false, message: 'Busy.' };
+    // Skills fire the moment they are pressed: no waiting for the previous animation to finish.
     if (this.mountOn) this.toggleMount();
+    this.moveTarget = null;
     this.mp -= s.mp;
     const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
     this.skillCd[index] = s.cd / Math.min(2.5, Math.max(0.5, haste));
     if (this.duel) { const d = s.kind === 'heal' || s.kind === 'shield' || s.kind === 'buff' ? 0 : (s.pct ?? 1) * 1.15; if (d > 0) this.duelStrike(d, Math.max(6, s.range ?? 8)); else this.ui?.toast(`${s.name} used.`, 'info'); this.audio.play('cast'); return { ok: true }; }
     const isCast = s.kind === 'buff' || s.kind === 'heal' || s.kind === 'shield' || s.kind === 'summon' || s.kind === 'burst' || s.kind === 'aoe' || s.kind === 'ring';
+    this.attackAnim = -1;
     if (isCast) this.castAnim = 0; else this.attackAnim = 0;
     this.lastCombatT = this.time;
     this.effects.addShake(s.shake ?? 0.12);
@@ -1642,9 +1794,100 @@ export class Game {
       }
       if (hit) doHit(m);
     }
+    // Heavy impact beat: the spell lands a blink after the cast pose (the hit itself is already applied above).
+    const heavy = s.kind === 'aoe' || s.kind === 'ring' || s.kind === 'line' || (s.cd ?? 0) >= 6;
+    if (heavy) {
+      const tx2 = target ? target.x : px + fx * Math.min(s.range || 3, 4), tz2 = target ? target.z : pz + fz * Math.min(s.range || 3, 4);
+      this.scheduleImpact(0.12, () => {
+        this.effects.ring(tx2, py, tz2, s.color, Math.max(2.4, s.radius || 3), 0.45);
+        this.effects.hitFlash(tx2, py + 1.0, tz2, 2.6, s.color);
+        this.effects.addShake(s.shake ?? 0.25);
+        if (this.renderer.quality !== 'low') this.ui?.flash(s.color, 0.08);
+      });
+    }
     // Damage numbers battle text for target-less casts still show visuals only.
     this.ui?.hudDirty();
     return { ok: true };
+  }
+  private pendingFx: { t: number; fn: () => void }[] = [];
+  private scheduleImpact(delay: number, fn: () => void): void { this.pendingFx.push({ t: delay, fn }); }
+
+  /** Space / mobile dodge button: a fast roll in the move direction (or facing) with brief invulnerability. */
+  dodge(): boolean {
+    if (this.paused || this.dodgeCd > 0 || this.arena?.over) return false;
+    let dx = 0, dz = 0;
+    this.input.readMove(_move);
+    if (_move.x !== 0 || _move.y !== 0) {
+      const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
+      dx = fx * _move.y - fz * _move.x; dz = fz * _move.y + fx * _move.x;
+    } else if (this.moveTarget) { dx = this.moveTarget.x - this.pos.x; dz = this.moveTarget.z - this.pos.z; }
+    const l = Math.hypot(dx, dz);
+    if (l < 0.01) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); } else { dx /= l; dz /= l; }
+    this.dodgeDx = dx; this.dodgeDz = dz; this.dodgeT = 0.24; this.dodgeCd = 0.85;
+    this.yaw = Math.atan2(dx, dz);
+    this.attackAnim = -1; this.castAnim = -1;
+    this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xbfe6ff, 2.4, 0.35);
+    this.effects.burst(this.pos.x, this.pos.y + 0.5, this.pos.z, 0xbfe6ff, 10, 3.0, 0.3, 1.0, 0.4, 2);
+    this.audio.play('ui');
+    return true;
+  }
+
+  /** Screen point to a world point on the ground (ray against the terrain height). */
+  groundPointAt(sx: number, sy: number): { x: number; z: number } | null {
+    const ndcX = (sx / window.innerWidth) * 2 - 1, ndcY = -(sy / window.innerHeight) * 2 + 1;
+    const origin = this.camera.position; const target = _v3.set(ndcX, ndcY, 0.5).unproject(this.camera);
+    const dx = target.x - origin.x, dy = target.y - origin.y, dz = target.z - origin.z;
+    if (Math.abs(dy) < 0.0001) return null;
+    let gy = this.dungeon || this.arena ? 0 : this.pos.y;
+    for (let i = 0; i < 2; i++) {
+      const t = (gy - origin.y) / dy; if (t <= 0) return null;
+      const x = origin.x + dx * t, z = origin.z + dz * t;
+      gy = this.dungeon || this.arena ? 0 : worldHeight(x, z);
+      if (i === 1) return { x, z };
+    }
+    return null;
+  }
+  /** Finds a live monster near a screen point (for click-to-attack). */
+  mobAtScreen(sx: number, sy: number): Mob | null {
+    const list = this.activeMobList(); let best: Mob | null = null; let bd = 72 * 72;
+    const w = window.innerWidth, h = window.innerHeight;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]; if (m.dead || m.kind === 'monster' && m.hp <= 0) continue;
+      const d2 = (m.x - this.pos.x) ** 2 + (m.z - this.pos.z) ** 2; if (d2 > 70 * 70) continue;
+      _v1.set(m.x, m.y + 1.2 * m.sizeScale, m.z).project(this.camera);
+      if (_v1.z > 1) continue;
+      const px = (_v1.x * 0.5 + 0.5) * w, py = (-_v1.y * 0.5 + 0.5) * h;
+      const dd = (px - sx) ** 2 + (py - sy) ** 2;
+      if (dd < bd) { bd = dd; best = m; }
+    }
+    return best;
+  }
+  /** Click / tap: attack the monster under the cursor, or walk to the clicked ground point. */
+  private handleClick(sx: number, sy: number): void {
+    if (this.duel) { this.basicAttack(); return; }
+    const mob = this.mobAtScreen(sx, sy);
+    if (mob) {
+      const dx = mob.x - this.pos.x, dz = mob.z - this.pos.z; const d = Math.hypot(dx, dz);
+      const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
+      const reach = Math.max(3.4, basic.range + mob.radius + 0.8);
+      if (d <= reach) { this.moveTarget = null; this.basicAttack(); }
+      else { const k = (d - reach * 0.85) / d; this.moveTarget = { x: this.pos.x + dx * k, z: this.pos.z + dz * k }; }
+      return;
+    }
+    const pt = this.groundPointAt(sx, sy);
+    if (pt) {
+      // Clamp the move order inside the playable bounds.
+      if (this.arena) { const r = Math.hypot(pt.x, pt.z); if (r > 19) { pt.x = pt.x / r * 19; pt.z = pt.z / r * 19; } }
+      else if (this.dungeon) { pt.x = clamp(pt.x, -17, 17); pt.z = clamp(pt.z, -32.5, 34); }
+      else { pt.x = clamp(pt.x, -5950, 5950); pt.z = clamp(pt.z, -7450, 7450); }
+      this.moveTarget = pt;
+      this.effects.ring(pt.x, (this.dungeon || this.arena ? 0 : worldHeight(pt.x, pt.z)), pt.z, 0xffe6a8, 0.9, 0.32);
+    }
+  }
+  toggleFovMode(): 'wide' | 'cinematic' {
+    this.fovMode = this.fovMode === 'wide' ? 'cinematic' : 'wide';
+    try { localStorage.setItem('ha_fov', this.fovMode); } catch { /* ignore */ }
+    return this.fovMode;
   }
   private spawnSummon(s: { name: string; color: number; duration?: number; pct: number }): void {
     if (this.summon) { this.summon.visual.removeFromParent(); this.summon = null; }
@@ -1675,25 +1918,44 @@ export class Game {
     const inArena = !!this.arena;
     const frozen = this.paused || this.input.enabled === false || (this.arena?.over ?? false);
     this.input.readMove(_move);
-    const moving = !frozen && (_move.x !== 0 || _move.y !== 0);
-    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : 7.8 * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? 1.22 : 1);
+    const stick = !frozen && (_move.x !== 0 || _move.y !== 0);
+    // A keyboard / stick push overrides a click-to-move order.
+    if (stick) this.moveTarget = null;
+    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : 8.6 * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? 1.22 : 1);
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
     let mx = 0, mz = 0;
-    if (moving) {
+    let moving = false;
+    if (!frozen && this.dodgeT > 0) {
+      // Dodge roll: a fast burst of movement along the dodge direction.
+      this.dodgeT = Math.max(0, this.dodgeT - dt);
+      mx = this.dodgeDx; mz = this.dodgeDz; moving = true;
+      const rollSpeed = this.mountOn ? 12 : 27;
+      const nx = this.pos.x + mx * rollSpeed * dt, nz = this.pos.z + mz * rollSpeed * dt;
+      this.clampMove(nx, nz);
+    } else if (!frozen && stick) {
       mx = fx * _move.y - fz * _move.x; mz = fz * _move.y + fx * _move.x;
-      const len = Math.hypot(mx, mz) || 1; mx /= len; mz /= len;
-      const nx = this.pos.x + mx * speed * dt, nz = this.pos.z + mz * speed * dt;
-      if (inArena) {
-        const r = Math.hypot(nx, nz); if (r < 20) { this.pos.x = nx; this.pos.z = nz; } else { this.pos.x = nx / r * 20; this.pos.z = nz / r * 20; }
-      } else if (this.dungeon) {
-        this.pos.x = clamp(nx, -17.5, 17.5); this.pos.z = clamp(nz, -33, 35);
-      } else {
-        this.pos.x = clamp(nx, -5950, 5950); this.pos.z = clamp(nz, -7450, 7450);
+      const len = Math.hypot(mx, mz) || 1; mx /= len; mz /= len; moving = true;
+      this.clampMove(this.pos.x + mx * speed * dt, this.pos.z + mz * speed * dt);
+    } else if (!frozen && this.moveTarget) {
+      // Click / tap-to-move: run straight to the ordered point and stop there.
+      const dx = this.moveTarget.x - this.pos.x, dz = this.moveTarget.z - this.pos.z; const d = Math.hypot(dx, dz);
+      if (d < 0.35) { this.moveTarget = null; }
+      else {
+        mx = dx / d; mz = dz / d; moving = true;
+        const step = Math.min(d, speed * dt);
+        this.clampMove(this.pos.x + mx * step, this.pos.z + mz * step);
+        if (step >= d) this.moveTarget = null;
       }
+    }
+    if (moving) {
       const targetYaw = Math.atan2(mx, mz);
       let dy = targetYaw - this.yaw; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
-      this.yaw += dy * Math.min(1, dt * 14);
-    }
+      const turn = Math.min(1, dt * 15);
+      this.yaw += dy * turn;
+      // Lean into turns (body roll) that eases back when running straight.
+      const leanTarget = Math.max(-1, Math.min(1, (dy * turn) / Math.max(0.0001, dt) * 0.05));
+      this.lean = lerp(this.lean, leanTarget, Math.min(1, dt * 10));
+    } else this.lean = lerp(this.lean, 0, Math.min(1, dt * 8));
     if (this.dungeon || inArena) this.pos.y = 0; else this.pos.y = worldHeight(this.pos.x, this.pos.z);
 
     // Continent switching.
@@ -1702,6 +1964,7 @@ export class Game {
       if (cont !== this.continentId) this.switchContinent(cont);
     }
     // Timers.
+    this.dodgeCd = Math.max(0, this.dodgeCd - dt);
     this.atkCd = Math.max(0, this.atkCd - dt);
     for (let i = 0; i < 6; i++) this.skillCd[i] = Math.max(0, this.skillCd[i] - dt);
     const oldLen = this.buffs.length; this.buffs = this.buffs.filter((b) => b.until > this.time); if (this.buffs.length !== oldLen) this.ui?.hudDirty();
@@ -1716,10 +1979,14 @@ export class Game {
     }
     this.inCombat = this.time - this.lastCombatT < 4;
 
-    // Rig pose + transform.
+    // Rig pose + transform. Dodge adds a tucked forward roll; turns add a slight lean.
+    const rollK = this.dodgeT > 0 ? Math.sin(Math.min(1, 1 - this.dodgeT / 0.24) * Math.PI) : 0;
     this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
     this.rig.root.rotation.y = this.yaw;
-    this.rig.update(dt, time, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: this.attackAnim, cast: this.castAnim });
+    this.rig.root.rotation.z = -this.lean * 0.24;
+    this.rig.body.position.y = -rollK * 0.34;
+    this.rig.update(dt, time, { state: moving ? 'run' : (this.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? 1 : 0, attack: this.attackAnim, cast: this.castAnim });
+    this.rig.body.rotation.x = rollK * Math.PI * 1.7;
     if (this.mountOn && this.mountVisual) {
       const mv = this.mountVisual; const mg = mv.group;
       mg.visible = true; mg.position.set(this.pos.x, this.pos.y, this.pos.z); mg.rotation.y = this.yaw;
@@ -1740,14 +2007,55 @@ export class Game {
   }
 
   private updateCamera(dt: number, time: number): void {
+    const groundAt = (x: number, z: number): number => (this.dungeon || this.arena) ? 0 : worldHeight(x, z);
     const sh = this.effects.shake;
     const sx = sh > 0 ? (Math.random() - 0.5) * sh * 0.6 : 0;
     const sy = sh > 0 ? (Math.random() - 0.5) * sh * 0.5 : 0;
-    const cp = Math.cos(this.camPitch), sp = Math.sin(this.camPitch);
-    const lookX = this.pos.x, lookY = this.pos.y + 2.0 + (this.mountOn ? 0.9 : 0), lookZ = this.pos.z;
+
+    // Boss cut-ins: a short scripted camera move around the boss (intro) or the hero (kill), then back to the orbit camera.
+    if (this.cutIn) {
+      const c = this.cutIn; c.t += dt;
+      const p = Math.min(1, c.t / c.dur);
+      const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      const fadeOutAtEnd = p > 0.75 ? (p - 0.75) / 0.25 : 0;
+      const baseA = c.kind === 'bossIntro' ? Math.atan2(this.pos.x - c.x, this.pos.z - c.z) : this.camYawCur;
+      const sweep = c.kind === 'bossIntro' ? 1.15 : 1.7;
+      const ang = baseA + (c.kind === 'bossIntro' ? -0.75 : 0.35) + ease * sweep;
+      const rad = c.kind === 'bossIntro' ? 11.5 - ease * 2.5 : 8.5 - ease * 1.5;
+      const hgt = c.kind === 'bossIntro' ? 2.6 + ease * 2.4 : 3.4 + ease * 0.8;
+      const cy0 = c.y;
+      _v1.set(c.x + Math.sin(ang) * rad, cy0 + hgt, c.z + Math.cos(ang) * rad);
+      if (fadeOutAtEnd > 0) _v1.lerp(this.camera.position, fadeOutAtEnd * 0.6);
+      this.camera.position.lerp(_v1, 1 - Math.exp(-8 * dt));
+      const gy = groundAt(this.camera.position.x, this.camera.position.z);
+      if (this.camera.position.y < gy + 0.8) this.camera.position.y = gy + 0.8;
+      _v2.set(c.x, cy0 + (c.kind === 'bossIntro' ? 3.0 : 1.6), c.z);
+      this.camera.lookAt(_v2);
+      this.setFovTarget(44);
+      this.renderer.setDepthOfField(true, rad, 0.0002);
+      if (c.t >= c.dur) this.cutIn = null;
+      return;
+    }
+
+    // Showcase camera: while a panel is open, slowly circle the hero at close range with shallow depth of field.
+    const showcase = this.paused && !this.arena;
+    if (showcase) {
+      const prev = this.camYaw;
+      this.camYaw += dt * 0.45;
+      this.camDistTarget = 6.4;
+      if (this.camPitch < 0.05) this.camPitch = 0.16;
+      void prev;
+    }
+
+    // Smooth the orbit angles so drags and pinch-zooms ease instead of snapping.
+    let dyaw = this.camYaw - this.camYawCur; while (dyaw > Math.PI) dyaw -= Math.PI * 2; while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    this.camYawCur += dyaw * (1 - Math.exp(-18 * dt));
+    this.camPitchCur = lerp(this.camPitchCur, this.camPitch, 1 - Math.exp(-16 * dt));
+
+    const cp = Math.cos(this.camPitchCur), sp = Math.sin(this.camPitchCur);
+    const lookX = this.pos.x, lookY = this.pos.y + (showcase ? 1.55 : 2.05) + (this.mountOn ? 0.9 : 0), lookZ = this.pos.z;
     const boom = this.camDist;
-    const dirX = -Math.sin(this.camYaw) * cp, dirY = sp, dirZ = -Math.cos(this.camYaw) * cp;
-    const groundAt = (x: number, z: number): number => (this.dungeon || this.arena) ? 0 : worldHeight(x, z);
+    const dirX = -Math.sin(this.camYawCur) * cp, dirY = sp, dirZ = -Math.cos(this.camYawCur) * cp;
     // Terrain collision: shorten the boom along its length so it never passes through the ground.
     let maxFrac = 1;
     const steps = 10;
@@ -1769,10 +2077,35 @@ export class Game {
     // Hard safety clamp after damping: the actual camera can never sit under the terrain.
     const cy = this.camera.position.y, cg = groundAt(this.camera.position.x, this.camera.position.z);
     if (cy < cg + 0.55) this.camera.position.y = cg + 0.55;
-    _v2.set(lookX + sx * 0.4, lookY, lookZ + sy * 0.4);
+    // Shoulder framing: shift the look point a little to the hero's right so the hero sits off-centre.
+    const rightX = Math.cos(this.camYawCur), rightZ = -Math.sin(this.camYawCur);
+    const shoulder = showcase ? 0 : 0.42;
+    _v2.set(lookX + rightX * shoulder + sx * 0.4, lookY, lookZ + rightZ * shoulder + sy * 0.4);
     this.camera.lookAt(_v2);
-    if (this.camera.fov !== 60) { this.camera.fov = 60; this.camera.updateProjectionMatrix(); }
+    // Field of view: wide (60°) or the narrower cinematic 46°. Eases between the two.
+    this.setFovTarget(showcase ? 38 : this.fovMode === 'cinematic' ? 46 : 60);
+    this.renderer.setDepthOfField(showcase, Math.max(4, this.camDist), 0.00014);
     void time;
+  }
+  private setFovTarget(target: number): void {
+    this.camFovTarget = target;
+    const next = lerp(this.camFov, target, 0.12);
+    if (Math.abs(next - this.camFov) > 0.01) {
+      this.camFov = next;
+      this.camera.fov = next;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /** Clamps a move target inside the current playable bounds. */
+  private clampMove(nx: number, nz: number): void {
+    if (this.arena) {
+      const r = Math.hypot(nx, nz); if (r < 20) { this.pos.x = nx; this.pos.z = nz; } else { this.pos.x = nx / r * 20; this.pos.z = nz / r * 20; }
+    } else if (this.dungeon) {
+      this.pos.x = clamp(nx, -17.5, 17.5); this.pos.z = clamp(nz, -33, 35);
+    } else {
+      this.pos.x = clamp(nx, -5950, 5950); this.pos.z = clamp(nz, -7450, 7450);
+    }
   }
 
   private switchContinent(cont: number, silent = false): void {
@@ -1851,19 +2184,42 @@ export class Game {
         const d = list[i]; d.t += dt;
         const pdx = this.pos.x - d.x, pdz = this.pos.z - d.z; const pd2 = pdx * pdx + pdz * pdz;
         const pdxp = this.pet ? this.pet.x - d.x : 0, pdzp = this.pet ? this.pet.z - d.z : 0; const petD2 = this.pet ? pdxp * pdxp + pdzp * pdzp : Infinity;
+        const groundY = (): number => this.dungeon || this.arena ? 0.05 : worldHeight(d.x, d.z);
+        // Loot shower: every drop arcs out of the corpse, falls under gravity and lands on the ground.
+        const arcTime = d.kind === 'item' ? 0.5 : 0.78;
         if (!d.pulling) {
-          // Pop out of the ground.
-          if (d.t < 0.5) { d.x += d.vx * dt; d.z += d.vz * dt; d.vy -= 14 * dt; d.y = Math.max(this.dungeon || this.arena ? 0.05 : worldHeight(d.x, d.z), d.y + d.vy * dt); }
-          if (pd2 < 2.6 * 2.6 || (this.pet && petD2 < petR * petR)) { d.pulling = true; d.t = 0; if (this.pet && petD2 < petR * petR && pd2 > 2.6 * 2.6) { this.effects.ring(this.pet.x, this.pet.y - (this.pet.visual.float ? 0.6 : 0.1), this.pet.z, this.pet.visual.glowColor, 1.2, 0.4); this.audio.play('pickup'); } }
+          if (d.t >= 0 && d.t < arcTime) {
+            d.x += d.vx * dt; d.z += d.vz * dt; d.vy -= 14 * dt;
+            d.y = Math.max(groundY(), d.y + d.vy * dt);
+            // Clamp inside the arena / dungeon bounds.
+            if (this.arena) { const r = Math.hypot(d.x, d.z); if (r > 19.5) { d.x = d.x / r * 19.5; d.z = d.z / r * 19.5; } }
+            else if (this.dungeon) { d.x = clamp(d.x, -17, 17); d.z = clamp(d.z, -32.5, 34); }
+          } else if (d.t >= arcTime) { d.y = groundY(); }
+          if (d.kind === 'gold' && d.t >= arcTime && pd2 < 1.9 * 1.9) {
+            this.effects.damageNumber(d.x, d.y + 1.2, d.z, `+${d.amount}`, '#ffd75a', false);
+            this.effects.burst(d.x, d.y + 0.5, d.z, 0xffd75a, 6, 2.2, 0.22, 2.4, 0.35, 6);
+            this.audio.play('coin'); d.group.removeFromParent(); list.splice(i, 1); continue;
+          }
+          if (d.kind === 'orb' && d.t >= arcTime && pd2 < 1.5 * 1.5) {
+            const heal = Math.max(1, Math.round(this.stats.maxHp * d.amount));
+            this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+            this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, `+${heal}`, '#8aff9a', false);
+            this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xff5a4a, 2.2, 0.4);
+            this.effects.burst(this.pos.x, this.pos.y + 1.0, this.pos.z, 0xff5a4a, 12, 3.2, 0.3, 2.4, 0.5, 0);
+            this.audio.play('heal'); d.group.removeFromParent(); list.splice(i, 1); continue;
+          }
+          if (d.kind === 'item' && d.t >= arcTime && (pd2 < 2.6 * 2.6 || (this.pet && petD2 < petR * petR))) { d.pulling = true; d.t = 0; if (this.pet && petD2 < petR * petR && pd2 > 2.6 * 2.6) { this.effects.ring(this.pet.x, this.pet.y - (this.pet.visual.float ? 0.6 : 0.1), this.pet.z, this.pet.visual.glowColor, 1.2, 0.4); this.audio.play('pickup'); } }
         }
         if (d.pulling) {
           const tx = this.pos.x, tz = this.pos.z; const ty = this.pos.y + 1.1;
           d.x += (tx - d.x) * Math.min(1, dt * 11); d.z += (tz - d.z) * Math.min(1, dt * 11); d.y += (ty - d.y) * Math.min(1, dt * 11);
           if ((tx - d.x) ** 2 + (tz - d.z) ** 2 < 1.2 * 1.2) { this.collectDrop(d); list.splice(i, 1); continue; }
         }
-        if (d.t > 90) { d.group.removeFromParent(); list.splice(i, 1); continue; }
-        d.group.position.set(d.x, d.y + Math.sin(time * 2.4 + d.x) * 0.1, d.z);
-        d.group.rotation.y = time * 1.3 + d.x;
+        const ttl = d.kind === 'item' ? 90 : d.kind === 'orb' ? 22 : 6;
+        if (d.t > ttl) { d.group.removeFromParent(); list.splice(i, 1); continue; }
+        d.group.position.set(d.x, d.y + (d.kind === 'gold' ? 0 : Math.sin(time * 2.4 + d.x) * 0.1), d.z);
+        d.group.rotation.y = d.kind === 'gold' ? 0 : time * 1.3 + d.x;
+        if (d.kind === 'orb' || d.kind === 'gold') { const s = 1 + Math.sin(time * 4 + d.x) * 0.08; d.group.scale.setScalar(s); }
       }
     }
   }
@@ -1890,8 +2246,11 @@ export class Game {
       const m = list[i];
       if (m.dead) {
         m.deathT -= dt;
-        m.group.rotation.z = Math.min(1.45, (1 - m.deathT) * 2.2);
-        m.group.position.y -= dt * 0.6;
+        const fall = Math.min(1, Math.max(0, 1 - m.deathT / 0.55));
+        m.group.rotation.z = Math.min(1.45, fall * 1.45);
+        // Corpse: sinks slowly for a moment, then fades and is removed.
+        if (m.deathT > 1.6) m.group.position.y -= dt * 0.45;
+        if (m.deathT < 0.9) m.group.scale.setScalar(m.sizeScale * Math.max(0.05, m.deathT / 0.9));
         if (m.deathT <= 0) {
           m.group.removeFromParent();
           if (!inInst) {
@@ -1918,9 +2277,21 @@ export class Game {
     if (m.attackCd > 0) m.attackCd -= dt;
     for (let k = 0; k < m.abilityCd.length; k++) if (m.abilityCd[k] > 0) m.abilityCd[k] -= dt;
     const aggroR = m.kind === 'worldboss' ? 30 : 19;
-    if (!m.aggro && d < aggroR) m.aggro = true;
+    if (!m.aggro && d < aggroR) { m.aggro = true; if (m.kind === 'worldboss') this.startBossIntro(m); }
     if (m.aggro && d > (m.kind === 'worldboss' ? 85 : 62) && m.kind !== 'dungeonboss') m.aggro = false;
-    if (m.kind === 'dungeonboss' && d < 38) m.aggro = true;
+    if (m.kind === 'dungeonboss' && !m.aggro && d < 38) { m.aggro = true; this.startBossIntro(m); }
+    // Pack behaviour: when one monster notices the hero, nearby monsters of the same pack join in.
+    if (m.aggro && !m.packAlert) {
+      m.packAlert = true;
+      if (m.kind === 'monster') {
+        const list2 = this.activeMobList();
+        for (let k = 0; k < list2.length; k++) {
+          const o = list2[k]; if (o === m || o.dead || o.aggro || o.kind !== 'monster' || o.defId !== m.defId) continue;
+          if ((o.x - m.x) ** 2 + (o.z - m.z) ** 2 < 14 * 14) o.aggro = true;
+        }
+      }
+    }
+    if (m.kbT && m.kbT > 0) m.kbT -= dt;
     const moving = m.aggro && d > 2.6 + m.radius;
     let speed = m.kind === 'worldboss' ? 4.0 : 5.0;
     if (m.aggro) {
@@ -1961,7 +2332,7 @@ export class Game {
     if (m.aiTimer > 0) return;
     m.aiTimer = 0.22 + (m.stagger % 5) * 0.03;
     // Boss phase and enrage at 30% for world bosses.
-    if (m.kind === 'worldboss' && !m.enraged && m.hp < m.maxHp * 0.3) { m.enraged = true; m.phase = 3; this.ui?.toast(`${m.name} is enraged!`, 'warn'); this.effects.ring(m.x, m.y, m.z, 0xff5a2a, 12, 0.8); }
+          if (m.kind === 'worldboss' && !m.enraged && m.hp < m.maxHp * 0.3) { m.enraged = true; m.phase = 3; this.ui?.toast(`${m.name} is enraged!`, 'warn'); this.effects.ring(m.x, m.y, m.z, 0xff5a2a, 12, 0.8); this.effects.addShake(0.5); }
     // Abilities.
     for (let k = 0; k < m.abilities.length; k++) {
       const ab = m.abilities[k]; if (m.abilityCd[k] > 0) continue;
@@ -2106,7 +2477,13 @@ export class Game {
     this.metrics.chunks = this.world.ready ? 1 : 0;
     // Input actions (keyboard shortcuts for gameplay; UI shortcuts are handled by UI).
     if (this.input.enabled && !this.paused) {
-      if (this.input.attackPressed || (this.input.attackHeld && this.atkCd <= 0)) this.basicAttack();
+      // Left click / tap: attack the monster under the cursor or walk to the clicked ground point.
+      if (this.input.attackPressed) {
+        if (this.input.clickX >= 0) this.handleClick(this.input.clickX, this.input.clickY); else this.basicAttack();
+      }
+      // Right mouse held (PC) or attack button held (mobile): keep swinging while a target is near.
+      if (this.input.attackHeld && this.atkCd <= 0) this.basicAttack();
+      if (this.input.keyPressed('Space')) this.dodge();
       if (this.input.keyPressed('KeyE')) this.interact();
       if (this.input.keyPressed('KeyR')) this.toggleMount();
       if (this.input.keyPressed('Digit1')) this.useSkill(0);
@@ -2117,27 +2494,37 @@ export class Game {
       if (this.input.keyPressed('Digit6')) this.useSkill(5);
       if (this.input.keyPressed('KeyH')) { const p = this.save.inventory.find((i) => i.baseId === 'potion_health'); if (p) { const r = this.useItem(p.uid); if (r.ok) this.ui?.toast(r.message, 'good'); } }
     }
+    // Hit stop (brief freeze on heavy hits) and boss slow motion shorten the simulation step, not the frame rate.
+    let sdt = dt;
+    if (this.hitStop > 0) { this.hitStop = Math.max(0, this.hitStop - dt); sdt = dt * 0.08; }
+    else if (this.slowMo > 0) { this.slowMo = Math.max(0, this.slowMo - dt); sdt = dt * 0.32; }
+    this.lastDt = dt;
+    // Queued spell impact beats (delayed visuals only; damage is already applied).
+    for (let i = this.pendingFx.length - 1; i >= 0; i--) {
+      const fx = this.pendingFx[i]; fx.t -= dt;
+      if (fx.t <= 0) { fx.fn(); this.pendingFx.splice(i, 1); }
+    }
     // Tick player + camera first, then world entities.
-    this.updatePlayer(dt, time);
+    this.updatePlayer(sdt, time);
     if (this.rig) this.rig.root.visible = !this.gmInvisible;
-    if (this.arena) (this.arena as any).timeLeft -= dt;
+    if (this.arena) (this.arena as any).timeLeft -= sdt;
     // Dungeon trigger: boss aggro when close, exit portal.
     if (this.dungeon) {
-      this.dungeon.rt.update(dt, time);
+      this.dungeon.rt.update(sdt, time);
       const boss = this.dungeon.boss;
       if (boss && !boss.dead) {
         const dx = boss.x - this.pos.x, dz = boss.z - this.pos.z;
-        if (dx * dx + dz * dz < 700) boss.aggro = true;
+        if (dx * dx + dz * dz < 700 && !boss.aggro) { boss.aggro = true; this.startBossIntro(boss); }
       }
     }
-    if (!this.paused) this.updateMobs(dt, time);
+    if (!this.paused) this.updateMobs(sdt, time);
     if (!this.paused) {
-      this.updatePetAndSummon(dt, time);
-      this.updatePartyAllies(dt, time);
-      this.updateDrops(dt, time);
-      this.updateRemotePlayers(dt, time);
+      this.updatePetAndSummon(sdt, time);
+      this.updatePartyAllies(sdt, time);
+      this.updateDrops(sdt, time);
+      this.updateRemotePlayers(sdt, time);
     }
-    this.effects.update(dt);
+    this.effects.update(sdt);
     this.updateCamera(dt, time);
 
     // Spawn more open-world monsters.
@@ -2184,7 +2571,10 @@ export class Game {
 
   render(): void {
     this.renderer.setActiveScene(this.activeScene);
-    this.renderer.render();
+    // White damage vignette during the dodge window; night tint from the world sky.
+    this.fadeOut = Math.max(0, this.fadeOut - this.lastDt * 2);
+    this.renderer.setGrade(this.world ? this.world.night : 0, this.fadeOut, this.dodgeT > 0 ? 0.06 : 0);
+    this.renderer.render(this.lastDt);
   }
 }
 

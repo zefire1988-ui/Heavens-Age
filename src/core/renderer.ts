@@ -1,23 +1,26 @@
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { QUALITY_PRESETS, type QualityName } from '../../shared/constants';
+import type { CinematicPost } from './postfx';
 
 // One WebGL canvas, one Three.js renderer. All 3D views (world, characters, VFX, previews) go through this.
+// HDR output (ACES filmic tone mapping) + a lazy-loaded cinematic post chain (bloom, depth of field, motion blur, grade, vignette, grain).
 export class EngineRenderer {
   readonly canvas: HTMLCanvasElement;
   readonly gl: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
-  private renderPass: RenderPass | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
-  private outputPass: OutputPass | null = null;
+  private post: CinematicPost | null = null;
+  private postLoading = false;
   private scene: THREE.Scene | null = null;
   private camera: THREE.Camera | null = null;
   quality: QualityName = 'high';
   width = 1;
   height = 1;
+  night = 0;
+  fade = 0;
+  hurt = 0;
+  private dofWanted = false;
+  private dofFocus = 12;
+  /** Total time of the last frame, used for camera motion blur damping. */
+  private lastFrame = 0;
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false, alpha: false });
@@ -32,24 +35,29 @@ export class EngineRenderer {
   attach(scene: THREE.Scene, camera: THREE.Camera): void {
     this.scene = scene;
     this.camera = camera;
-    this.composer = new EffectComposer(this.gl);
-    this.renderPass = new RenderPass(scene, camera);
-    this.composer.addPass(this.renderPass);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1280, 720), 0.55, 0.6, 0.82);
-    this.composer.addPass(this.bloomPass);
-    this.outputPass = new OutputPass();
-    this.composer.addPass(this.outputPass);
     this.setSize(window.innerWidth, window.innerHeight);
-    this.setQuality(this.quality);
+    // The post chain is a separate chunk. It loads after the world is visible, so first load stays lean.
+    if (!this.post && !this.postLoading) {
+      this.postLoading = true;
+      import('./postfx')
+        .then((m) => {
+          if (!this.scene || !this.camera) return;
+          this.post = new m.CinematicPost(this.gl, this.scene, this.camera, this.width, this.height);
+          this.post.setQuality(this.quality);
+          this.post.setSize(this.width, this.height, this.gl.getPixelRatio());
+          this.post.setNight(this.night, this.fade, this.hurt);
+          this.post.setDepthOfField(this.dofWanted, this.dofFocus);
+        })
+        .catch(() => { this.post = null; })
+        .finally(() => { this.postLoading = false; });
+    }
   }
 
   setSize(w: number, h: number): void {
     this.width = Math.max(1, w);
     this.height = Math.max(1, h);
     this.gl.setSize(this.width, this.height, false);
-    if (this.composer) {
-      this.composer.setSize(this.width, this.height);
-    }
+    if (this.post) this.post.setSize(this.width, this.height, this.gl.getPixelRatio());
   }
 
   setQuality(q: QualityName): void {
@@ -58,32 +66,41 @@ export class EngineRenderer {
     const dpr = Math.min(window.devicePixelRatio || 1, preset.pixelRatio);
     this.gl.setPixelRatio(dpr);
     this.gl.shadowMap.enabled = preset.shadows;
-    if (this.composer) {
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(this.width, this.height);
-      if (this.bloomPass) {
-        this.bloomPass.enabled = preset.bloom;
-        this.bloomPass.strength = q === 'ultra' ? 0.62 : 0.55;
-      }
+    this.gl.toneMappingExposure = q === 'low' ? 1.0 : 1.02;
+    if (this.post) {
+      this.post.setQuality(q);
+      this.post.setSize(this.width, this.height, dpr);
+      this.post.setDepthOfField(this.dofWanted, this.dofFocus);
     }
-    this.gl.toneMappingExposure = q === 'low' ? 1.05 : 1.12;
   }
 
-  // Switches which scene the main render pass draws (open world, dungeon or arena).
+  /** Switches which scene the main render pass draws (open world, dungeon or arena). */
   setActiveScene(scene: THREE.Scene): void {
     this.scene = scene;
-    if (this.renderPass) this.renderPass.scene = scene;
+    if (this.post) this.post.setScene(scene);
+  }
+
+  /** Cinema camera hooks: shallow depth of field during showcase orbit and boss cut-ins. */
+  setDepthOfField(on: boolean, focus = 12, aperture = 0.00012): void {
+    this.dofWanted = on; this.dofFocus = focus;
+    if (this.post) this.post.setDepthOfField(on, focus, aperture);
+  }
+  setGrade(night: number, fade: number, hurt: number): void {
+    this.night = night; this.fade = fade; this.hurt = hurt;
+    if (this.post) this.post.setNight(night, fade, hurt);
   }
 
   get pixelRatio(): number {
     return this.gl.getPixelRatio();
   }
+  get postReady(): boolean { return !!this.post; }
 
-  render(): void {
+  render(dt = 0.016): void {
     if (!this.scene || !this.camera) return;
+    this.lastFrame = dt;
     const preset = QUALITY_PRESETS[this.quality];
-    if (preset.bloom && this.composer) {
-      this.composer.render();
+    if (this.post && preset.post !== 'none') {
+      this.post.render(dt);
     } else {
       this.gl.setRenderTarget(null);
       this.gl.render(this.scene, this.camera);

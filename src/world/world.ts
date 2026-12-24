@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
 import { TOWN_FLATS, worldHeight, slopeAt, continentAt, fbm2, hexToLinear } from '../../shared/world-data';
-import { hash2, clamp, smoothstep } from '../../shared/rng';
+import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { DungeonDef, LandmarkDef, TownDef } from '../../shared/types';
 import type { Content } from '../data';
@@ -27,20 +27,42 @@ interface ChunkReq { key: string; gen: number; x0: number; z0: number; size: num
 interface PendingEntry { cx: number; cz: number; }
 
 const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_Position.z = gl_Position.w; }`;
-const SKY_FRAG = `uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform float uTime; varying vec3 vDir;
+const SKY_FRAG = `uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform float uNight; uniform float uTime; varying vec3 vDir;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
 void main(){
   vec3 d = normalize(vDir);
   float h = clamp(d.y, 0.0, 1.0);
-  vec3 col = mix(uHorizon, uTop, pow(h, 0.52));
+  vec3 dayTop = uTop; vec3 dayHor = uHorizon;
+  // Night sky: deep indigo top, cold horizon. Dawn and dusk come from the sun sitting low.
+  vec3 nightTop = vec3(0.015, 0.025, 0.075); vec3 nightHor = vec3(0.07, 0.10, 0.20);
+  vec3 top = mix(dayTop, nightTop, uNight); vec3 hor = mix(dayHor, nightHor, uNight);
+  vec3 col = mix(hor, top, pow(h, 0.52));
   float sd = max(dot(d, normalize(uSunDir)), 0.0);
-  col += uSunColor * (pow(sd, 420.0) * 3.0 + pow(sd, 20.0) * 0.35 + pow(sd, 3.0) * 0.14);
+  float sunUp = smoothstep(-0.08, 0.12, uSunDir.y);
+  // Low sun: warm sunrise / sunset band near the horizon.
+  float low = 1.0 - smoothstep(0.0, 0.42, uSunDir.y);
+  vec3 dusk = vec3(1.0, 0.42, 0.18);
+  col = mix(col, dusk * 0.85, low * 0.42 * (1.0 - uNight * 0.55) * (0.35 + 0.65 * pow(max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(uSunDir.x, 0.0, uSunDir.z))), 0.0), 3.0)));
+  col += uSunColor * sunUp * (pow(sd, 420.0) * 3.2 + pow(sd, 20.0) * 0.4 + pow(sd, 3.0) * 0.16);
+  // Moon disc and halo at night.
+  float md = max(dot(d, normalize(uMoonDir)), 0.0);
+  col += vec3(0.75, 0.84, 1.0) * uNight * (pow(md, 900.0) * 2.6 + pow(md, 42.0) * 0.22 + pow(md, 5.0) * 0.05);
+  // Stars.
+  if (uNight > 0.02 && d.y > -0.02) {
+    vec2 sp = d.xz / (d.y + 0.42) * 46.0;
+    vec2 cell = floor(sp); vec2 f = fract(sp) - 0.5;
+    float rnd = hash(cell);
+    float star = step(0.986, rnd) * smoothstep(0.14, 0.0, length(f - (vec2(hash(cell + 3.1), hash(cell + 7.7)) - 0.5) * 0.5));
+    float tw = 0.65 + 0.35 * sin(uTime * 2.2 + rnd * 90.0);
+    col += vec3(0.85, 0.9, 1.0) * star * tw * uNight * 1.5 * smoothstep(0.0, 0.25, d.y);
+  }
   vec2 cp = d.xz / (abs(d.y) + 0.28) * 1.7 + vec2(uTime * 0.003, 0.0);
   float c = noise(cp) * 0.6 + noise(cp * 2.6 + 4.0) * 0.4;
   c = smoothstep(0.55, 0.86, c) * smoothstep(0.0, 0.28, d.y);
-  col = mix(col, mix(uHorizon, vec3(1.0, 0.98, 0.94), 0.55), c * 0.3);
-  if (d.y < 0.0) col = mix(uHorizon, uHorizon * 0.5, clamp(-d.y * 3.0, 0.0, 1.0));
+  vec3 cloudCol = mix(mix(hor, vec3(1.0, 0.98, 0.94), 0.55), mix(hor, vec3(0.35, 0.42, 0.62), 0.6), uNight);
+  col = mix(col, cloudCol, c * 0.3 * (1.0 - uNight * 0.45));
+  if (d.y < 0.0) col = mix(hor, hor * 0.5, clamp(-d.y * 3.0, 0.0, 1.0));
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -57,8 +79,12 @@ void main(){
   vec3 col = mix(uDeep, uShallow, 0.35 + 0.35 * h0);
   col = mix(col, uSky, clamp(fres * 0.85, 0.0, 0.85));
   vec3 hv = normalize(v + normalize(uSunDir));
-  col += uSunColor * pow(max(dot(n, hv), 0.0), 180.0) * 1.8;
-  float foam = smoothstep(0.86, 0.98, sin(p.x*0.07 + p.y*0.05 + uTime*0.4) * 0.5 + 0.5) * 0.12;
+  col += uSunColor * pow(max(dot(n, hv), 0.0), 180.0) * 2.2;
+  col += uSunColor * pow(max(dot(n, hv), 0.0), 26.0) * 0.28;
+  // Layered foam: broad streak bands plus fine crests that drift with the wind.
+  float band = sin(p.x*0.07 + p.y*0.05 + uTime*0.4) * 0.5 + 0.5;
+  float crest = sin(p.x*0.43 - p.y*0.31 + uTime*1.1) * sin(p.y*0.37 + uTime*0.7) * 0.5 + 0.5;
+  float foam = (smoothstep(0.88, 0.99, band) * 0.16 + smoothstep(0.9, 1.0, crest) * 0.07) * (0.45 + fres * 1.4);
   col += vec3(foam);
   gl_FragColor = vec4(col, 1.0);
 }`;
@@ -124,6 +150,21 @@ export class World {
   weatherMat: THREE.ShaderMaterial | null = null;
   weatherGen = 0;
   sunDir = new THREE.Vector3(0.45, 0.62, 0.35).normalize();
+  moonDir = new THREE.Vector3(-0.4, 0.55, -0.35).normalize();
+  /** 0 = full day, 1 = deep night. Driven by the day-night clock below. */
+  night = 0;
+  /** Day-night clock in days. 0.25 = sunrise, 0.5 = noon, 0.75 = sunset, 0.0 = midnight. One day lasts about 8 minutes. */
+  dayClock = 0.5;
+  private dayLen = 480;
+  private lamps: THREE.Sprite[] = [];
+  private godRayGroup = new THREE.Group();
+  private dayFog = new THREE.Color(0x9fbcd9);
+  private dayTop = new THREE.Color(0x173f70);
+  private dayHorizon = new THREE.Color(0xb8d4ee);
+  private daySun = new THREE.Color(0xfff1d0);
+  private baseFogDensity = 0.0014;
+  private baseSunI = 3.2;
+  private baseAmbI = 0.85;
   private sunTarget = new THREE.Object3D();
   private pmrem: THREE.PMREMGenerator | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
@@ -195,6 +236,7 @@ export class World {
       uniforms: {
         uTop: { value: new THREE.Color(0x173f70) }, uHorizon: { value: new THREE.Color(0xb8d4ee) },
         uSunColor: { value: new THREE.Color(0xfff1d0) }, uSunDir: { value: this.sunDir },
+        uMoonDir: { value: this.moonDir }, uNight: { value: 0 },
         uTime: { value: 0 }
       },
       side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false
@@ -204,6 +246,18 @@ export class World {
     this.sky.renderOrder = -100;
     this.sky.frustumCulled = false;
     this.scene.add(this.sky);
+    // Sun shafts (god rays): soft additive sprites that follow the sun. Hidden on low quality or at night.
+    this.scene.add(this.godRayGroup);
+    const glowTex = getTextures().glow;
+    for (let i = 0; i < 5; i++) {
+      // depthTest stays on so mountains and walls hide the shafts; otherwise the huge sprite washes the screen white.
+      const m = new THREE.SpriteMaterial({ map: glowTex, color: 0xfff0c8, transparent: true, opacity: i === 0 ? 0.2 : 0.065, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: true, fog: false });
+      const s = new THREE.Sprite(m);
+      const k = i === 0 ? 1 : 1.6 + i * 0.35;
+      s.scale.set(i === 0 ? 150 : 48 * k, i === 0 ? 150 : 260 * k, 1);
+      s.renderOrder = -50;
+      this.godRayGroup.add(s);
+    }
   }
 
   private buildWater(): void {
@@ -272,11 +326,14 @@ export class World {
     this.sun.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     if (this.weatherMat) this.weatherMat.uniforms.uSize.value = Math.max(1.4, CONTINENTS[Math.max(0, this.continentId)].weather.size);
+    this.godRayGroup.visible = preset.godRays;
     this.sceneryKey = '';
     this.lastChunkKey = '';
     this.updateWeatherCount();
     if (this.continentId >= 0) {
       this.scene.fog = new THREE.FogExp2(CONTINENTS[this.continentId].sky.fog, CONTINENTS[this.continentId].sky.fogDensity);
+      // Mountain layers scale with the preset, so rebuild the backdrop when quality changes.
+      this.buildBackdrop(CONTINENTS[this.continentId]);
     }
   }
 
@@ -307,6 +364,9 @@ export class World {
     const c = CONTINENTS[id];
     // Sky and fog.
     const s = c.sky;
+    this.dayTop.setHex(s.top); this.dayHorizon.setHex(s.horizon); this.daySun.setHex(s.sun); this.dayFog.setHex(s.fog);
+    this.baseFogDensity = s.fogDensity; this.baseSunI = s.sunI; this.baseAmbI = s.ambI;
+    this.dayClock = 0.40 + ((id * 0.07) % 0.2);
     (this.skyMat.uniforms.uTop.value as THREE.Color).setHex(s.top);
     (this.skyMat.uniforms.uHorizon.value as THREE.Color).setHex(s.horizon);
     (this.skyMat.uniforms.uSunColor.value as THREE.Color).setHex(s.sun);
@@ -317,8 +377,7 @@ export class World {
     this.scene.fog = new THREE.FogExp2(s.fog, s.fogDensity);
     this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI;
     this.sun.color.setHex(s.sun); this.sun.intensity = s.sunI;
-    const az = 0.65 + id * 0.72, el = 0.62 + 0.08 * Math.sin(id * 1.9);
-    this.sunDir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az)).normalize();
+    this.sunDir.set(0.45, 0.62, 0.35).normalize();
     this.scene.environmentIntensity = 0.85;
 
     // Environment reflections for PBR materials.
@@ -394,23 +453,51 @@ export class World {
   // ---------------- Backdrop mountains ----------------
   private buildBackdrop(c: ContinentDef): void {
     this.disposeGroup(this.backdrop);
-    const rockC = new THREE.Color(c.ground.rock); const fogC = new THREE.Color(c.sky.fog);
-    const m = new THREE.MeshBasicMaterial({ color: fogC.clone().lerp(rockC, 0.35), fog: false, transparent: true, opacity: 0.92, depthWrite: false });
-    const geos: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 22; i++) {
-      const a = (i / 22) * Math.PI * 2 + hash2(i, 3, c.seed) * 0.2;
-      const rad = 1700 + hash2(i, 5, c.seed) * 700;
-      const h = 260 + hash2(i, 9, c.seed) * 560;
-      const w = 300 + hash2(i, 11, c.seed) * 320;
-      const g = new THREE.ConeGeometry(w, h, 5, 1);
-      const mesh = new THREE.Mesh(g, m);
-      mesh.position.set(Math.cos(a) * rad, -110 + h * 0.5, Math.sin(a) * rad);
-      mesh.rotation.y = hash2(i, 13, c.seed) * 3;
-      mesh.renderOrder = -20;
-      this.backdrop.add(mesh);
-      geos.push(g);
+    const rockC = new THREE.Color(c.ground.rock); const fogC = new THREE.Color(c.sky.fog); const highC = new THREE.Color(c.ground.high);
+    const preset = QUALITY_PRESETS[this.quality];
+    const layers = Math.max(1, Math.min(3, preset.mountains));
+    const geos: THREE.BufferGeometry[] = []; const mats: THREE.Material[] = [];
+    // Three staggered ranges: near peaks (rock tint), middle ridge (hazed), far wall (fog silhouette). Tall layered silhouettes read like a mountain range.
+    const layerCfg = [
+      { n: 26, rMin: 1500, rSpan: 500, hMin: 420, hSpan: 700, wMin: 300, wSpan: 340, haze: 0.42, y: -150, seg: 6 },
+      { n: 32, rMin: 2150, rSpan: 600, hMin: 700, hSpan: 900, wMin: 420, wSpan: 420, haze: 0.66, y: -200, seg: 5 },
+      { n: 38, rMin: 2900, rSpan: 700, hMin: 1000, hSpan: 1100, wMin: 560, wSpan: 520, haze: 0.84, y: -260, seg: 4 }
+    ];
+    for (let L = 0; L < layers; L++) {
+      const lc = layerCfg[L];
+      const m = new THREE.MeshBasicMaterial({ color: fogC.clone().lerp(L === 0 ? rockC : highC, 1 - lc.haze).lerp(fogC, 0.08 * L), fog: false, transparent: true, opacity: 0.9 - L * 0.08, depthWrite: false });
+      const snowM = new THREE.MeshBasicMaterial({ color: fogC.clone().lerp(new THREE.Color(0xeaf4ff), 0.55 + L * 0.12), fog: false, transparent: true, opacity: 0.75 - L * 0.12, depthWrite: false });
+      mats.push(m, snowM);
+      for (let i = 0; i < lc.n; i++) {
+        const a = (i / lc.n) * Math.PI * 2 + hash2(i, 3 + L * 5, c.seed) * 0.16;
+        const rad = lc.rMin + hash2(i, 5 + L, c.seed) * lc.rSpan;
+        const h = lc.hMin + hash2(i, 9 + L, c.seed) * lc.hSpan;
+        const w = lc.wMin + hash2(i, 11 + L, c.seed) * lc.wSpan;
+        const g = new THREE.ConeGeometry(w, h, lc.seg, 2);
+        // Break the cone symmetry a little so peaks do not look like perfect pyramids.
+        const pa = g.getAttribute('position') as THREE.BufferAttribute;
+        for (let k = 0; k < pa.count; k++) {
+          const yy = pa.getY(k);
+          if (yy < h * 0.45) { const n = hash2(k, i + L * 13, c.seed); pa.setX(k, pa.getX(k) * (0.86 + n * 0.3)); pa.setZ(k, pa.getZ(k) * (0.86 + n * 0.26)); }
+        }
+        g.computeVertexNormals();
+        const mesh = new THREE.Mesh(g, m);
+        mesh.position.set(Math.cos(a) * rad, lc.y + h * 0.5, Math.sin(a) * rad);
+        mesh.rotation.y = hash2(i, 13 + L, c.seed) * 3;
+        mesh.renderOrder = -20 - (2 - L);
+        this.backdrop.add(mesh);
+        geos.push(g);
+        // Snow cap: a smaller cone resting on the top third of each tall peak.
+        if (h > lc.hMin + lc.hSpan * 0.25) {
+          const capG = new THREE.ConeGeometry(w * 0.36, h * 0.34, lc.seg, 1);
+          const cap = new THREE.Mesh(capG, snowM);
+          cap.position.set(mesh.position.x, lc.y + h * 0.86, mesh.position.z);
+          cap.rotation.y = mesh.rotation.y; cap.renderOrder = mesh.renderOrder + 1;
+          this.backdrop.add(cap); geos.push(capG);
+        }
+      }
     }
-    this.backdrop.userData.dispose = () => { for (const g of geos) g.dispose(); m.dispose(); };
+    this.backdrop.userData.dispose = () => { for (const g of geos) g.dispose(); for (const m of mats) m.dispose(); };
   }
 
   // ---------------- Landmarks + ruins ----------------
@@ -599,7 +686,7 @@ export class World {
         g.position.set(t.x, t.y, t.z);
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
-        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent });
+        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps });
       } else this.buildTown(t, c);
     }
   }
@@ -956,15 +1043,58 @@ export class World {
   }
 
   // ---------------- Per-frame update ----------------
+  /** Advances the day-night clock used by the sky, lights, fog and lamps. */
+  updateDayNight(dt: number, px: number, py: number, pz: number): void {
+    this.dayClock = (this.dayClock + dt / this.dayLen) % 1;
+    const ang = (this.dayClock - 0.25) * Math.PI * 2;
+    const elev = Math.sin(ang);
+    const sx = Math.cos(ang) * 0.88, sy = Math.max(-1, elev), sz = 0.34 + Math.cos(ang * 0.6) * 0.18;
+    this.sunDir.set(sx, sy, sz).normalize();
+    this.moonDir.set(-sx * 0.8, 0.55 - sy * 0.25, -sz).normalize();
+    // 0 in full day, 1 in deep night, smooth crossing at sunrise and sunset.
+    const night = clamp((0.1 - elev) / 0.28, 0, 1);
+    this.night = night;
+    (this.skyMat.uniforms.uNight.value as number) = night;
+    this.skyMat.uniforms.uSunDir.value.copy(this.sunDir);
+    this.skyMat.uniforms.uMoonDir.value.copy(this.moonDir);
+    const lightDir = elev > -0.02 ? this.sunDir : this.moonDir;
+    this.sunTarget.position.set(px, py, pz);
+    this.sun.position.set(px + lightDir.x * 150, py + lightDir.y * 150, pz + lightDir.z * 150);
+    this.sun.intensity = lerp(this.baseSunI, this.baseSunI * 0.16, night);
+    this.sun.color.copy(this.daySun).lerp(new THREE.Color(0x9fb8ff), night);
+    this.hemi.intensity = lerp(this.baseAmbI, this.baseAmbI * 0.38, night);
+    const nightFog = new THREE.Color(0x0c1424);
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(this.dayFog).lerp(nightFog, night);
+      this.scene.fog.density = this.baseFogDensity * (1 + night * 0.55);
+    }
+    this.scene.environmentIntensity = lerp(0.85, 0.32, night);
+    // God rays: follow the sun and fade out on low quality, at night and when the sun is low.
+    const rays = QUALITY_PRESETS[this.quality].godRays && night < 0.6 && elev > 0.05;
+    this.godRayGroup.visible = rays;
+    if (rays) {
+      const k = 1 - night;
+      for (let i = 0; i < this.godRayGroup.children.length; i++) {
+        const s = this.godRayGroup.children[i] as THREE.Sprite;
+        const off = i === 0 ? 0 : (i * 37 - 80);
+        s.position.set(px + this.sunDir.x * 900 + off * 0.8, py + this.sunDir.y * 900 - 40 + (i % 2) * 60, pz + this.sunDir.z * 900 + off * 0.3);
+        (s.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.2 : 0.06) * k;
+      }
+    }
+    // Lamps and lit windows switch on at dusk.
+    const lampsOn = night > 0.22;
+    for (let i = 0; i < this.lamps.length; i++) this.lamps[i].visible = lampsOn;
+  }
+
   update(dt: number, time: number, px: number, py: number, pz: number, playerContin: number): void {
     this.time = time;
     if (playerContin !== this.continentId) this.setContinent(playerContin);
+    this.updateDayNight(dt, px, py, pz);
     this.sky.position.set(px, py, pz);
     this.skyMat.uniforms.uTime.value = time;
     this.water.position.x = px; this.water.position.z = pz;
     this.waterMat.uniforms.uTime.value = time;
-    this.sunTarget.position.set(px, py, pz);
-    this.sun.position.set(px + this.sunDir.x * 150, py + this.sunDir.y * 150, pz + this.sunDir.z * 150);
+    (this.waterMat.uniforms.uSunDir.value as THREE.Vector3).copy(this.sunDir);
     this.backdrop.position.set(px, 0, pz);
     if (this.weather && this.weatherMat) {
       this.weatherMat.uniforms.uTime.value = time;
@@ -1013,5 +1143,6 @@ export class World {
     if (custom) custom();
     // Remove any spin entries that referenced objects inside this group.
     this.spin = this.spin.filter((s) => s.obj.parent !== null);
+    this.lamps = this.lamps.filter((s) => s.parent !== null);
   }
 }

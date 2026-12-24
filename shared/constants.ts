@@ -31,10 +31,11 @@ export const STONE_SHOP_IDS = [
 export const MAILBOX_LIMIT = 40;
 
 export const QUALITY_PRESETS = {
-  low: { pixelRatio: 0.75, viewChunks: 2, bloom: false, shadows: false, weather: 120, sceneryRadius: 2, shadowSize: 1024 },
-  medium: { pixelRatio: 1.0, viewChunks: 3, bloom: true, shadows: true, weather: 220, sceneryRadius: 3, shadowSize: 1024 },
-  high: { pixelRatio: 1.35, viewChunks: 4, bloom: true, shadows: true, weather: 360, sceneryRadius: 4, shadowSize: 2048 },
-  ultra: { pixelRatio: 2.0, viewChunks: 5, bloom: true, shadows: true, weather: 520, sceneryRadius: 5, shadowSize: 4096 }
+  // post: none = direct render (fastest, phones); bloom = bloom + film grade; full = bloom + grade + motion blur + depth of field.
+  low: { pixelRatio: 0.75, viewChunks: 2, bloom: false, shadows: false, weather: 120, sceneryRadius: 2, shadowSize: 1024, post: 'none' as 'none' | 'bloom' | 'full', dof: false, motionBlur: false, godRays: false, mountains: 1, particles: 0.45, cutIns: false },
+  medium: { pixelRatio: 1.0, viewChunks: 3, bloom: true, shadows: true, weather: 220, sceneryRadius: 3, shadowSize: 1024, post: 'bloom' as 'none' | 'bloom' | 'full', dof: false, motionBlur: false, godRays: false, mountains: 2, particles: 0.7, cutIns: true },
+  high: { pixelRatio: 1.35, viewChunks: 4, bloom: true, shadows: true, weather: 360, sceneryRadius: 4, shadowSize: 2048, post: 'full' as 'none' | 'bloom' | 'full', dof: true, motionBlur: true, godRays: true, mountains: 3, particles: 1, cutIns: true },
+  ultra: { pixelRatio: 2.0, viewChunks: 5, bloom: true, shadows: true, weather: 520, sceneryRadius: 5, shadowSize: 4096, post: 'full' as 'none' | 'bloom' | 'full', dof: true, motionBlur: true, godRays: true, mountains: 3, particles: 1.35, cutIns: true }
 } as const;
 
 export type QualityName = keyof typeof QUALITY_PRESETS;
