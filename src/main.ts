@@ -1,4 +1,4 @@
-// Heavens Age bootstrap: title screen -> lazy content load -> game loop. No heavy work happens before the first user interaction.
+// Heavens Age bootstrap: start flow (login -> character -> world, src/core/startflow.ts) -> lazy content load -> game loop.
 import '@fontsource/cinzel/700.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/600.css';
@@ -10,8 +10,8 @@ import { Game } from './core/game';
 import { UI } from './ui/ui';
 import { NetClient } from './net/client';
 import { loadContent } from './data';
-import { applyNewPlayerGifts, deleteSave, getPlayerToken, loadSave, mailGift, newSave, saveGame } from './systems/save';
-import { accountMe, getSessionToken, progressFromSave, sendAction, serverStatus, setSessionToken, syncProgress } from './net/account';
+import { getPlayerToken, saveGame } from './systems/save';
+import { getSessionToken, progressFromSave, sendAction, serverStatus, setSessionToken, snapshotToSave, syncProgress } from './net/account';
 import type { PlayerSave } from '../shared/types';
 import type { ServerMessage } from '../shared/protocol';
 import { findPet, findMount } from '../shared/pets';
@@ -34,83 +34,27 @@ interface GlobalDebug { game: Game | null; ui: UI; boot(): Promise<void>; }
 (window as any).__aetherfall = { game: null, ui, boot } as GlobalDebug;
 
 async function boot(): Promise<void> {
-  ui.showLoading('Heavens Age', 'Loading your chronicle…');
   const params = new URLSearchParams(window.location.search);
   const sessParam = params.get('session');
   if (sessParam) { setSessionToken(sessParam); try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ } }
-  const googleFailed = params.get('auth') === 'google_failed';
-  if (googleFailed) { try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ } }
   const status = await serverStatus();
-  const localSave = await loadSave();
-  ui.hideLoading();
-  // Signed-in session (stored token or returned from Google sign-in): resume the server-side hero.
-  if (status.accounts && getSessionToken()) {
-    const me = await accountMe();
-    if (me.ok && me.data.save) { await startFromServer(me.data.save); return; }
-    setSessionToken(null);
-  }
-  const existingName = localSave?.name ?? null;
-  ui.showAccount(existingName, {
-    server: status,
-    onCreate: (name) => { void startNew(name); },
-    onContinue: () => { if (localSave) void startWithSave(localSave); },
-    onServer: (save) => { void startFromServer(save); }
-  });
-  if (googleFailed) ui.toast('Google sign-in failed or is not configured on this server.', 'warn');
+  // Start flow (lazy chunk): Login -> Character -> World. enterWorld is called when a character is chosen.
+  const { StartFlow } = await import('./core/startflow');
+  const flow = new StartFlow({ status, enterWorld: (save, o) => { void enterWorld(save, o); } });
+  (window as any).__aetherfall.start = flow;
+  await flow.open();
 }
 
-/** Builds a full client save from the server snapshot. Asset fields come only from the server. */
-function snapshotToSave(snap: any): PlayerSave {
-  const save = newSave(snap?.name || 'Adventurer');
-  if (!snap) return save;
-  const copy = ['xp', 'lineId', 'tier', 'rebirths', 'attrPoints', 'hp', 'mp', 'clearedDungeons', 'visitedTowns', 'flags', 'settings', 'playTime', 'inventory', 'equipment', 'bank', 'coins', 'diamonds', 'pets', 'mounts', 'activePet', 'activeMount', 'mountActive', 'fashions', 'activeFashion', 'trial', 'itemAmpUntil', 'guildhouse', 'mail', 'role', 'guildId', 'guild', 'citadels', 'siege', 'questExt', 'walletCents'];
-  for (const k of copy) if (snap[k] !== undefined && snap[k] !== null) (save as any)[k] = snap[k];
-  if (snap.attrs) save.attrs = { ...save.attrs, ...snap.attrs };
-  if (snap.pos) save.pos = { ...save.pos, ...snap.pos };
-  if (Array.isArray(snap.quests)) {
-    const active: Record<string, number> = {}; const completed: string[] = []; const claimed: string[] = [];
-    for (const q of snap.quests) { if (!q || typeof q.id !== 'string') continue; if (q.done || q.claimed) { completed.push(q.id); if (q.claimed) claimed.push(q.id); } else active[q.id] = Math.max(0, Number(q.progress) || 0); }
-    save.quests = { active, completed, claimed };
-  }
-  if (snap.trial) save.trial = { petId: null, fashionId: null, until: 0, ...snap.trial };
-  save.level = snap.level ?? save.level;
-  return save;
-}
-
-async function startFromServer(snap: any): Promise<void> {
+/** Loads the world for the chosen character, at that character's town and save. */
+async function enterWorld(save: PlayerSave, opts: { fresh: boolean; authToken: string | null }): Promise<void> {
   try {
-    ui.showLoading('Heavens Age', 'Entering your citadel…');
-    const t0 = performance.now();
-    const content = await loadContent();
-    ui.setLoadingProgress(30, 'Waking the world…');
-    const save = snapshotToSave(snap);
-    await saveGame(save);
-    runGame(save, content, t0, false, getSessionToken());
-  } catch (e) { fatal(e); }
-}
-
-async function startNew(name: string): Promise<void> {
-  try {
-    ui.showLoading('Heavens Age', 'Forging a new legend…');
+    ui.showLoading('Heavens Age', opts.fresh ? 'Forging a new legend…' : 'Entering your citadel…');
     const t0 = performance.now();
     const content = await loadContent();
     if (!game) ui.setLoadingProgress(30, 'Waking the world…');
-    // Replace any previous local save with a clean blank-name check (name typed by the player).
-    await deleteSave();
-    const save = newSave(name);
-    applyNewPlayerGifts(save);
-    save.mail = [mailGift('0')];
+    // Keep a local copy so a reload on a slow connection can fall back to it; the server stays the source of truth when signed in.
     await saveGame(save);
-    runGame(save, content, t0, true, null);
-  } catch (e) { fatal(e); }
-}
-
-async function startWithSave(existing: PlayerSave): Promise<void> {
-  try {
-    ui.showLoading('Heavens Age', 'Returning to the north…');
-    const t0 = performance.now();
-    const content = await loadContent();
-    runGame(existing, content, t0, false);
+    runGame(save, content, t0, opts.fresh, opts.authToken);
   } catch (e) { fatal(e); }
 }
 

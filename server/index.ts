@@ -83,7 +83,7 @@ let wsGmCtx: GmCtx = { announce: () => {}, kick: () => null, mute: () => null, s
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<boolean> {
   if (!url.pathname.startsWith('/api/')) return false;
   const p = url.pathname;
-  if (p.startsWith('/api/auth/') || p.startsWith('/api/game/') || p.startsWith('/api/gm/') || p.startsWith('/api/mail/') || p.startsWith('/api/quest/') || p.startsWith('/api/guild/') || p === '/api/events/status') {
+  if (p.startsWith('/api/auth/') || p.startsWith('/api/game/') || p.startsWith('/api/gm/') || p.startsWith('/api/mail/') || p.startsWith('/api/quest/') || p.startsWith('/api/guild/') || p.startsWith('/api/characters') || p === '/api/events/status') {
     const body = req.method === 'POST' ? await readJson(req) : {};
     return handleAuthApi(req, res, url, body, json, PORT, wsGmCtx);
   }

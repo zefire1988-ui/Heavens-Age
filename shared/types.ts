@@ -227,6 +227,8 @@ export interface SettingsSave {
 export interface PlayerSave {
   version: number;
   name: string;
+  /** Race id from shared/races.ts. Missing on old saves, which count as human. */
+  race?: string;
   createdAt: number;
   xp: number;
   level?: number;

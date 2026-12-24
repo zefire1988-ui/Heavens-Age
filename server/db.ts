@@ -129,6 +129,19 @@ if (db) {
       event_key TEXT PRIMARY KEY,
       computed_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS characters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      race TEXT NOT NULL DEFAULT 'human',
+      created_at INTEGER NOT NULL,
+      save_json TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_characters_account ON characters(account_id);
+    CREATE TABLE IF NOT EXISTS active_character (
+      account_id INTEGER PRIMARY KEY,
+      character_id INTEGER NOT NULL
+    );
   `);
   try { db.exec("ALTER TABLE accounts ADD COLUMN role TEXT NOT NULL DEFAULT 'player'"); } catch { /* column already exists */ }
   try { db.exec("ALTER TABLE guilds ADD COLUMN motd TEXT NOT NULL DEFAULT ''"); } catch { /* column already exists */ }
@@ -191,12 +204,31 @@ export function setAccountPassword(id: number, password: string): void {
 }
 
 // ---------------------------------------------------------------- saves (authoritative asset store)
-export function loadSaveJson(accountId: number): any | null {
+// Each account has character rows in `characters`; one of them is the active character (active_character).
+// The save helpers below read and write the active character, so the economy, mail, quests and Titan Guard keep working
+// per account without changes. Accounts made before characters existed keep their single save in `saves` until it is
+// migrated into the first character row (server/characters.ts ensureCharacters).
+export function activeCharacterId(accountId: number): number | null {
+  const row = raw.get('SELECT character_id FROM active_character WHERE account_id = ?', accountId);
+  return row ? Number(row.character_id) : null;
+}
+/** The single save of an account made before characters existed (legacy `saves` table). */
+export function legacySaveJson(accountId: number): any | null {
   const row = raw.get('SELECT save_json FROM saves WHERE account_id = ?', accountId);
   if (!row) return null;
   try { return JSON.parse(row.save_json); } catch { return null; }
 }
+export function loadSaveJson(accountId: number): any | null {
+  const row = raw.get('SELECT c.save_json FROM active_character a JOIN characters c ON c.id = a.character_id AND c.account_id = a.account_id WHERE a.account_id = ?', accountId);
+  if (row) { try { return JSON.parse(row.save_json); } catch { return null; } }
+  return legacySaveJson(accountId);
+}
 export function storeSaveJson(accountId: number, save: any): void {
+  const id = activeCharacterId(accountId);
+  if (id !== null) {
+    raw.run('UPDATE characters SET save_json = ? WHERE id = ? AND account_id = ?', JSON.stringify(save), id, accountId);
+    return;
+  }
   raw.run('INSERT INTO saves (account_id, save_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET save_json = excluded.save_json, updated_at = excluded.updated_at', accountId, JSON.stringify(save), Date.now());
 }
 /** Runs fn inside an immediate SQLite transaction so bank moves, upgrades and trades are atomic. */

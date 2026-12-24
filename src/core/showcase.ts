@@ -335,21 +335,6 @@ export class HeroStage {
   detailOf(): HeroDetail { return this.rig.detail; }
 }
 
-/** Title screen hero showcase: auto orbit with a face close-up, blinks and breathing from the rig itself. */
-export class TitleShowcase extends HeroStage {
-  constructor(canvas: HTMLCanvasElement) {
-    super(canvas, { auto: true, quality: 'high' });
-  }
-  override resize(): void {
-    const w = this.canvas.clientWidth || 420, h = this.canvas.clientHeight || 520;
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / Math.max(1, h);
-    this.camera.updateProjectionMatrix();
-    if (this.composer) this.composer.setSize(w, h);
-  }
-}
-
 /** Full-window showcase mode (?showcase=1): the hero on the stage with view and quality buttons and live stats. */
 export class ShowcasePage {
   readonly stage: HeroStage;

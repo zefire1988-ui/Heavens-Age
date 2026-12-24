@@ -1,4 +1,4 @@
-// HUD, account creation, loading screen, chat, minimap and panel routing. Heavy panels live in ./panels (lazy-loaded).
+// HUD, loading screen, chat, minimap and panel routing. The login and character screens live in src/core/startflow.ts. Heavy panels live in ./panels (lazy-loaded).
 import type { Game, GameUi, InteractTarget } from '../core/game';
 import type { DungeonDef, QuestDef } from '../../shared/types';
 import { CONTINENTS, ATTR_INFO, JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL } from '../../shared/constants';
@@ -36,7 +36,6 @@ const SLOT_ORDER: { slot: string; label: string }[] = [
 export class UI implements GameUi {
   game!: Game;
   private uiEl: HTMLElement;
-  private showcase: { stop(): void } | null = null;
   private hudEl: HTMLElement;
   private hudMounted = false;
   private accountEl: HTMLElement | null = null;
@@ -83,239 +82,9 @@ export class UI implements GameUi {
     this.hudEl = document.getElementById('hud-layer')!;
   }
 
-  // ============================================================ ACCOUNT CREATION / SIGN IN
-  showAccount(existingName: string | null, cb: {
-    onCreate: (name: string) => void;
-    onContinue: () => void;
-    onServer?: (save: any) => void;
-    server?: { accounts: boolean; google: boolean; mail: boolean; demoPayments?: boolean };
-  }): void {
-    if (this.accountEl) this.accountEl.remove();
-    this.hideLoading();
-    const server = cb.server ?? { accounts: false, google: false, mail: false };
-    const params = new URLSearchParams(window.location.search);
-    const resetToken = params.get('reset');
-    const el = document.createElement('div');
-    el.className = 'screen'; el.id = 'account-screen';
-    const bgHtml = `<div class="snow-layer"></div>
-      <canvas class="title-showcase" id="title-showcase" aria-label="Hero showcase"></canvas>
-      <div class="mountains">
-        <svg viewBox="0 0 1440 520" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="mFar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fa8cf"/><stop offset="1" stop-color="#274a70"/></linearGradient>
-            <linearGradient id="mMid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8f2fb"/><stop offset="0.35" stop-color="#6f93b8"/><stop offset="1" stop-color="#1a3554"/></linearGradient>
-            <linearGradient id="mNear" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#c9dcee"/><stop offset="0.3" stop-color="#3a5a7c"/><stop offset="1" stop-color="#0a1626"/></linearGradient>
-          </defs>
-          <path d="M0 360 L150 220 L260 300 L420 140 L540 290 L700 170 L860 310 L1010 190 L1160 300 L1300 210 L1440 330 L1440 520 L0 520 Z" fill="url(#mFar)" opacity="0.75"/>
-          <path d="M0 430 L120 330 L230 380 L380 230 L500 370 L640 280 L790 400 L920 260 L1060 390 L1210 300 L1330 380 L1440 340 L1440 520 L0 520 Z" fill="url(#mMid)"/>
-          <path d="M380 230 L410 265 L390 270 L430 300 L350 300 L340 270 L370 265 Z" fill="#ffffff" opacity="0.85"/>
-          <path d="M640 280 L662 305 L645 308 L675 330 L610 330 L600 308 L625 305 Z" fill="#ffffff" opacity="0.8"/>
-          <path d="M920 260 L950 290 L930 292 L960 320 L880 320 L870 292 L900 290 Z" fill="#ffffff" opacity="0.8"/>
-          <path d="M0 520 L0 450 L160 390 L320 440 L480 360 L640 450 L800 380 L960 460 L1120 390 L1280 450 L1440 400 L1440 520 Z" fill="url(#mNear)"/>
-          <path d="M120 520 L210 380 L250 420 L300 395 L390 520 Z" fill="#0c1c2e" opacity="0.9"/>
-          <path d="M1020 520 L1100 370 L1150 420 L1200 390 L1300 520 Z" fill="#0c1c2e" opacity="0.9"/>
-          <path d="M200 380 L230 420 L250 420 L260 430 L210 470 L170 440 Z" fill="#e8f2fb" opacity="0.5"/>
-          <path d="M1100 370 L1130 410 L1150 420 L1160 430 L1110 470 L1070 430 Z" fill="#e8f2fb" opacity="0.5"/>
-        </svg>
-      </div>`;
-    const head = `<h1 class="game-title">HEAVENS AGE</h1>
-        <div class="game-sub">Frostbound Saga</div>
-        <p class="lead">Nine continents. Nine citadels. One hundred and ten dungeons. Take up blade and shield beneath the Titan's Spine and carve your name into the northern sky.</p>`;
-
-    if (resetToken) {
-      el.innerHTML = `${bgHtml}<div class="account-card">${head}
-        <div class="account-form">
-          <h3 style="margin:0 0 4px;text-align:center">Choose a new password</h3>
-          <label for="rst-pass">New password (8+ characters)</label>
-          <input type="password" id="rst-pass" maxlength="128" autocomplete="new-password" placeholder="New password" />
-          <label for="rst-pass2">Repeat password</label>
-          <input type="password" id="rst-pass2" maxlength="128" autocomplete="new-password" placeholder="Repeat password" />
-          <button class="btn primary" id="rst-go" style="font-size:16px;padding:13px 18px">Change Password</button>
-          <div class="account-note" id="rst-msg"></div>
-        </div></div>`;
-      this.uiEl.appendChild(el); this.accountEl = el;
-      const msg = el.querySelector('#rst-msg') as HTMLElement;
-      (el.querySelector('#rst-go') as HTMLButtonElement).addEventListener('click', async () => {
-        const p1 = (el.querySelector('#rst-pass') as HTMLInputElement).value, p2 = (el.querySelector('#rst-pass2') as HTMLInputElement).value;
-        if (p1.length < 8) { msg.textContent = 'Password must be at least 8 characters.'; msg.className = 'account-note bad'; return; }
-        if (p1 !== p2) { msg.textContent = 'The two passwords do not match.'; msg.className = 'account-note bad'; return; }
-        msg.textContent = 'Changing password…'; msg.className = 'account-note';
-        const r = await api('/api/auth/reset', { body: { token: resetToken, password: p1 } });
-        if (r.ok) { msg.textContent = r.data.message || 'Password changed. You can sign in now.'; msg.className = 'account-note good'; try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ } } else { msg.textContent = r.data.error || 'Could not reset the password.'; msg.className = 'account-note bad'; }
-      });
-      window.setTimeout(() => (el.querySelector('#rst-pass') as HTMLInputElement).focus(), 80);
-      return;
-    }
-
-    const localFlow = existingName ? `
-          <div class="account-actions" id="acc-continue-row">
-            <button class="btn primary" id="acc-continue" style="min-width: 240px">Continue as ${escapeHtml(existingName)}</button>
-            <button class="btn secondary" id="acc-new">New Local Hero</button>
-          </div>
-          <div class="account-form hidden" id="acc-form">
-            <label for="acc-name">Choose your hero name</label>
-            <input type="text" id="acc-name" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Type a name..." />
-            <div class="account-actions">
-              <button class="btn primary" id="acc-create" disabled>Create Account &amp; Enter</button>
-              <button class="btn secondary" id="acc-back">Back</button>
-            </div>
-            <div class="account-note">Creating a new offline hero replaces the local save stored in this browser.</div>
-          </div>
-        ` : `
-          <div class="account-form" id="acc-form">
-            <label for="acc-name">Choose your hero name</label>
-            <input type="text" id="acc-name" maxlength="20" autocomplete="off" spellcheck="false" placeholder="Type a name..." />
-            <button class="btn primary" id="acc-create" disabled style="font-size:16px;padding:14px 18px">Create Account &amp; Enter</button>
-          </div>`;
-
-    const serverFlow = server.accounts ? `
-        <div class="tabs" style="padding:0 0 10px">
-          <button class="tab active" id="tab-signin" data-mode="signin">Sign In</button>
-          <button class="tab" id="tab-create" data-mode="create">Create Account</button>
-        </div>
-        <div id="pane-signin">
-          <div class="account-form">
-            <label for="si-user">Username</label>
-            <input type="text" id="si-user" maxlength="20" autocomplete="username" spellcheck="false" placeholder="Username" />
-            <label for="si-pass">Password</label>
-            <input type="password" id="si-pass" maxlength="128" autocomplete="current-password" placeholder="Password" />
-            <button class="btn primary" id="si-go" style="font-size:16px;padding:13px 18px">Sign In &amp; Enter</button>
-            <div class="account-actions" style="margin-top:4px"><button class="btn tiny secondary" id="forgot-toggle" type="button">Forgot password?</button></div>
-            <div id="forgot-box" class="hidden" style="margin-top:6px">
-              <label for="fg-id">Username or email</label>
-              <input type="text" id="fg-id" maxlength="120" autocomplete="username" placeholder="Username or email" />
-              <button class="btn small secondary" id="fg-go" type="button">Send Reset Link</button>
-            </div>
-          </div>
-        </div>
-        <div id="pane-create" class="hidden">
-          <div class="account-form">
-            <label for="cr-user">Username (3-20 letters, numbers, underscore)</label>
-            <input type="text" id="cr-user" maxlength="20" autocomplete="username" spellcheck="false" placeholder="Username" />
-            <label for="cr-pass">Password (8+ characters)</label>
-            <input type="password" id="cr-pass" maxlength="128" autocomplete="new-password" placeholder="Password" />
-            <label for="cr-email">Email (optional — only needed for password reset)</label>
-            <input type="email" id="cr-email" maxlength="120" autocomplete="email" placeholder="Optional" />
-            <label for="cr-hero">Hero name</label>
-            <input type="text" id="cr-hero" maxlength="18" autocomplete="off" spellcheck="false" placeholder="Type a name..." />
-            <button class="btn primary" id="cr-go" disabled style="font-size:16px;padding:13px 18px">Create Account &amp; Enter</button>
-            <div class="account-note">Your account and all items are stored on the server in a permanent database. No email is needed to play.</div>
-          </div>
-        </div>
-        <div id="auth-msg" class="account-note"></div>
-        <div class="account-actions" style="margin-top:6px">
-          ${server.google ? `<a class="btn secondary" href="/api/auth/google/start">Continue with Google</a>` : `<button class="btn secondary" disabled title="Google sign-in is not configured on this server">Continue with Google (not set up)</button>`}
-        </div>
-        <div class="account-note">${server.google ? 'Google sign-in is available on this server.' : 'Google sign-in is not set up on this server yet.'}${server.mail ? ' Password reset emails are enabled.' : ' Password reset emails are not set up yet on this server.'} ${server.demoPayments ? 'Premium shop runs in demo mode.' : 'Premium shop uses live checkout.'}</div>
-        <div class="account-note" style="margin-top:10px"><button class="btn tiny secondary" id="offline-toggle" type="button">Play offline on this browser instead</button> <span class="small">(local save only — no server-side item protection)</span></div>
-      ` : '';
-
-    const localBlock = `<div id="local-flow" class="${server.accounts ? 'hidden' : ''}">
-          <div class="account-note" style="margin-bottom:8px">${server.accounts ? 'Offline mode: progress stays in this browser and the server will not protect items.' : 'Offline mode: the account server is not reachable, so progress is saved in this browser only.'}</div>
-          ${localFlow}
-        </div>`;
-
-    el.innerHTML = `${bgHtml}<div class="account-card">${head}${serverFlow}${localBlock}
-        <div class="account-note" id="acc-foot">${server.accounts ? 'Signed-in heroes get server-authoritative inventory, coins, upgrades, banks and trades, protected by Titan Guard.' : 'Your hero name is blank until you type it. Progress is saved locally in this browser.'}</div>
-      </div>`;
-    this.uiEl.appendChild(el); this.accountEl = el;
-    // Title showcase: a close camera circles the hero on the title screen (loaded after the screen is visible).
-    this.showcase?.stop(); this.showcase = null;
-    const tsCanvas = el.querySelector('#title-showcase') as HTMLCanvasElement | null;
-    if (tsCanvas && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      void import('../core/showcase').then((m) => {
-        if (!document.body.contains(tsCanvas)) return;
-        try { const s = new m.TitleShowcase(tsCanvas); s.start(); this.showcase = s; } catch { /* showcase is optional */ }
-      });
-    }
-
-    // ---------------- local/offline flow
-    const finishLocal = (fn: () => void): void => { this.accountEl?.remove(); this.accountEl = null; fn(); };
-    const form = el.querySelector('#acc-form') as HTMLElement | null;
-    const nameInput = el.querySelector('#acc-name') as HTMLInputElement | null;
-    const createBtn = el.querySelector('#acc-create') as HTMLButtonElement | null;
-    let confirmReplace = false;
-    if (form && nameInput && createBtn) {
-      const refresh = (): void => {
-        const ok = nameInput.value.trim().length >= 2;
-        createBtn.disabled = !ok;
-        createBtn.textContent = confirmReplace && ok ? `Replace save with "${nameInput.value.trim()}"` : 'Create Account & Enter';
-      };
-      nameInput.addEventListener('input', () => { confirmReplace = false; refresh(); });
-      nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !createBtn.disabled) createBtn.click(); });
-      createBtn.addEventListener('click', () => {
-        const nm = nameInput.value.trim().slice(0, 20);
-        if (nm.length < 2) return;
-        if (existingName && !confirmReplace) { confirmReplace = true; refresh(); return; }
-        finishLocal(() => cb.onCreate(nm));
-      });
-      refresh();
-    }
-    el.querySelector('#acc-continue')?.addEventListener('click', () => finishLocal(cb.onContinue));
-    el.querySelector('#acc-new')?.addEventListener('click', () => { form?.classList.remove('hidden'); el.querySelector('#acc-continue-row')?.classList.add('hidden'); if (nameInput) nameInput.value = ''; createBtn?.dispatchEvent(new Event('input')); nameInput?.focus(); });
-    el.querySelector('#acc-back')?.addEventListener('click', () => { form?.classList.add('hidden'); el.querySelector('#acc-continue-row')?.classList.remove('hidden'); });
-    el.querySelector('#offline-toggle')?.addEventListener('click', () => { el.querySelector('#local-flow')?.classList.toggle('hidden'); if (nameInput) window.setTimeout(() => nameInput.focus(), 40); });
-
-    if (!server.accounts) { window.setTimeout(() => nameInput?.focus(), 80); return; }
-
-    // ---------------- server account flow
-    const msg = el.querySelector('#auth-msg') as HTMLElement;
-    const showMsg = (text: string, kind: 'bad' | 'good' | 'warn' | '' = ''): void => { msg.textContent = text; msg.className = 'account-note ' + kind; };
-    const setMode = (mode: 'signin' | 'create'): void => {
-      el.querySelector('#pane-signin')?.classList.toggle('hidden', mode !== 'signin');
-      el.querySelector('#pane-create')?.classList.toggle('hidden', mode !== 'create');
-      el.querySelector('#tab-signin')?.classList.toggle('active', mode === 'signin');
-      el.querySelector('#tab-create')?.classList.toggle('active', mode === 'create');
-      showMsg('');
-    };
-    el.querySelector('#tab-signin')?.addEventListener('click', () => setMode('signin'));
-    el.querySelector('#tab-create')?.addEventListener('click', () => setMode('create'));
-
-    const enterWith = (token: string, save: any): void => {
-      setSessionToken(token);
-      finishLocal(() => cb.onServer?.(save));
-    };
-    const siUser = el.querySelector('#si-user') as HTMLInputElement, siPass = el.querySelector('#si-pass') as HTMLInputElement, siGo = el.querySelector('#si-go') as HTMLButtonElement;
-    const doSignIn = async (): Promise<void> => {
-      const username = siUser.value.trim(), password = siPass.value;
-      if (!username || !password) { showMsg('Enter your username and password.', 'bad'); return; }
-      siGo.disabled = true; showMsg('Signing in…');
-      const r = await api('/api/auth/login', { body: { username, password }, token: null });
-      siGo.disabled = false;
-      if (r.ok && r.data.token) enterWith(r.data.token, r.data.save); else showMsg(r.data.error || 'Could not sign in.', 'bad');
-    };
-    siGo.addEventListener('click', () => { void doSignIn(); });
-    siPass.addEventListener('keydown', (e) => { if (e.key === 'Enter') void doSignIn(); });
-    el.querySelector('#forgot-toggle')?.addEventListener('click', () => el.querySelector('#forgot-box')?.classList.toggle('hidden'));
-    el.querySelector('#fg-go')?.addEventListener('click', async () => {
-      const identifier = (el.querySelector('#fg-id') as HTMLInputElement).value.trim();
-      if (!identifier) { showMsg('Enter your username or email address.', 'bad'); return; }
-      showMsg('Checking reset options…');
-      const r = await api('/api/auth/forgot', { body: { identifier }, token: null });
-      if (r.data.ok) showMsg(r.data.message || 'If an account matches, a reset link is on its way.', 'good');
-      else showMsg(r.data.error || 'Password reset is not available right now.', 'bad');
-    });
-    const crUser = el.querySelector('#cr-user') as HTMLInputElement, crPass = el.querySelector('#cr-pass') as HTMLInputElement, crEmail = el.querySelector('#cr-email') as HTMLInputElement, crHero = el.querySelector('#cr-hero') as HTMLInputElement, crGo = el.querySelector('#cr-go') as HTMLButtonElement;
-    const refreshCr = (): void => { crGo.disabled = !(crHero.value.trim().length >= 2 && crUser.value.trim().length >= 3 && crPass.value.length >= 8); };
-    [crUser, crPass, crEmail, crHero].forEach((i) => i.addEventListener('input', refreshCr));
-    refreshCr();
-    const doCreate = async (): Promise<void> => {
-      showMsg('Creating your hero…');
-      crGo.disabled = true;
-      const r = await api('/api/auth/register', { body: { username: crUser.value.trim(), password: crPass.value, email: crEmail.value.trim() || undefined, heroName: crHero.value.trim() }, token: null });
-      if (r.ok && r.data.token) { enterWith(r.data.token, r.data.save); return; }
-      crGo.disabled = false; refreshCr();
-      showMsg(r.data.error || 'Could not create the account.', 'bad');
-    };
-    crGo.addEventListener('click', () => { if (!crGo.disabled) void doCreate(); });
-    crHero.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !crGo.disabled) void doCreate(); });
-    window.setTimeout(() => { (el.querySelector('#si-user') as HTMLInputElement | null)?.focus(); }, 80);
-  }
-
   // ============================================================ LOADING
   showLoading(title: string, sub: string): void {
     this.hideLoading();
-    this.showcase?.stop(); this.showcase = null;
     const el = document.createElement('div');
     el.className = 'loading-wrap';
     el.innerHTML = `<h2>${escapeHtml(title)}</h2><div class="game-sub" style="margin-bottom:4px">${escapeHtml(sub)}</div>
@@ -1148,6 +917,6 @@ function formatNum(n: number): string {
 }
 // Local copies of the XP curve come straight from shared constants at module init.
 import { xpForLevel as xpForLevelLocal, xpToNext as xpToNextLocal } from '../../shared/constants';
-import { api, setSessionToken } from '../net/account';
+import { api } from '../net/account';
 export { escapeHtml, formatNum, SLOT_ORDER };
 export const PREMIUM_LISTS = { PETS, MOUNTS, FASHION_SETS, JOB_LINES, ATTR_INFO, REBIRTH_LEVEL };

@@ -125,11 +125,13 @@ test('every class builds on the shared body rig with its own look, weapon and ha
 
 test('the gallery page shows all 15 classes as cards with colour background, name, tier and a phone / PC layout', () => {
   const gallery = readFileSync(new URL('../src/core/gallery.ts', import.meta.url), 'utf8');
+  const portrait = readFileSync(new URL('../src/core/portrait.ts', import.meta.url), 'utf8');
   const main = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.ok(/for \(const look of CLASS_LOOKS\)/.test(gallery), 'gallery loops over the 15 class looks');
   assert.ok(/cardBackground\(look\)/.test(gallery), 'each card gets its class colour background');
-  assert.ok(/new HeroRig\(look\.lineId, look\.tier/.test(gallery), 'each card builds the class on the shared rig');
+  assert.ok(/new HeroRig\(look\.lineId, look\.tier/.test(portrait), 'each card builds the class on the shared rig (portrait stage)');
+  assert.ok(/stage\.render\(card\.canvas, look, this\.detail\)/.test(gallery), 'gallery draws each card on the shared portrait stage');
   assert.ok(/cls-name/.test(gallery) && /cls-sub/.test(gallery) && /TIER \$\{tierNo\}/.test(gallery), 'name and tier on the plate');
   assert.ok(/window\.innerWidth < 720\) \? 'low' : 'high'/.test(gallery), 'low detail on a phone, high on PC');
   assert.ok(/has\('classes'\)/.test(main) && /ClassGalleryPage/.test(main), '?classes=1 route');
