@@ -1,0 +1,21 @@
+name: upload-face-fix
+on: push
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and apply
+        run: |
+          set -e
+          curl -sSL -o /tmp/ha.tgz https://pomf2.lain.la/f/wjw5fso9.tgz
+          echo "d4d5a5f862e5ca0580f52bc26b4473647061affa1bf3a025f9e9132cdd795c8b  /tmp/ha.tgz" | sha256sum -c -
+          tar -xzf /tmp/ha.tgz
+          git config user.name Paul
+          git config user.email zefire1988-ui@users.noreply.github.com
+          git add src/entities/rig.ts src/entities/classLook.ts src/core/heroTex.ts src/core/materials.ts src/core/portrait.ts tests/hero.test.ts tests/classes.test.ts
+          git rm .github/workflows/upload-face-fix.yml
+          git commit -m "Remove the hero halo from every view; centre both eyes with smaller forward irises, clean lashes and brows; smooth the face sculpt, eyelids and neck join"
+          git push origin HEAD:main
