@@ -684,7 +684,7 @@ export class HeroRig {
   private torsoBaseY = 1.28;
   private tPose = { walkK: 0, runK: 0 };
 
-  constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail } = {}) {
+  constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean } = {}) {
     this.lineId = lineId;
     this.tier = tier;
     this.detail = opts.detail ?? defaultDetail;
@@ -700,6 +700,9 @@ export class HeroRig {
 
     const weapon = (this.lineId ? (lineId === 'archer' ? 'bow' : lineId === 'magician' ? 'staff' : lineId === 'priest' ? 'scepter' : lineId === 'summoner' ? 'orb' : 'greatsword') : 'greatsword');
     this.ranged = weapon !== 'greatsword';
+    // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option, so the
+    // shield can be equipped later as an item (greatsword and scepter lines).
+    const wantsShield = !!opts.shield && (weapon === 'greatsword' || weapon === 'scepter');
     this.baseBladeEmissive = 0.42 + tier * 0.12;
     const tClamped = Math.max(0, Math.min(2, tier));
     this.gemBase = 2.5 + tClamped * 0.35 + (fashion ? fashion.glowStrength * 0.5 : 0);
@@ -1319,9 +1322,7 @@ export class HeroRig {
       this.capeBase = new Float32Array(cg.attributes.position.array);
       if (trim) {
         const cb = mk();
-        // Gold fringe along both tail hems and a bronze clasp bar across the shoulders.
-        cb.g(rbox(0.3, 0.06, 0.034, 0.014), -0.27, -1.49, -0.075, 0, 0, 0.1);
-        cb.g(rbox(0.3, 0.06, 0.034, 0.014), 0.27, -1.49, -0.075, 0, 0, -0.1);
+        // Bronze clasp bar across the shoulders. No separate hem bars: the tail hems are cloth only.
         cb.b(rbox(0.8, 0.055, 0.035, 0.014), 0, -0.01, -0.03);
         cb.build(this.cape, false);
       }
@@ -1352,14 +1353,14 @@ export class HeroRig {
     if (this.ranged) { handR.position.set(0, -0.46, 0.055); handR.rotation.set(-1.05, 0, 0.3); }
     else { handR.position.copy(HAND_FRAME.R.socket); handR.rotation.copy(HAND_FRAME.R.euler); }
     this.foreR.add(handR);
-    // Shield socket: the shield keeps its facing normal but is spun about it so the grip bar on its back runs along
-    // the left fist's grip axis, with the bar seated in the closed fingers.
+    // Shield socket (used only when the shield is equipped): the grip bar on the shield back lies along the left
+    // fist's grip axis (shield local Y), and the dome faces out to the left and slightly forward, carried at the side.
     const handL = new THREE.Group(); handL.name = 'socket_hand_l';
-    const sOld = new THREE.Euler(Math.PI / 2 + 0.12, -0.42, 0.12);
-    const sZ = new THREE.Vector3(0, 0, 1).applyEuler(sOld);
-    const sX = HAND_FRAME.L.A.clone(); sX.addScaledVector(sZ, -sX.dot(sZ)).normalize();
-    const sY = new THREE.Vector3().crossVectors(sZ, sX).normalize();
-    handL.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(sX, sY, sZ));
+    const dS = HAND_FRAME.L.A.clone().normalize();
+    const n0 = new THREE.Vector3(-0.97, 0.04, 0.22);
+    const sZ = n0.clone().addScaledVector(dS, -n0.dot(dS)).normalize();
+    const sX = new THREE.Vector3().crossVectors(dS, sZ).normalize();
+    handL.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(sX, dS, sZ));
     handL.position.copy(HAND_FRAME.L.pole).addScaledVector(sZ, 0.215);
     this.foreL.add(handL);
     const back = new THREE.Group(); back.name = 'socket_back'; back.position.set(0, 0.45, -0.2);
@@ -1422,7 +1423,7 @@ export class HeroRig {
     handR.add(wgroup);
 
     // ============================================================ SHIELD (round, domed, rays + diamond boss gem)
-    if (weapon === 'greatsword' || weapon === 'scepter') {
+    if (wantsShield) {
       const sh = new THREE.Group(); sh.name = 'shield';
       const radius = weapon === 'scepter' ? 0.44 : 0.52;
       const ss = cfg.shieldSeg, st = cfg.shieldTube;
@@ -1441,18 +1442,18 @@ export class HeroRig {
         if (cfg.rivets) sbin.b(sph(8, 6), Math.cos(a + Math.PI / 8) * radius * 0.82, Math.sin(a + Math.PI / 8) * radius * 0.82, 0.045, 0, 0, 0, radius * 0.028);
       }
       if (cfg.rivets) for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; sbin.b(sph(8, 6), Math.cos(a) * radius * 0.95, Math.sin(a) * radius * 0.95, 0.05, 0, 0, 0, radius * 0.026); }
-      sbin.k(rbox(radius * 0.9, 0.05, 0.03, 0.012), 0, radius * 0.18, -0.12);
-      sbin.k(rbox(radius * 0.9, 0.05, 0.03, 0.012), 0, -radius * 0.2, -0.12);
-      // Grip bar behind the dome, through the left fist: the bar direction is the fist's grip axis in shield-local space.
+      // Grip bar behind the dome, through the left fist: it runs along the shield's local Y, which the socket lines up
+      // with the fist's grip axis (bar centre = shield local (0, 0, -0.215) = the left fist pole). Straps tie it to the back.
       {
-        const inv = handL.quaternion.clone().invert();
-        const dS = HAND_FRAME.L.A.clone().applyQuaternion(inv).normalize();
         const pS = new THREE.Vector3(0, 0, -0.215);
-        const qBar = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dS);
-        const qTor = qBar.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
-        sbin.addM(cyl(0.019, 0.019, 0.14, 10), m.armor, new THREE.Matrix4().compose(pS, qBar, new THREE.Vector3(1, 1, 1)), pal.dark);
-        for (const t of [-0.06, 0.06]) sbin.addM(tor(0.021, 0.006, 14, 6), m.armor, new THREE.Matrix4().compose(pS.clone().addScaledVector(dS, t), qTor, new THREE.Vector3(1, 1, 1)), pal.bronze);
-        for (const t of [-0.074, 0.074]) sbin.addM(sphereGeo(8, 6), m.armor, new THREE.Matrix4().compose(pS.clone().addScaledVector(dS, t), qBar, new THREE.Vector3(0.023, 0.023, 0.023)), pal.gold);
+        const qBar = new THREE.Quaternion();
+        const qTor = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+        sbin.addM(cyl(0.019, 0.019, 0.15, 10), m.armor, new THREE.Matrix4().compose(pS, qBar, new THREE.Vector3(1, 1, 1)), pal.dark);
+        for (const t of [-0.062, 0.062]) sbin.addM(tor(0.021, 0.006, 14, 6), m.armor, new THREE.Matrix4().compose(pS.clone().add(new THREE.Vector3(0, t, 0)), qTor, new THREE.Vector3(1, 1, 1)), pal.bronze);
+        for (const t of [-0.076, 0.076]) sbin.addM(sphereGeo(8, 6), m.armor, new THREE.Matrix4().compose(pS.clone().add(new THREE.Vector3(0, t, 0)), qBar, new THREE.Vector3(0.023, 0.023, 0.023)), pal.gold);
+        sbin.k(rbox(0.07, 0.034, 0.12, 0.012), 0, 0, -0.155);
+        sbin.k(rbox(0.045, 0.03, 0.11, 0.012), 0, 0.09, -0.165);
+        sbin.k(rbox(0.045, 0.03, 0.11, 0.012), 0, -0.09, -0.165);
       }
       sbin.build(sh);
       addGemGlow(sh, 0, 0, 0.19, radius * 0.62);
@@ -1474,10 +1475,10 @@ export class HeroRig {
     this.aura.visible = false;
 
     // Base pose.
-    this.armL.rotation.set(-0.16, 0.1, -0.16);
-    this.foreL.rotation.set(-0.42, 0, 0.16);
-    this.armR.rotation.set(-0.22, 0, 0.2);
-    this.foreR.rotation.set(-0.25, 0, 0);
+    this.armL.rotation.set(0.02, 0.1, -0.07);
+    this.foreL.rotation.set(-0.12, 0, 0.02);
+    this.armR.rotation.set(-0.3, 0, 0.15);
+    this.foreR.rotation.set(-0.5, 0, 0);
     this.root.scale.setScalar(1.0);
 
     // Budget report (walk the finished graph once).
@@ -1536,37 +1537,37 @@ export class HeroRig {
     this.shinL.rotation.x = Math.max(0, -swingL) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
     this.shinR.rotation.x = Math.max(0, -swingR) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
 
-    // Left arm holds the shield (or is free for bow/orb).
-    this.armL.rotation.x = -0.16 + Math.sin(walkPh) * 0.14 * walkK + Math.sin(runPh) * 0.2 * runK;
-    this.armL.rotation.z = -0.16;
-    this.foreL.rotation.x = -0.5 + walkK * 0.08;
+    // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side).
+    this.armL.rotation.x = 0.02 + Math.sin(walkPh) * 0.14 * walkK + Math.sin(runPh) * 0.2 * runK;
+    this.armL.rotation.z = -0.07;
+    this.foreL.rotation.x = -0.12 + walkK * 0.08;
     // Right arm carries the weapon.
-    let rx = -0.22 - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15;
-    let rz = 0.2;
+    let rx = -0.3 - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15;
+    let rz = 0.15;
     let sy = 0;
 
     if (anim.attack >= 0) {
       const p = anim.attack;
       if (!this.ranged) {
-        if (p < 0.3) { const k = p / 0.3; rx = -0.22 + (-2.45 + 0.22) * k; }
+        if (p < 0.3) { const k = p / 0.3; rx = -0.3 + (-2.45 + 0.3) * k; }
         else if (p < 0.62) { const k = (p - 0.3) / 0.32; rx = -2.45 + (0.85 + 2.45) * k; }
-        else { const k = (p - 0.62) / 0.38; rx = 0.85 + (-0.22 - 0.85) * k; }
-        rz = 0.2 - Math.sin(p * Math.PI) * 0.45;
+        else { const k = (p - 0.62) / 0.38; rx = 0.85 + (-0.3 - 0.85) * k; }
+        rz = 0.15 - Math.sin(p * Math.PI) * 0.45;
         sy = Math.sin(p * Math.PI) * 0.5 * (p < 0.62 ? -1 : 1);
       } else {
         rx = -1.15 + Math.sin(p * Math.PI) * 0.35;
         rz = -0.1;
         sy = Math.sin(p * Math.PI) * 0.25;
       }
-      this.foreR.rotation.x = -0.25 - Math.sin(p * Math.PI) * 0.35;
+      this.foreR.rotation.x = -0.5 - Math.sin(p * Math.PI) * 0.35;
     } else if (anim.cast >= 0) {
       const p = anim.cast;
       rx = -1.3 - Math.sin(p * Math.PI) * 0.95;
       rz = -0.3 - Math.sin(p * Math.PI) * 0.25;
-      this.armL.rotation.x = -0.7 - Math.sin(p * Math.PI) * 0.8;
+      this.armL.rotation.x = -0.45 - Math.sin(p * Math.PI) * 0.6;
       this.foreR.rotation.x = -0.2;
     } else {
-      this.foreR.rotation.x = -0.25 - runK * 0.35;
+      this.foreR.rotation.x = -0.5 - runK * 0.35;
     }
     this.armR.rotation.x = rx;
     this.armR.rotation.z = rz;

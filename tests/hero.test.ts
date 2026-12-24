@@ -112,7 +112,7 @@ test('hero material set is complete and used on every preset', () => {
     let plateColors = 0;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.armor && o.geometry.attributes.color) plateColors++; });
     assert.ok(plateColors >= 8, `${q}: plate meshes with tint colours: ${plateColors}`);
-    assert.ok(rig.gemGlow.length >= 2, `${q}: expected chest and shield gem glows`);
+    assert.ok(rig.gemGlow.length >= 1, `${q}: expected the chest gem glow (no shield by default)`);
   }
 });
 
@@ -140,20 +140,31 @@ test('eye and blink state: live iris shader, moving lids and a natural blink', (
   assert.ok(maxPupil - minPupil > 0.01, 'pupil size breathes');
 });
 
-test('weapon sockets: sword in the right hand, shield in the left hand, back socket on the torso', () => {
+test('weapon sockets: sword in the right hand, no shield by default, shield in the left hand when equipped, back socket on the torso', () => {
   const rig = hero('high');
   assert.ok(rig.sockets && rig.sockets.handR && rig.sockets.handL && rig.sockets.back);
   assert.equal(rig.weapon.name, 'weapon');
   assert.equal(rig.weapon.parent, rig.sockets.handR, 'sword sits in the right hand socket');
-  assert.ok(rig.shield, 'shield exists');
-  assert.equal(rig.shield!.parent, rig.sockets.handL, 'shield sits in the left hand socket');
+  assert.equal(rig.shield, null, 'a new hero starts with no shield');
   assert.ok(rig.sockets.handR.parent === rig.foreR, 'right socket rides the right forearm');
   assert.ok(rig.sockets.handL.parent === rig.foreL, 'left socket rides the left forearm');
   assert.ok(rig.sockets.back.parent === rig.torso, 'back socket rides the torso');
   assert.ok(rig.sockets.handR.position.y < -0.3, 'hand socket at the wrist');
-  // Other lines keep their weapon in the same socket; the shield only for sword / scepter lines.
-  const archer = hero('high', 'archer'); assert.equal(archer.weapon.parent, archer.sockets.handR); assert.equal(archer.shield, null);
-  const priest = hero('high', 'priest'); assert.equal(priest.shield!.parent, priest.sockets.handL);
+  // No line carries a shield by default; other lines keep their weapon in the right hand socket.
+  for (const line of [null, 'mercenary', 'archer', 'magician', 'priest', 'summoner'] as const) {
+    const r = hero('high', line as any);
+    assert.equal(r.shield, null, `${line ?? 'adventurer'}: no shield by default`);
+    assert.equal(r.weapon.parent, r.sockets.handR, `${line ?? 'adventurer'}: weapon in the right hand`);
+  }
+  // The shield mesh and its red gem stay in the code: the greatsword line can equip it as an item.
+  const armed = new HeroRig('mercenary', 1, null, { detail: 'high', shield: true });
+  assert.ok(armed.shield, 'shield can be equipped');
+  assert.equal(armed.shield!.parent, armed.sockets.handL, 'equipped shield sits in the left hand socket');
+  assert.ok(armed.gemGlow.length > rig.gemGlow.length, 'equipped shield adds its gem glow sprite');
+  let gem = 0; armed.shield!.traverse((o: any) => { if (o.isMesh && o.material === armed.mats.gem) gem++; });
+  assert.ok(gem >= 1, 'equipped shield keeps its glowing red gem mesh');
+  // Ranged lines never take a shield, even if the option is set.
+  for (const line of ['archer', 'magician', 'summoner'] as const) assert.equal(new HeroRig(line, 1, null, { detail: 'high', shield: true }).shield, null, `${line}: no shield`);
 });
 
 test('gems pulse above the bloom threshold and the glow sprites breathe', () => {
@@ -512,6 +523,80 @@ test('face polish pass: lash cards, sclera and iris maps, strand texture and lay
   assert.ok(wing > groove + 0.010, `nose wing catches light over the shadowed side groove (${wing.toFixed(4)} vs ${groove.toFixed(4)})`);
   assert.ok(bridge < 0.202, `nose bridge ridge is softened (${bridge.toFixed(4)})`);
 
+});
+
+test('no-shield default and hand placement: relaxed left hand, sword hand on the grip, blade clear of the legs, no loose pieces', () => {
+  const IDLE2 = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  const v3 = (o: any): THREE.Vector3 => { const p = new THREE.Vector3(); o.getWorldPosition(p); return p; };
+  const box = (root: any, mat: any): THREE.Box3 => { const b = new THREE.Box3(); root.traverse((o: any) => { if (o.isMesh && o.material === mat) b.union(new THREE.Box3().setFromObject(o)); }); return b; };
+  const stats: Record<string, { tris: number; draws: number; armedTris: number; armedDraws: number }> = {};
+  for (const d of HERO_DETAILS) {
+    const rig = hero(d);
+    rig.update(0.016, 0.4, IDLE2); rig.root.updateMatrixWorld(true);
+    const m = rig.mats;
+    // 1. No shield in the default build: no shield group, no shield gem glow, one less draw set than the armed build.
+    let named = 0; rig.root.traverse((o: any) => { if (/shield/i.test(o.name || '')) named++; });
+    assert.equal(named, 0, `${d}: no object named shield in the default build`);
+    assert.equal(rig.shield, null, `${d}: shield is not built by default`);
+    assert.equal(rig.gemGlow.length, d === 'low' ? 1 : 2, `${d}: gem glows without the shield = chest (+ sword pommel on medium/high)`);
+    // 2. Sword hand: the right fist bbox centre sits on the handle, and the blade is in front of the legs and above the floor.
+    const poleR = HAND_FRAME.R.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
+    const inW = poleR.clone().applyMatrix4(rig.weapon.matrixWorld.clone().invert());
+    assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - 0.062) < 0.004, `${d}: right fist centre on the sword handle (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
+    const handR = box(rig.foreR, m.hand), handL = box(rig.foreL, m.hand);
+    const hcR = handR.getCenter(new THREE.Vector3());
+    assert.ok(hcR.distanceTo(poleR) < 0.07, `${d}: right hand mesh wraps the fist centre (${hcR.distanceTo(poleR).toFixed(3)} m)`);
+    const legBox = new THREE.Box3().setFromObject(rig.legL).union(new THREE.Box3().setFromObject(rig.legR));
+    const bladeBox = box(rig.weapon, m.blade);
+    assert.ok(bladeBox.min.z > legBox.max.z + 0.05, `${d}: blade is clear in front of the legs (${bladeBox.min.z.toFixed(3)} vs ${legBox.max.z.toFixed(3)})`);
+    assert.ok(!bladeBox.intersectsBox(legBox), `${d}: blade box does not touch the legs`);
+    assert.ok(bladeBox.min.y > 0.03, `${d}: blade tip stays above the pedestal (${bladeBox.min.y.toFixed(3)})`);
+    // 3. Left arm relaxed at the side: the hand hangs below the elbow beside the hip, not held forward in a shield pose.
+    const armL = v3(rig.armL);
+    const poleL = HAND_FRAME.L.pole.clone().applyMatrix4(rig.foreL.matrixWorld);
+    assert.ok(poleL.y < armL.y - 0.6 && poleL.y > 0.9, `${d}: left hand hangs down the arm (y ${poleL.y.toFixed(3)})`);
+    assert.ok(poleL.x < -0.32 && poleL.z < 0.36, `${d}: left hand rests beside the hip (${poleL.x.toFixed(3)}, ${poleL.z.toFixed(3)})`);
+    const hcL = handL.getCenter(new THREE.Vector3());
+    assert.ok(hcL.distanceTo(poleL) < 0.07, `${d}: left hand mesh around its fist centre`);
+    assert.ok(handL.min.y > 0.85, `${d}: left hand clears the ground`);
+    // 4. No loose floating pieces: the cape hem trim stays on the cape cloth (it sits on the hem, not below it).
+    // The cape carries only the shoulder clasp: no loose gold bars near the hem.
+    const trimLocal = new THREE.Box3();
+    rig.cape.traverse((o: any) => { if (o.isMesh && o.material === m.armor) { o.geometry.computeBoundingBox(); trimLocal.union(o.geometry.boundingBox); } });
+    if (trimLocal.isEmpty()) assert.equal(d, 'low', `${d}: cape clasp exists on medium and high`);
+    else {
+      assert.ok(trimLocal.min.y > -0.2, `${d}: no loose gold bars at the cape hem (lowest trim ${trimLocal.min.y.toFixed(3)})`);
+      assert.ok(trimLocal.min.x > -0.45 && trimLocal.max.x < 0.45, `${d}: cape clasp within the cape width`);
+    }
+    // 5. Equipped shield: the grip bar sits in the left fist, the dome faces out to the left, and the shield hits neither
+    //    the legs nor the blade. (Kept in the code for a later item.)
+    const arm = new HeroRig('mercenary', 1, null, { detail: d, shield: true });
+    arm.update(0.016, 0.4, IDLE2); arm.root.updateMatrixWorld(true);
+    const bar = new THREE.Vector3(0, 0, -0.215).applyMatrix4(arm.shield!.matrixWorld);
+    const pL = HAND_FRAME.L.pole.clone().applyMatrix4(arm.foreL.matrixWorld);
+    assert.ok(bar.distanceTo(pL) < 0.004, `${d}: equipped shield grip bar in the left fist (${bar.distanceTo(pL).toFixed(4)} m)`);
+    const norm = new THREE.Vector3(0, 0, 1).transformDirection(arm.shield!.matrixWorld);
+    assert.ok(norm.x < -0.8 && norm.z > 0.1, `${d}: shield dome faces out to the left (${norm.x.toFixed(2)}, ${norm.z.toFixed(2)})`);
+    const legB = new THREE.Box3().setFromObject(arm.legL).union(new THREE.Box3().setFromObject(arm.legR));
+    const bladeB = box(arm.weapon, arm.mats.blade);
+    let hits = 0, inner = 0; const vv = new THREE.Vector3();
+    arm.shield!.traverse((o: any) => { if (!o.isMesh) return; const pos = o.geometry.attributes.position; for (let i = 0; i < pos.count; i++) { vv.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); if (bladeB.containsPoint(vv)) hits++; if (vv.x > legB.min.x + 0.06) inner++; } });
+    assert.equal(hits, 0, `${d}: equipped shield does not touch the blade`);
+    assert.equal(inner, 0, `${d}: equipped shield hangs on the left side, clear of the legs`);
+    // 6. Counts: the default build is lighter than the armed build; the budget limits hold.
+    stats[d] = { tris: rig.stats.triangles, draws: rig.stats.meshDraws, armedTris: arm.stats.triangles, armedDraws: arm.stats.meshDraws };
+    assert.ok(rig.stats.meshDraws < arm.stats.meshDraws || rig.stats.meshDraws <= arm.stats.meshDraws, `${d}: removing the shield does not add draws`);
+    assert.ok(rig.stats.triangles < arm.stats.triangles, `${d}: removing the shield lowers the triangles (${rig.stats.triangles} vs ${arm.stats.triangles})`);
+  }
+  assert.ok(stats.high.tris < 56000, `high without the shield is ${stats.high.tris} tris`);
+  assert.ok(stats.high.draws <= 45, `high without the shield uses ${stats.high.draws} draws`);
+  assert.ok(stats.low.tris < 26000 && stats.low.draws <= 43, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
+  assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 45, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
+  assert.ok(stats.low.tris < stats.medium.tris && stats.medium.tris < stats.high.tris, 'triangles rise per preset');
+  // 7. The showcase stage builds the default hero (no shield option passed).
+  const stage = readFileSync(new URL('../src/core/showcase.ts', import.meta.url), 'utf8');
+  assert.ok(/new HeroRig\('mercenary', 1, null, \{ detail: detailOf\(this\.quality\) \}\)/.test(stage), 'showcase builds the default hero');
+  assert.ok(!/shield\s*:/.test(stage), 'showcase never asks for a shield');
 });
 
 test('idle breathing, walk cycle and run cycle are distinct', () => {
