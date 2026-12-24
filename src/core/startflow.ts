@@ -13,6 +13,7 @@ import { characterSummary, validCharacterName, cleanCharacterName, type Characte
 import { api, accountMe, getSessionToken, setSessionToken, serverStatus, snapshotToSave } from '../net/account';
 import { applyNewPlayerGifts, loadSave, newSave, saveGame } from '../systems/save';
 import { PortraitStage } from './portrait';
+import { planResume, type SavedSession } from './bootRoutes';
 import type { PlayerSave } from '../../shared/types';
 
 export interface StartStatus { accounts: boolean; google: boolean; mail: boolean; demoPayments?: boolean }
@@ -281,6 +282,12 @@ export class StartFlow {
   private modalEl: HTMLElement | null = null;
   private msgEl: HTMLElement | null = null;
   private busy = false;
+  /** Saved session found on this device: only ever shown as "Continue as <name>" on the login screen. */
+  private savedSession: SavedSession | null = null;
+  /** Changes on every screen swap, so late network answers do not touch a screen the player already left. */
+  private screenGen = 0;
+  /** True once the player typed in the login form, so a late status refresh never redraws it under their fingers. */
+  private loginDirty = false;
   private resizeHandler = (): void => { this.backdrop?.resize(); };
 
   constructor(opts: StartFlowOptions) {
@@ -295,24 +302,57 @@ export class StartFlow {
     return { stage: this.stage, mode: this.stage === 'login' ? null : (this.user ? 'account' : 'guest'), user: this.user, characters: this.chars.length, backdrop: !!this.backdrop, status: this.status };
   }
 
-  /** Opens the first screen: reset link -> reset form, valid session -> character screen, else the login screen. */
+  /** Opens the first screen. It is always the login screen (or the reset form on it for a reset link): the login shows
+   *  at once, without waiting on the network. A saved session NEVER skips it: the server is asked in the background,
+   *  and the most a saved session does is fill the username and offer "Continue as <name>" on the login screen. The
+   *  player presses that button to go on to the character screen. */
   async open(): Promise<void> {
-    try { this.status = await serverStatus(); } catch { /* keep the passed status */ }
     const params = new URLSearchParams(window.location.search);
     const resetToken = params.get('reset');
-    if (resetToken) { this.showLogin({ resetToken }); return; }
-    if (this.status.accounts && getSessionToken()) {
-      const me = await accountMe();
-      if (me.ok && me.data?.ok) {
-        this.token = getSessionToken(); this.user = String(me.data.username ?? ''); this.mode = 'signin';
-        this.chars = Array.isArray(me.data.characters) ? me.data.characters : [];
-        this.activeId = me.data.activeId ?? null;
-        this.showCharacters();
-        return;
-      }
-      setSessionToken(null);
-    }
+    if (resetToken) { this.savedSession = null; this.showLogin({ resetToken }); return; }
+    this.savedSession = null;
     this.showLogin({ googleFailed: params.get('auth') === 'google_failed' });
+    void this.probeStart();
+  }
+
+  /** Background check after the login screen is already up: server options, then (if a token is saved) the account.
+   *  It only updates the login screen; it never opens the character screen. */
+  private async probeStart(): Promise<void> {
+    const gen = this.screenGen;
+    const token = getSessionToken();
+    const [status, me] = await Promise.all([serverStatus(), token ? accountMe() : Promise.resolve(null)]);
+    if (gen !== this.screenGen || this.stage !== 'login') return;
+    const optionsChanged = status.accounts !== this.status.accounts || status.google !== this.status.google;
+    this.status = status;
+    const offer = planResume({ token: this.status.accounts ? token : null, me });
+    if (offer.clearToken) setSessionToken(null);
+    this.savedSession = offer.session;
+    if (optionsChanged && !this.loginDirty) {
+      // Server options arrived late (accounts off, Google on): redraw the login card with them and the same offer.
+      const notice = this.root.querySelector('#sf-login .sf-msg')?.textContent ?? '';
+      this.showLogin({ session: this.savedSession, notice });
+      return;
+    }
+    this.applySessionOffer();
+  }
+
+  /** Puts the saved session on the login screen: "Continue as <name>" button and the filled username field. */
+  private applySessionOffer(): void {
+    const s = this.savedSession; if (!s) return;
+    const el = this.root.querySelector('#sf-login'); if (!el) return;
+    const wrap = el.querySelector('#sf-continue-wrap') as HTMLElement | null;
+    const btn = el.querySelector('#sf-continue') as HTMLButtonElement | null;
+    const user = el.querySelector('#sf-user') as HTMLInputElement | null;
+    if (btn) btn.textContent = `Continue as ${s.username}`;
+    if (wrap) wrap.classList.remove('hidden');
+    if (user && !user.value) user.value = s.username;
+  }
+
+  /** "Continue as <name>" pressed: only now does the saved session reach the character screen. */
+  private continueSession(): void {
+    const s = this.savedSession; if (!s) return;
+    this.token = s.token; this.user = s.username; this.chars = s.characters; this.activeId = s.activeId; this.mode = 'signin';
+    this.showCharacters();
   }
 
   /** Leaves the menus for the world. main.ts takes over from here. */
@@ -332,6 +372,8 @@ export class StartFlow {
 
   private setBackdrop(html: string, id: string): { el: HTMLElement; msg: HTMLElement } {
     this.modalEl = null;
+    this.screenGen++;
+    this.loginDirty = false;
     this.root.classList.remove('hidden');
     this.root.innerHTML = html;
     const el = this.root.querySelector(`#${id}`) as HTMLElement;
@@ -350,11 +392,20 @@ export class StartFlow {
   }
 
   // ------------------------------------------------------------ LOGIN
-  showLogin(opts: { resetToken?: string; googleFailed?: boolean; notice?: string } = {}): void {
+  showLogin(opts: { resetToken?: string; googleFailed?: boolean; notice?: string; session?: SavedSession | null } = {}): void {
     this.stage = 'login';
     this.portrait?.dispose(); this.portrait = null;
+    this.savedSession = opts.resetToken ? null : (opts.session ?? null);
     if (opts.resetToken) { this.buildReset(opts.resetToken); return; }
     const accounts = this.status.accounts;
+    const session = this.savedSession;
+    // Saved session: it fills the username and offers "Continue as <name>" on this screen. It never opens the characters
+    // by itself: the player presses the button. Hidden until the background check confirms the token.
+    const cont = `<div class="sf-continue${session ? '' : ' hidden'}" id="sf-continue-wrap">
+          <button class="btn primary sf-continue-btn" id="sf-continue" type="button">Continue as ${escapeHtml(session?.username ?? '')}</button>
+          <div class="sf-hint">You are signed in on this device. Press the button to choose a character.</div>
+          <div class="sf-sep"><span>or sign in</span></div>
+        </div>`;
     const brand = `<header class="sf-brand">
         <h1 class="sf-title">HEAVENS AGE</h1>
         <div class="sf-sub">Frostbound Saga</div>
@@ -364,13 +415,14 @@ export class StartFlow {
       ? `<a class="btn secondary sf-google" href="/api/auth/google/start">Continue with Google</a>`
       : '';
     const forms = accounts ? `
+      ${cont}
       <div class="sf-tabs" role="tablist">
         <button class="sf-tab active" type="button" data-mode="signin" role="tab">Sign In</button>
         <button class="sf-tab" type="button" data-mode="create" role="tab">Create Account</button>
       </div>
       <form class="sf-form" id="sf-signin" autocomplete="on" novalidate>
         <label for="sf-user">Username</label>
-        <input id="sf-user" type="text" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username" />
+        <input id="sf-user" type="text" maxlength="20" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Username" value="${escapeHtml(session?.username ?? '')}" />
         <label for="sf-pass">Password</label>
         <input id="sf-pass" type="password" maxlength="128" autocomplete="current-password" placeholder="Password" />
         <button class="btn primary sf-submit" id="sf-signin-go" type="submit">Sign In</button>
@@ -410,6 +462,8 @@ export class StartFlow {
     const { el, msg } = this.setBackdrop(html, 'sf-login');
 
     el.querySelector('#sf-guest')?.addEventListener('click', () => { void this.enterGuest(); });
+    el.querySelector('#sf-continue')?.addEventListener('click', () => this.continueSession());
+    el.querySelectorAll('input').forEach((inp) => inp.addEventListener('input', () => { this.loginDirty = true; }));
     if (opts.googleFailed) this.say(msg, 'Google sign-in failed or is not set up on this server.', 'warn');
     if (!accounts) return;
 
@@ -508,6 +562,7 @@ export class StartFlow {
   }
 
   private afterAuth(data: any): void {
+    this.savedSession = null;
     const token = String(data.token ?? '');
     if (token) { setSessionToken(token); this.token = token; }
     this.user = String(data.username ?? '');
@@ -518,6 +573,7 @@ export class StartFlow {
 
   // ------------------------------------------------------------ CHARACTERS
   private async enterGuest(): Promise<void> {
+    this.savedSession = null;
     this.user = null; this.token = null; this.mode = 'signin';
     let list = loadGuests();
     if (list.length === 0) {

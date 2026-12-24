@@ -170,7 +170,7 @@ test('the gallery page shows all 15 classes as cards with colour background, nam
   assert.ok(/stage\.render\(card\.canvas, look, this\.detail\)/.test(gallery), 'gallery draws each card on the shared portrait stage');
   assert.ok(/cls-name/.test(gallery) && /cls-sub/.test(gallery) && /TIER \$\{tierNo\}/.test(gallery), 'name and tier on the plate');
   assert.ok(/window\.innerWidth < 720\) \? 'low' : 'high'/.test(gallery), 'low detail on a phone, high on PC');
-  assert.ok(/has\('classes'\)/.test(main) && /ClassGalleryPage/.test(main), '?classes=1 route');
+  assert.ok(/bootTarget\(window\.location\.search\)/.test(main) && /ClassGalleryPage/.test(main) && /function bootTarget\(search: string\)/.test(readFileSync(new URL('../src/core/bootRoutes.ts', import.meta.url), 'utf8')), '?classes=1 route');
   assert.ok(/\.cls-grid \{ display: grid; grid-template-columns: 1fr;/.test(css), 'single column on a phone');
   assert.ok(/@media \(min-width: 1100px\) \{ \.cls-grid \{ grid-template-columns: repeat\(5/.test(css), 'five-column grid on PC');
 });

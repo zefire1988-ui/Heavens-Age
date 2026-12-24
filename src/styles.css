@@ -558,6 +558,14 @@ body.classes-mode #ui-layer, body.classes-mode #hud-layer, body.classes-mode #ga
 .sf-sep { display: flex; align-items: center; gap: 10px; margin: 10px 0; color: #8798b2; font-size: 10px; text-transform: uppercase; letter-spacing: 0.2em; }
 .sf-sep::before, .sf-sep::after { content: ''; height: 1px; flex: 1; background: rgba(150, 180, 220, 0.22); }
 .sf-guest, .sf-google { width: 100%; font-size: 14px; padding: 11px 14px; text-decoration: none; display: block; text-align: center; }
+/* Saved session on the login screen: one button the player presses to reach the character screen. */
+.sf-continue { display: flex; flex-direction: column; gap: 6px; }
+.sf-continue-btn { width: 100%; font-size: 15px; padding: 12px 16px; }
+.sf-continue .sf-sep { margin: 4px 0 8px; }
+/* Plain fallback login (src/core/fallback.ts): no 3D backdrop, dark gradient only. */
+.fb-screen { background: radial-gradient(ellipse at 50% 35%, #12203a 0%, #060b16 72%); }
+.fb-msg { margin-top: 0; margin-bottom: 6px; }
+.fb-status { margin-top: 6px; margin-bottom: 4px; }
 .sf-google { margin-top: 8px; }
 .sf-hint { margin-top: 9px; font-size: 11px; line-height: 1.45; color: #8fa3bd; text-align: center; }
 .sf-offline { font-size: 12.5px; line-height: 1.5; color: #ffd27a; background: rgba(60, 40, 10, 0.4); border: 1px solid rgba(255, 210, 120, 0.3); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; text-align: center; }
@@ -639,8 +647,12 @@ body.classes-mode #ui-layer, body.classes-mode #hud-layer, body.classes-mode #ga
 @media (min-width: 620px) { .sf-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } .sf-races { grid-template-columns: repeat(4, minmax(0, 1fr)); } .sf-classes { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (min-width: 1020px) { .sf-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; } }
 @media (max-width: 640px) {
-  .sf-login-wrap { justify-content: flex-start; padding: 20px 14px 44px; gap: 14px; }
-  .sf-lead { font-size: 12px; margin-top: 8px; }
+  /* Phone: the login form sits at the top of the screen. The long title lead is hidden and the brand is compact, so
+     the username, password and Sign In button are on screen at once without scrolling. */
+  .sf-login-wrap { justify-content: flex-start; padding: 8px 12px 44px; gap: 8px; }
+  .sf-title { font-size: 30px; letter-spacing: 0.08em; }
+  .sf-sub { margin-top: 2px; }
+  .sf-lead { display: none; }
   .sf-card { padding: 16px 16px; width: 100%; }
   .sf-top { padding: 10px 12px; }
   .sf-brand-sm span { display: none; }

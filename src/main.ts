@@ -11,7 +11,10 @@ import { UI } from './ui/ui';
 import { NetClient } from './net/client';
 import { loadContent } from './data';
 import { getPlayerToken, saveGame } from './systems/save';
-import { getSessionToken, progressFromSave, sendAction, serverStatus, setSessionToken, snapshotToSave, syncProgress } from './net/account';
+import { getSessionToken, progressFromSave, sendAction, setSessionToken, snapshotToSave, syncProgress } from './net/account';
+import { bootTarget } from './core/bootRoutes';
+import { hideFallbackLogin, showFallbackLogin } from './core/fallback';
+import type { StartFlow as StartFlowHandle } from './core/startflow';
 import type { PlayerSave } from '../shared/types';
 import type { ServerMessage } from '../shared/protocol';
 import { findPet, findMount } from '../shared/pets';
@@ -29,20 +32,49 @@ window.addEventListener('unhandledrejection', (e) => fatal(e.reason));
 const ui = new UI();
 const bootTime = performance.now();
 let game: Game | null = null;
+// Tells the inline boot watchdog in index.html that the entry bundle is running.
+(window as any).__heavensBoot = true;
 
 interface GlobalDebug { game: Game | null; ui: UI; boot(): Promise<void>; }
 (window as any).__aetherfall = { game: null, ui, boot } as GlobalDebug;
+
+/** How long the login screen may wait for the start-flow chunk before the plain fallback login takes over. */
+const BOOT_WAIT_MS = 8000;
+let startFlow: StartFlowHandle | null = null;
+let bootWatch = 0;
+
+function bootNote(show: boolean): void {
+  const el = document.getElementById('boot-note');
+  if (el) el.style.display = show ? '' : 'none';
+}
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
   const sessParam = params.get('session');
   if (sessParam) { setSessionToken(sessParam); try { window.history.replaceState({}, '', window.location.pathname); } catch { /* ignore */ } }
-  const status = await serverStatus();
-  // Start flow (lazy chunk): Login -> Character -> World. enterWorld is called when a character is chosen.
-  const { StartFlow } = await import('./core/startflow');
-  const flow = new StartFlow({ status, enterWorld: (save, o) => { void enterWorld(save, o); } });
-  (window as any).__aetherfall.start = flow;
-  await flow.open();
+  if (startFlow) return;
+  // The login screen never waits on the network: the start flow is a lazy chunk and loads on its own. If the chunk is
+  // slow or fails (chunk load error, stale cached bundle), the plain fallback login (direct API + Try again) takes over.
+  hideFallbackLogin();
+  bootNote(true);
+  window.clearTimeout(bootWatch);
+  bootWatch = window.setTimeout(() => { if (!startFlow) showFallbackLogin('The game menu is slow to load. Sign in here, or press Try again.'); }, BOOT_WAIT_MS);
+  try {
+    // Start flow (lazy chunk): Login -> Character -> World. enterWorld is called when a character is chosen.
+    const { StartFlow } = await import('./core/startflow');
+    if (startFlow) return;
+    const flow = new StartFlow({ enterWorld: (save, o) => { void enterWorld(save, o); } });
+    startFlow = flow;
+    (window as any).__aetherfall.start = flow;
+    window.clearTimeout(bootWatch);
+    hideFallbackLogin();
+    bootNote(false);
+    await flow.open();
+  } catch (e) {
+    console.error(e);
+    window.clearTimeout(bootWatch);
+    showFallbackLogin('The game menu could not load. Check your connection, then press Try again.');
+  }
 }
 
 /** Loads the world for the chosen character, at that character's town and save. */
@@ -217,21 +249,24 @@ function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadConten
   void t0;
 }
 
-// ?classes=1 opens the class gallery: all 15 classes as cards (colour background, class on a small stage, name and tier).
-if (new URLSearchParams(window.location.search).has('classes')) {
+// Routes: only ?classes=1 (class gallery) and ?showcase=1 (hero showcase) are separate pages. Any other URL,
+// including the bare root, opens the start flow on the login screen.
+const target = bootTarget(window.location.search);
+if (target === 'classes') {
+  bootNote(false);
   void import('./core/gallery').then((m) => {
     const page = new m.ClassGalleryPage();
     (window as any).__aetherfall.classes = page;
     void page.start();
   }).catch((e) => fatal(e));
-// ?showcase=1 opens the hero showcase stage (turn, front, back, face views with live stats) instead of the game.
-} else if (new URLSearchParams(window.location.search).has('showcase')) {
+} else if (target === 'showcase') {
+  bootNote(false);
   void import('./core/showcase').then((m) => {
     const page = new m.ShowcasePage();
     (window as any).__aetherfall.showcase = page;
     page.start();
   }).catch((e) => fatal(e));
 } else {
-  // Expose boot so the title screen can be re-entered programmatically (and for diagnostics).
-  void boot().catch((e) => fatal(e));
+  // Expose boot so the login screen can be re-entered programmatically (and for diagnostics).
+  void boot().catch((e) => { console.error(e); showFallbackLogin('The game menu could not load. Check your connection, then press Try again.'); });
 }
