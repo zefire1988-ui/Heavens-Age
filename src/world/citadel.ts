@@ -6,6 +6,45 @@ import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { useSurface } from '../core/worldTex';
 import { woodPropGeo } from './props';
+import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
+
+/** Stone slab whose top follows terrain + offset (the same height groundHeight returns), with a skirt down into the ground. */
+function terrainSlab(parent: THREE.Object3D, mat: THREE.Material, t: TownDef, z0: number, z1: number, halfW: number, offset: number, nx: number, nz: number, skirt = 0.45): void {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const px = (ix: number): number => -halfW + (ix / nx) * halfW * 2;
+  const pz = (iz: number): number => z0 + (iz / nz) * (z1 - z0);
+  const top = (ix: number, iz: number): number => worldHeight(t.x + px(ix), t.z + pz(iz)) - t.y + offset;
+  for (let iz = 0; iz <= nz; iz++) for (let ix = 0; ix <= nx; ix++) {
+    const lx = px(ix), lz = pz(iz); pos.push(lx, top(ix, iz), lz); uv.push(lx * 0.22, lz * 0.22);
+  }
+  const vi = (ix: number, iz: number): number => iz * (nx + 1) + ix;
+  for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+    const a = vi(ix, iz), b = vi(ix + 1, iz), c = vi(ix, iz + 1), d = vi(ix + 1, iz + 1);
+    idx.push(a, c, b, b, c, d);
+  }
+  // Skirt walls along the four edges so the slab never shows a gap above the ground.
+  const wall = (pts: [number, number][]): void => {
+    const base = pos.length / 3;
+    for (const [x, z] of pts) {
+      const y = worldHeight(t.x + x, t.z + z) - t.y + offset;
+      pos.push(x, y, z); uv.push((x + z) * 0.22, y * 0.22);
+      pos.push(x, y - skirt, z); uv.push((x + z) * 0.22, (y - skirt) * 0.22);
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;
+      idx.push(a, b, c, c, b, d, a, c, b, b, c, d);
+    }
+  };
+  const south: [number, number][] = [], north: [number, number][] = [], west: [number, number][] = [], east: [number, number][] = [];
+  for (let ix = 0; ix <= nx; ix++) { south.push([px(ix), z0]); north.push([px(ix), z1]); }
+  for (let iz = 0; iz <= nz; iz++) { west.push([-halfW, pz(iz)]); east.push([halfW, pz(iz)]); }
+  wall(south); wall(north); wall(west); wall(east);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, mat); mesh.castShadow = true; mesh.receiveShadow = true; parent.add(mesh);
+}
 
 interface Style { wall: number; stone: number; roof: number; trim: number; glow: number; banner: number; roofKind: 'gable' | 'dome' | 'spire' | 'flat'; }
 // One style per continent id 0..8: Vardfjell, Sylvanor, Mirefen, Solmara, Frostspine, Emberreach, Stormreach, Sah'Rim, Aetheris.
@@ -58,17 +97,18 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   useSurface(wallM, 'wall', 1.8, 0.9); useSurface(stoneM, 'cliff', 1.2, 0.9); useSurface(roofM, 'roof', 2.4, 0.95);
   // Merged wooden props near the plaza edge: crates, barrels and fences (one draw call), turned away from the NPC ring.
   const propM = H.mat('cit_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propM, 'wood', 1.6, 0.85);
-  const props = new THREE.Mesh(woodPropGeo(), propM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
+  const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y), propM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
   const lamp = (parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.7): void => {
     const s = H.glowSprite(parent, color, scale, x, y, z, opacity);
     ctx.lamps?.push(s);
   };
 
-  // Raised stone plaza with a ring inlay.
-  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(48, 50, 0.8, 40), stoneM);
-  plaza.position.y = 0.2; plaza.receiveShadow = true; g.add(plaza);
+  // Raised stone plaza with a ring inlay. The slab top is exactly CITADEL_FLOOR_Y, the height the player ground function uses.
+  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), stoneM);
+  plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
   const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), H.mat('cit_inlay_' + c.id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15));
-  inner.position.y = 0.68; inner.receiveShadow = true; g.add(inner);
+  // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
+  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.01; inner.receiveShadow = true; g.add(inner);
 
   // Curtain wall ring (radius 50) with a wide gap at the south for the grand gate.
   const SEG = 18, R = 50;
@@ -101,7 +141,16 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   }
 
   // Grand gate on the south side: twin towers, arch, portcullis, banners, braziers and guardian statues.
-  const gate = new THREE.Group(); gate.position.set(0, 0.6, R); g.add(gate);
+  const gate = new THREE.Group(); gate.position.set(0, CITADEL_FLOOR_Y, R); g.add(gate);
+  // Stone landing under the gate and three front steps down to the terrain (top surfaces follow worldHeight,
+  // the same heights townFloorAt/groundHeight return), so the player walks up onto the floor with no gap or sinking.
+  {
+    const G = CITADEL_GATE;
+    terrainSlab(g, stoneM, t, G.z0, G.z1, G.halfW, CITADEL_FLOOR_Y, 8, 4);
+    for (let k = 1; k <= G.steps; k++) {
+      terrainSlab(g, wallM, t, G.z1 + (k - 1) * G.stepDepth, G.z1 + k * G.stepDepth, G.stepHalfW, CITADEL_FLOOR_Y - k * G.stepRise, 4, 1, 0.55);
+    }
+  }
   for (const sx of [-1, 1]) {
     H.box(gate, stoneM, 9, 20, 9, sx * 11, 10, 0);
     H.box(gate, wallM, 7, 15, 7.4, sx * 11, 9, 0.4);
@@ -118,11 +167,13 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   for (let i = -4; i <= 4; i++) H.box(gate, darkM, 0.55, 13.4, 0.55, i * 1.35, 7.2, 1.8, 0, 0, 0, false);
   for (const sx of [-1, 1]) {
     // Gate braziers.
-    H.cyl(gate, darkM, 0.5, 0.8, 2.4, sx * 4.2, 1.8, 5.4, 8);
-    H.cyl(gate, glowM, 1.0, 0.6, 0.9, sx * 4.2, 3.4, 5.4, 8, 0, 0, 0, false);
-    lamp(gate, S.glow, 13, sx * 4.2, 4.2, 5.4, 0.85);
-    // Guardian statues facing the road.
-    const st = new THREE.Group(); st.position.set(sx * 17.5, 0.6, 5.5); st.rotation.y = Math.PI + sx * 0.25; gate.add(st);
+    // Gate floor at this spot follows the landing top.
+    const gateFloorLocal = worldHeight(t.x + sx * 4.2, t.z + 50 + 5.4) - t.y - CITADEL_FLOOR_Y;
+    H.cyl(gate, darkM, 0.5, 0.8, 2.4, sx * 4.2, 1.2 + gateFloorLocal, 5.4, 8);
+    H.cyl(gate, glowM, 1.0, 0.6, 0.9, sx * 4.2, 2.8 + gateFloorLocal, 5.4, 8, 0, 0, 0, false);
+    lamp(gate, S.glow, 13, sx * 4.2, 3.6 + gateFloorLocal, 5.4, 0.85);
+    // Guardian statues facing the road, standing on the gate landing.
+    const st = new THREE.Group(); st.position.set(sx * 17.5, worldHeight(t.x + sx * 17.5, t.z + 50 + 5.5) - t.y - CITADEL_FLOOR_Y, 5.5); st.rotation.y = Math.PI + sx * 0.25; gate.add(st);
     H.box(st, stoneM, 3.6, 2.6, 3.6, 0, 1.3, 0);
     H.box(st, trimM, 4.0, 0.4, 4.0, 0, 2.8, 0);
     H.cyl(st, wallM, 1.1, 1.5, 4.8, 0, 5.4, 0, 8);
@@ -218,7 +269,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {
-    const gh = new THREE.Group(); gh.position.set(-30, 0.6, -18); gh.rotation.y = 0.7; g.add(gh);
+    const gh = new THREE.Group(); gh.position.set(-30, CITADEL_FLOOR_Y - 0.2, -18); gh.rotation.y = 0.7; g.add(gh);
     H.box(gh, wallM, 11, 6, 8, 0, 3.2, 0); H.box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); H.box(gh, darkM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); H.box(gh, trimM, 11.4, 0.5, 8.4, 0, 6.25, 0);
     H.glowSprite(gh, S.glow, 8, 0, 3.4, 5, 0.6);
   }

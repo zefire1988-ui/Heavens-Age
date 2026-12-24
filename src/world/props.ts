@@ -2,13 +2,13 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-let cache: THREE.BufferGeometry | null = null;
+const caches = new Map<number, THREE.BufferGeometry>();
 
-/** Merged wood prop cluster in town-local coordinates. The base sits on the plaza slab (y = 0.6). */
-export function woodPropGeo(): THREE.BufferGeometry {
-  if (cache) return cache;
+/** Merged wood prop cluster in town-local coordinates, standing on a floor at height `base` above the town plateau. */
+export function woodPropGeo(base = 0.6): THREE.BufferGeometry {
+  const hit = caches.get(base);
+  if (hit) return hit;
   const gs: THREE.BufferGeometry[] = [];
-  const base = 0.6;
   const crate = (x: number, z: number, s: number, ry: number): void => {
     const b = new THREE.BoxGeometry(s, s, s); b.rotateY(ry); b.translate(x, base + s * 0.5, z); gs.push(b);
   };
@@ -27,7 +27,8 @@ export function woodPropGeo(): THREE.BufferGeometry {
     for (const yy of [0.5, 1.02]) { const r = new THREE.BoxGeometry(x1 - x0 + 0.3, 0.14, 0.1); r.translate((x0 + x1) / 2, base + yy, z); gs.push(r); }
   };
   fence(-25, -17, -13); fence(17, 25, -13);
-  cache = mergeGeometries(gs, false)!;
+  const geo = mergeGeometries(gs, false)!;
   for (const g of gs) g.dispose();
-  return cache;
+  caches.set(base, geo);
+  return geo;
 }

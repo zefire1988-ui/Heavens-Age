@@ -702,7 +702,8 @@ export class HeroRig {
 
   update(dt: number, time: number, anim: RigAnim): void {
     const run = anim.state === 'run' ? Math.min(1, anim.move) : 0;
-    const idle = Math.sin(time * 2.1) * 0.022;
+    // Idle breathing only ever lifts the body, so the soles never dip under the ground line.
+    const idle = Math.abs(Math.sin(time * 2.1)) * 0.022;
     const bob = run > 0 ? Math.abs(Math.sin(time * 9.5)) * 0.065 * run + idle * 0.4 : idle;
     this.body.position.y = bob;
     // Idle weight shift: small hip sway when standing still.

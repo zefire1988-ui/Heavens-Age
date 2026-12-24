@@ -1,7 +1,7 @@
 // Open world: streaming terrain, sky, water, weather, instanced scenery, landmarks, towns, NPCs and dungeon portals.
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
-import { TOWN_FLATS, worldHeight, slopeAt, continentAt, fbm2, hexToLinear } from '../../shared/world-data';
+import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y } from '../../shared/world-data';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { DungeonDef, LandmarkDef, TownDef } from '../../shared/types';
@@ -870,7 +870,7 @@ export class World {
       else this.buildMainLandmark(l, c);
     }
   }
-  private groundAt(x: number, z: number): number { return worldHeight(x, z); }
+  private groundAt(x: number, z: number): number { return groundHeight(x, z); }
 
   private buildRuin(l: LandmarkDef, c: ContinentDef): void {
     const g = new THREE.Group();
@@ -1070,10 +1070,12 @@ export class World {
     const propWoodM = mat('town_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propWoodM, 'wood', 1.6, 0.85);
 
     // Plaza disc slightly raised.
+    // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
     const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), stoneM);
-    plaza.position.y = 0.25; plaza.receiveShadow = true; g.add(plaza);
+    plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
     const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), mat('town_plaza2', new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex(), 0.8, 0.08));
-    plazaInner.position.y = 0.62; plazaInner.receiveShadow = true; g.add(plazaInner);
+    // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
+    plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.01; plazaInner.receiveShadow = true; g.add(plazaInner);
 
     // Buildings around the plaza.
     const seed = hash2(t.x | 0, t.z | 0, c.seed);
@@ -1118,7 +1120,7 @@ export class World {
     }
 
     // Waypoint stone with glowing rune ring.
-    const way = new THREE.Group(); way.position.set(9, 0.6, 9); g.add(way);
+    const way = new THREE.Group(); way.position.set(9, TOWN_FLOOR_Y, 9); g.add(way);
     box(way, stoneM, 2.4, 0.8, 2.4, 0, 0.4, 0); box(way, mat('way_stone', 0x4a5866, 0.6, 0.2, c.ground.accent, 0.5), 1.5, 4.8, 1.5, 0, 3.0, 0);
     const runeRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.13, 8, 28), mat('way_rune', c.ground.accent, 0.3, 0.3, c.ground.accent, 2.5));
     runeRing.position.set(0, 3.2, 0); runeRing.rotation.x = Math.PI / 2; way.add(runeRing);
@@ -1126,7 +1128,7 @@ export class World {
     glowSprite(way, glowCol, 12, 0, 4.4, 0, 0.7);
 
     // Forge anvil by the plaza.
-    const forge = new THREE.Group(); forge.position.set(-14, 0.62, 8); g.add(forge);
+    const forge = new THREE.Group(); forge.position.set(-14, TOWN_FLOOR_Y, 8); g.add(forge);
     box(forge, stoneM, 4.2, 1.4, 3.2, 0, 0.7, 0);
     box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 1.8, 0.8, 0.8, 0, 1.9, 0);
     box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 0.9, 0.6, 1.5, 0, 2.3, 0);
@@ -1142,7 +1144,7 @@ export class World {
     }
 
     // Merged props: crates, barrels and fences in matching weathered wood (one draw call).
-    const props = new THREE.Mesh(woodPropGeo(), propWoodM); props.castShadow = true; props.receiveShadow = true; g.add(props);
+    const props = new THREE.Mesh(woodPropGeo(TOWN_FLOOR_Y), propWoodM); props.castShadow = true; props.receiveShadow = true; g.add(props);
 
     // Town NPCs with markers.
     const defs: { type: NpcInfo['type']; title: string; name: string; x: number; z: number; color: number }[] = [
@@ -1171,7 +1173,7 @@ export class World {
     }
     // Owned guildhouse door.
     if (this.ownedTownId === t.id) {
-      const gh = new THREE.Group(); gh.position.set(-25, 0.5, -3); gh.rotation.y = 1.2; g.add(gh);
+      const gh = new THREE.Group(); gh.position.set(-25, TOWN_FLOOR_Y - 0.2, -3); gh.rotation.y = 1.2; g.add(gh);
       box(gh, wallM, 11, 6, 8, 0, 3.2, 0); box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); box(gh, beamM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); box(gh, goldM, 11.4, 0.5, 8.4, 0, 6.25, 0);
       glowSprite(gh, 0xffd58a, 7, 0, 3.4, 5, 0.6);
     }

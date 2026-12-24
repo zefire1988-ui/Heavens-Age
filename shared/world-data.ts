@@ -2,11 +2,45 @@
 import { CONTINENTS, TOWN_PLACES, WORLD, continentCenter } from './constants';
 import { clamp, smoothstep, hash2 } from './rng';
 
-export interface TownFlat { x: number; z: number; y: number; r0: number; r1: number; id: string; continent: number; }
+export interface TownFlat { x: number; z: number; y: number; r0: number; r1: number; id: string; continent: number; capital: boolean; }
 export const TOWN_FLATS: TownFlat[] = TOWN_PLACES.map((t) => {
   const c = continentCenter(t.continent);
-  return { x: c.x + t.ox, z: c.z + t.oz, y: t.y, r0: 52, r1: 100, id: t.id, continent: t.continent };
+  return { x: c.x + t.ox, z: c.z + t.oz, y: t.y, r0: 52, r1: 100, id: t.id, continent: t.continent, capital: t.capital };
 });
+
+// Raised stone floor inside towns and citadels, measured above the town plateau height t.y.
+// The floor meshes in world.ts and citadel.ts are placed from these values, so the drawn floor top and
+// the height the player stands on cannot drift apart.
+export const TOWN_FLOOR_Y = 0.55;
+export const CITADEL_FLOOR_Y = 0.6;
+/** Citadel gate landing and front steps, in citadel-local coordinates (x across the gate, z south of the centre). */
+export const CITADEL_GATE = { radius: 48, halfW: 20, z0: 48, z1: 56, stepHalfW: 7, stepDepth: 1, steps: 3, stepRise: 0.15 };
+
+/** Height of the raised floor at (x, z) as an offset above the town plateau. Returns 0 outside towns. */
+export function townFloorAt(x: number, z: number): number {
+  for (let i = 0; i < TOWN_FLATS.length; i++) {
+    const t = TOWN_FLATS[i]; const dx = x - t.x, dz = z - t.z;
+    if (t.capital) {
+      const G = CITADEL_GATE;
+      if (dx * dx + dz * dz <= G.radius * G.radius) return CITADEL_FLOOR_Y;
+      // Stone landing under the south gate, then three steps down to the terrain.
+      // These sit on the terrain height, which is flat inside the plateau and slopes near the stair foot.
+      if (Math.abs(dx) <= G.halfW && dz >= G.z0 && dz <= G.z1) return CITADEL_FLOOR_Y;
+      if (Math.abs(dx) <= G.stepHalfW && dz > G.z1 && dz <= G.z1 + G.steps * G.stepDepth) {
+        const k = Math.ceil((dz - G.z1) / G.stepDepth);
+        return CITADEL_FLOOR_Y - k * G.stepRise;
+      }
+    } else if (dx * dx + dz * dz <= 42 * 42) {
+      return TOWN_FLOOR_Y;
+    }
+  }
+  return 0;
+}
+
+/** Ground that the player, creatures and camera stand on: terrain height plus any raised town or citadel floor. */
+export function groundHeight(x: number, z: number): number {
+  return worldHeight(x, z) + townFloorAt(x, z);
+}
 
 const NOISE_SEEDS = [11, 37, 73, 131, 197];
 
