@@ -1,0 +1,30 @@
+name: upload-citadels
+on:
+  push:
+    paths:
+      - '.github/workflows/upload-citadels.yml'
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch, verify, apply and push
+        env:
+          URL: https://pomf2.lain.la/f/ixp2sp4u.tar.gz
+          SHA: 2fc5705bd0dd2419d64b19f071954cf368331b00aa8d2b604e48be5d9175dcc9
+        run: |
+          set -e
+          curl -fsSL -o /tmp/c.tar.gz "$URL"
+          echo "$SHA  /tmp/c.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/c.tar.gz -C .
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add -A -- CREDITS.md ART_DIRECTION.md src/world tests/citadel.test.ts
+          git rm -q -- .github/workflows/upload-citadels.yml
+          git commit -m "Rebuild all nine continent citadels as distinct medieval castle-towns"
+          git push origin HEAD:main
