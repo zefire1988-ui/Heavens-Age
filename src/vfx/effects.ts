@@ -2,6 +2,7 @@
 // Nothing here allocates during the update loop.
 import * as THREE from 'three';
 import { getTextures } from '../core/textures';
+import { labelScale } from '../core/labels';
 
 const MAXP = 900;
 const PVERT = `attribute float aSize; attribute float aAlpha; attribute vec3 aColor; varying float vA; varying vec3 vC; uniform float uScale;
@@ -194,7 +195,8 @@ export class Effects {
     g.fillStyle = color; g.fillText(text, 128, 50);
     slot.tex.needsUpdate = true;
     slot.sprite.position.set(x + (Math.random() - 0.5) * 0.7, y, z + (Math.random() - 0.5) * 0.4);
-    slot.sprite.scale.set(big ? 3.0 : 2.2, big ? 1.12 : 0.82, 1);
+    const ls = labelScale();
+    slot.sprite.scale.set((big ? 3.0 : 2.2) * ls, (big ? 1.12 : 0.82) * ls, 1);
     slot.mat.opacity = 1; slot.sprite.visible = true;
     slot.t = 0; slot.dur = big ? 1.15 : 0.95; slot.vy = big ? 3.2 : 2.5; slot.x = slot.sprite.position.x; slot.y = y; slot.z = slot.sprite.position.z; slot.active = true;
   }

@@ -7,6 +7,8 @@ import { formatCoins } from '../../shared/formulas';
 import type { Panels } from './panels';
 import { PETS, MOUNTS } from '../../shared/pets';
 import { FASHION_SETS } from '../../shared/fashion';
+import { hudScaleFor, type HudScaleName } from '../../shared/hudScale';
+import { setLabelScale } from '../core/labels';
 
 const TIPS = [
   'Press C to open your hero sheet, spend attribute points and manage your bag.',
@@ -55,6 +57,10 @@ export class UI implements GameUi {
   private elHp!: HTMLElement; private elHpFill!: HTMLElement; private elMp!: HTMLElement; private elMpFill!: HTMLElement; private elXp!: HTMLElement; private elXpFill!: HTMLElement;
   private elChips!: HTMLElement; private elCoins!: HTMLElement; private elDiamonds!: HTMLElement;
   private elMapHead!: HTMLElement; private elMinimap!: HTMLCanvasElement; private elMinimapCtx!: CanvasRenderingContext2D;
+  private elHud!: HTMLElement; private elQuestTracker!: HTMLElement; private elQuestMore!: HTMLButtonElement; private elQuestExpand!: HTMLButtonElement; private elQuestOpen!: HTMLButtonElement;
+  private questExpanded = false;
+  /** Current HUD scale factor (HUD px -> real px), set by refreshHudScale(). */
+  private hudScale = 1;
   private elQuestList!: HTMLElement; private elBossBar!: HTMLElement; private elBossName!: HTMLElement; private elBossHp!: HTMLElement; private elBossFill!: HTMLElement;
   private elBanner!: HTMLElement; private elBannerTitle!: HTMLElement; private elBannerSub!: HTMLElement;
   private elToasts!: HTMLElement; private elLoot!: HTMLElement; private elActionBar!: HTMLElement; private elPrompt!: HTMLElement; private elPromptText!: HTMLElement;
@@ -334,10 +340,21 @@ export class UI implements GameUi {
     this.game = game;
     game.setUi(this);
     this.mountHud();
+    this.refreshHudScale();
     this.showHud();
     window.addEventListener('keydown', this.onGlobalKey, true);
+    window.addEventListener('resize', () => this.refreshHudScale());
     window.addEventListener('pointerdown', () => game.audio.resume(), { passive: true, once: false });
     if (game.input.isTouch || window.matchMedia?.('(pointer: coarse)').matches) document.body.classList.add('touch');
+  }
+
+  /** Sets the whole HUD scale from the screen size and the player's HUD size setting, and scales floating world labels with it. */
+  refreshHudScale(): void {
+    const g = this.game; if (!g || !this.elHud) return;
+    const s = hudScaleFor(window.innerWidth, window.innerHeight, g.save.settings.hudScale);
+    this.hudScale = s;
+    this.elHud.style.setProperty('--hs', String(s));
+    setLabelScale(s);
   }
 
   private showHud(): void { this.hudEl.classList.add('visible'); }
@@ -364,10 +381,12 @@ export class UI implements GameUi {
           <span class="coin-pill">🪙 <b id="hud-coins">0</b> <span class="muted">Omega</span></span>
           <span class="coin-pill">💎 <b id="hud-diamonds">0</b> <span class="muted">Crystal</span></span>
         </div>
-        <div class="quest-tracker">
-          <h4><span>Quests</span><span class="muted" style="letter-spacing:0">L</span></h4>
+        <div class="quest-tracker" id="quest-tracker">
+          <div class="quest-head"><span class="quest-cap">Quests</span><span class="quest-tools"><button class="q-tool" data-ui="questExpand" id="quest-expand" title="Show all quests" aria-label="Show all quests">▾</button><button class="q-tool" data-ui="questClose" id="quest-close" title="Hide quest tracker" aria-label="Hide quest tracker">✕</button></span></div>
           <div id="hud-quests"></div>
+          <button class="quest-more hidden" data-ui="questExpand" id="quest-more">Show all</button>
         </div>
+        <button class="quest-open clickable hidden" data-ui="questOpen" id="quest-open" title="Show quests">📜 Quests</button>
         <div class="perf-chip" id="hud-perf"></div>
         <div class="boss-bar" id="hud-boss">
           <div class="boss-name" id="hud-boss-name"></div>
@@ -451,6 +470,7 @@ export class UI implements GameUi {
     this.elChips = q('hud-chips'); this.elCoins = q('hud-coins'); this.elDiamonds = q('hud-diamonds');
     this.elMapHead = q('hud-maphead'); this.elMinimap = q('minimap') as any; this.elMinimapCtx = this.elMinimap.getContext('2d')!;
     this.elMinimapCtx.scale(2, 2);
+    this.elHud = q('hud'); this.elQuestTracker = q('quest-tracker'); this.elQuestMore = q('quest-more') as HTMLButtonElement; this.elQuestExpand = q('quest-expand') as HTMLButtonElement; this.elQuestOpen = q('quest-open') as HTMLButtonElement;
     this.elQuestList = q('hud-quests'); this.elBossBar = q('hud-boss'); this.elBossName = q('hud-boss-name'); this.elBossHp = q('hud-boss-text'); this.elBossFill = q('hud-boss-fill');
     this.elBanner = q('hud-banner'); this.elBannerTitle = q('hud-banner-title'); this.elBannerSub = q('hud-banner-sub');
     this.elToasts = q('hud-toasts'); this.elLoot = q('hud-loot'); this.elActionBar = q('hud-actions');
@@ -484,10 +504,18 @@ export class UI implements GameUi {
       else if (act === 'mount') { this.elMenuPop.classList.add('hidden'); this.game.toggleMountFromUi(); }
       else if (act === 'menuToggle') { this.elMenuPop.classList.toggle('hidden'); }
       else if (act === 'chatFocus') { this.elMenuPop.classList.add('hidden'); this.elChatInput.focus(); }
+      else if (act === 'questClose') { this.elQuestTracker.classList.add('hidden'); this.elQuestOpen.classList.remove('hidden'); try { localStorage.setItem('ha_quest_hidden', '1'); } catch { /* ignore */ } }
+      else if (act === 'questOpen') { this.elQuestTracker.classList.remove('hidden'); this.elQuestOpen.classList.add('hidden'); try { localStorage.removeItem('ha_quest_hidden'); } catch { /* ignore */ } }
+      else if (act === 'questExpand') { this.questExpanded = !this.questExpanded; try { if (this.questExpanded) localStorage.setItem('ha_quest_expanded', '1'); else localStorage.removeItem('ha_quest_expanded'); } catch { /* ignore */ } this.refreshQuests(); }
       else if (act === 'helperClose') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); try { localStorage.setItem('ha_helper_hidden', '1'); } catch { /* ignore */ } }
       else if (act === 'helperOpen') { this.elHelper.classList.remove('hidden'); this.elHelperOpen.classList.add('hidden'); try { localStorage.removeItem('ha_helper_hidden'); } catch { /* ignore */ } }
     });
-    try { if (localStorage.getItem('ha_helper_hidden') === '1') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); } } catch { /* ignore */ }
+    try {
+      if (localStorage.getItem('ha_helper_hidden') === '1') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); }
+      if (localStorage.getItem('ha_quest_hidden') === '1') { this.elQuestTracker.classList.add('hidden'); this.elQuestOpen.classList.remove('hidden'); }
+      this.questExpanded = localStorage.getItem('ha_quest_expanded') === '1';
+      this.elQuestTracker.classList.toggle('expanded', this.questExpanded);
+    } catch { /* ignore */ }
 
     // Player context menu (right-click on PC, long-press on touch).
     const cv = document.getElementById('game-canvas');
@@ -683,8 +711,10 @@ export class UI implements GameUi {
     if (!tgt) { this.hideCtx(); return; }
     this.ctxTarget = { token: tgt.token, name: tgt.name };
     this.elCtx.innerHTML = `<div class="ctx-name">${escapeHtml(tgt.name)}</div><button class="ctx-item" data-ctx="duel">⚔ Challenge to a duel</button><button class="ctx-item" data-ctx="trade">⇄ Trade</button><button class="ctx-item" data-ctx="party">👥 Invite to party (dungeon)</button>`;
-    this.elCtx.style.left = `${Math.max(8, Math.min(window.innerWidth - 190, x))}px`;
-    this.elCtx.style.top = `${Math.max(8, Math.min(window.innerHeight - 110, y))}px`;
+    // The HUD is scaled by --hs, so convert screen px into HUD px for the menu placed inside it.
+    const hs = this.hudScale || 1;
+    this.elCtx.style.left = `${Math.max(8, Math.min(window.innerWidth / hs - 184, x / hs))}px`;
+    this.elCtx.style.top = `${Math.max(8, Math.min(window.innerHeight / hs - 110, y / hs))}px`;
     this.elCtx.classList.remove('hidden');
   }
   private hideCtx(): void { this.ctxTarget = null; this.elCtx.classList.add('hidden'); }
@@ -986,9 +1016,19 @@ export class UI implements GameUi {
 
   private refreshQuests(): void {
     const g = this.game; const qs = g.getActiveQuests();
+    // Tracker: compact by default (two quests, one line each). The arrow or the "Show all" button opens the full list.
+    const tracker = this.elQuestTracker;
+    if (tracker) tracker.classList.toggle('expanded', this.questExpanded);
+    if (this.elQuestExpand) { const gl = this.questExpanded ? '▴' : '▾'; if (this.elQuestExpand.textContent !== gl) this.elQuestExpand.textContent = gl; const tt = this.questExpanded ? 'Show fewer quests' : 'Show all quests'; if (this.elQuestExpand.title !== tt) { this.elQuestExpand.title = tt; this.elQuestExpand.setAttribute('aria-label', tt); } }
+    const showMore = qs.length > 2;
+    if (this.elQuestMore) {
+      if (this.elQuestMore.classList.contains('hidden') !== !showMore) this.elQuestMore.classList.toggle('hidden', !showMore);
+      const lbl = this.questExpanded ? 'Show less' : `Show all (${qs.length})`;
+      if (this.elQuestMore.textContent !== lbl) this.elQuestMore.textContent = lbl;
+    }
     if (qs.length === 0) { if (this.elQuestList.dataset.empty !== '1') { this.elQuestList.dataset.empty = '1'; this.elQuestList.innerHTML = `<div class="quest-desc">No active quests right now. Explore, fight and talk to townsfolk. Press <b>Q</b> for the quest log.</div>`; } return; }
     this.elQuestList.dataset.empty = '0';
-    const html = qs.map(({ def, progress }) => `<div class="quest"><div class="quest-title">${escapeHtml(def.title)}</div><div class="quest-desc">${escapeHtml(def.desc)}<span class="quest-prog">${Math.min(progress, def.count)}/${def.count}</span></div></div>`).join('');
+    const html = qs.map(({ def, progress }) => `<div class="quest"><div class="quest-top"><span class="quest-title">${escapeHtml(def.title)}</span><span class="quest-prog">${Math.min(progress, def.count)}/${def.count}</span></div><div class="quest-desc">${escapeHtml(def.desc)}</div></div>`).join('');
     if (this.elQuestList.dataset.html !== html) { this.elQuestList.dataset.html = html; this.elQuestList.innerHTML = html; }
   }
 

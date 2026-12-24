@@ -218,6 +218,8 @@ export interface SettingsSave {
   volume: number;
   sensitivity: number;
   showPerf: boolean;
+  /** Main-screen HUD size chosen by the player. */
+  hudScale: 'small' | 'normal' | 'large';
 }
 
 export interface PlayerSave {
