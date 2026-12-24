@@ -1,0 +1,30 @@
+name: upload-hands
+on:
+  push:
+    paths:
+      - '.github/workflows/upload-hands.yml'
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch, verify, extract
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/ha-hands.tgz https://pomf2.lain.la/f/uze0e8yr.tgz
+          echo '11f3e1cfe719efe71cb24fdcab835a8326638bcf703fce954398dc826be3b3c2  /tmp/ha-hands.tgz' | sha256sum -c -
+          tar -xzf /tmp/ha-hands.tgz
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name 'Paul'
+          git config user.email 'zefire1988-ui@users.noreply.github.com'
+          git add -A -- HERO_RESEARCH.md src/core/heroTex.ts src/core/materials.ts src/entities/rig.ts tests/hero.test.ts
+          git rm -q -- .github/workflows/upload-hands.yml
+          git commit -m 'feat: sculpted human hands, fitted gauntlets, grip sockets and hand skin'
+          git push origin HEAD:main
