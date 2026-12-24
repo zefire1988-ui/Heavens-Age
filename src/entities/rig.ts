@@ -367,19 +367,22 @@ const HAND_FINGERS: { x: number; l: [number, number, number]; r: [number, number
   { x: -0.010, l: [0.041, 0.026, 0.022], r: [0.0102, 0.0094, 0.0084] },
   { x: -0.028, l: [0.034, 0.021, 0.019], r: [0.0092, 0.0084, 0.0074] }
 ];
-// Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the vertical sword grip; the -X
-// fist is the mirror image. The sword socket and the shield grip bar are placed from this pose.
+// Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the grip pole; the -X
+// fist is the mirror image. Every class weapon is seated from this pose, and the shield grip bar from the left one.
 export const HAND_FRAME = (() => {
   const euler = new THREE.Euler(2.92, 0, 0.3);
   const A = new THREE.Vector3(0, 1, 0).applyEuler(euler);      // grip axis, toward the guard (blade down)
+  const quat = new THREE.Quaternion().setFromEuler(euler);    // fist frame: +Y runs down the grip axis
   const ex = A.clone().negate();                               // thumb side of the +X hand (up the handle)
   const ey = new THREE.Vector3(0.26, 0, 0.966); ey.addScaledVector(ex, -ey.dot(ex)).normalize();
   const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
   const O = new THREE.Vector3(0.01, -0.40, 0.10);
   const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
   const mir = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(-v.x, v.y, v.z);
-  const R = { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler };
-  const L = { O: mir(O), ex: mir(ex), ey: mir(ey), ez: mir(ez), A: mir(A), pole: mir(pole) };
+  const mirQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeScale(-1, 1, 1)
+    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(quat)).multiply(new THREE.Matrix4().makeScale(-1, 1, 1)));
+  const R = { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: euler.clone(), quat };
+  const L = { O: mir(O), ex: mir(ex), ey: mir(ey), ez: mir(ez), A: mir(A), pole: mir(pole), quat: mirQ };
   return { R, L };
 })();
 // Ring tube along +Y with caps; UVs run round the finger tile (u around, v along).
@@ -790,8 +793,38 @@ function makeSunBladeGeo(): THREE.ExtrudeGeometry {
   return g;
 }
 
-/** One huge signature weapon per class, built into the weapon bin. Grip along +Y, blade/shaft head toward +Y. */
-function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, addGemGlow: (parent: THREE.Object3D, x: number, y: number, z: number, size: number) => void, wgroup: THREE.Group): void {
+/** One huge signature weapon per class, built into the weapon bin. Grip along +Y, blade/shaft head toward +Y;
+ * the grip point sits at local y = HAND_GRIP.y (0 for the bows, whose grip is the middle of the bow). */
+
+// Carry turn of each weapon in the fist frame (+Y = down the fist grip axis, +X = out to the right, +Z = back).
+// Blades keep +Y down the fist axis. Staffs and polearms turn head-up with their side parts out to the right.
+// Bows turn limbs-up and belly turned forward-right so the bow reads from the front.
+const FLIP_MOUNT = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI, 0, 0));
+const BOW_BELLY_YAW = 0.35;
+const BOW_MOUNT = (() => {
+  const belly = new THREE.Vector3(Math.sin(BOW_BELLY_YAW), 0, -Math.cos(BOW_BELLY_YAW)).normalize();
+  const limb = new THREE.Vector3(0, -1, 0);
+  const side = new THREE.Vector3().crossVectors(belly, limb).normalize();
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(belly, limb, side));
+})();
+const IDENTITY_MOUNT = new THREE.Quaternion();
+export function weaponMount(kind: WeaponKind): { q: THREE.Quaternion; gripY: number } {
+  if (kind === 'longbow' || kind === 'eaglebow' || kind === 'grovebow') return { q: BOW_MOUNT, gripY: -0.09 };  // hand sits just below the bow centre so the lower limb clears the floor
+  if (kind === 'sunblade') return { q: IDENTITY_MOUNT, gripY: 0.27 };   // held high on the handle so the long tip clears the floor
+  if (kind === 'vow' || kind === 'twin') return { q: IDENTITY_MOUNT, gripY: HAND_GRIP.y };
+  return { q: FLIP_MOUNT, gripY: HAND_GRIP.y };
+}
+/** Sits a weapon group in a fist: the weapon's grip point lands on the fist's grip pole and its handle runs along the
+ * pole, turned by the weapon's carry mount. */
+function weaponSocket(parent: THREE.Group, hand: { pole: THREE.Vector3; quat: THREE.Quaternion }, q: THREE.Quaternion, gripY: number): THREE.Group {
+  const g = new THREE.Group();
+  const total = hand.quat.clone().multiply(q);
+  g.quaternion.copy(total);
+  g.position.copy(hand.pole).sub(new THREE.Vector3(0, gripY, 0).applyQuaternion(total));
+  parent.add(g);
+  return g;
+}
+function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, addGemGlow: (parent: THREE.Object3D, x: number, y: number, z: number, size: number) => void, wgroup: THREE.Group, off = false): void {
   const trim = c.trim;
   const torArc = (r: number, t: number, seg: number, tube: number, arc: number, rz = 0): THREE.TorusGeometry => { const g = new THREE.TorusGeometry(r, t, tube, seg, arc); g.rotateZ(rz); return g; };
   switch (kind) {
@@ -819,21 +852,21 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'twin': {
-      // Twin Fang blades: one grip, crossed guard, a long fang and a shorter off-hand fang.
+      // Twin Fang blades: one blade in each fist: a long fang in the right hand, a shorter off-hand fang in the left.
+      // Each blade has its own grip, pommel gem and short crossed guard (two quillons and a diamond boss).
       if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
       for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
       wb.g(sph(14, 10), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
       wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
       if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
-      wb.g(rbox(0.56, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, 0.62);
-      wb.g(rbox(0.56, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, -0.62);
+      wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, 0.62);
+      wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, -0.62);
       wb.b(sph(10, 8), 0, 0.31, 0, 0, 0, 0, 0.09, 0.09, 0.078);
-      for (const sx of [-1, 1]) { wb.b(cone(0.03, 0.12, 7), sx * 0.25, 0.45, 0, 0, 0, sx * -0.4); wb.b(cone(0.03, 0.12, 7), sx * 0.25, 0.17, 0, 0, 0, sx * 0.4); }
+      for (const sx of [-1, 1]) { wb.b(cone(0.03, 0.12, 7), sx * 0.145, 0.4, 0, 0, 0, sx * -0.4); wb.b(cone(0.03, 0.12, 7), sx * 0.145, 0.22, 0, 0, 0, sx * 0.4); }
       if (!bladeGeo) bladeGeo = makeBladeGeo();
-      wb.add(bladeGeo, m.blade, -0.075, 0.32, 0, 0, 0, 0.05, 0.95, 0.95, 0.95);
-      wb.add(rbox(0.018, 1.1, 0.06, 0.008), m.bladeCore, -0.06, 1.02, 0.0);
-      wb.addM(bladeGeo, m.blade, new THREE.Matrix4().compose(new THREE.Vector3(0.085, 0.32, 0.012), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.17)), new THREE.Vector3(0.8, 0.64, 0.8)));
-      wb.addM(rbox(0.018, 0.72, 0.055, 0.008), m.bladeCore, new THREE.Matrix4().compose(new THREE.Vector3(0.1, 0.86, 0.03), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.17)), new THREE.Vector3(1, 1, 1)));
+      const sc = off ? 0.8 : 0.95;
+      wb.add(bladeGeo, m.blade, 0, 0.32, 0, 0, 0, off ? -0.04 : 0.04, sc, sc, sc);
+      wb.add(rbox(0.018, 1.1 * sc, 0.06, 0.008), m.bladeCore, off ? -0.012 : 0.012, 0.32 + 0.7 * sc, 0.0);
       break;
     }
     case 'sunblade': {
@@ -857,6 +890,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(makeSunBladeGeo(), m.blade, 0, 0.36, 0);
       wb.add(rbox(0.026, 1.5, 0.062, 0.008), m.bladeCore, 0, 1.22, 0);
       break;
+      // (Master Swordsman carries the same sword in each hand; see the off-hand mount in the constructor.)
     }
     case 'crook': {
       // Ember Crook: dark staff, crescent hook cradling a big ember gem.
@@ -910,42 +944,43 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'longbow': {
-      // Bronze longbow (the house bow shape).
-      const arc = Math.PI * 1.15, R = 0.72, cx = -0.55;
+      // Bronze longbow (the house bow shape). The grip is the middle of the bow, at local origin; the limbs run along Y
+      // and the string sits at -X behind the belly.
+      const arc = Math.PI * 1.15, R = 0.72, cx = -R;
       wb.g(torArc(R, 0.045, 30, 8, arc, -arc / 2), cx, 0, 0);
       for (let i = 0; i < 5; i++) { const a = -arc / 2 + (i + 1) * arc / 6; wb.b(tor(0.05, 0.012, 14, 6), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, a); }
-      wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, cx, 0, 0);
-      wb.add(sph(12, 8), m.gem, cx, 0, 0.04, 0, 0, 0, 0.055);
-      addGemGlow(wgroup, cx, 0, 0.08, 0.24);
+      wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, 0, 0, 0);
+      wb.add(sph(12, 8), m.gem, 0.035, 0, 0.042, 0, 0, 0, 0.055);
+      addGemGlow(wgroup, 0.035, 0, 0.085, 0.24);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
       wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
       break;
     }
     case 'eaglebow': {
-      // Eagle-wing bow: heavier recurve, feathered limb fins and bladed tips.
-      const arc = Math.PI * 1.05, R = 0.86, cx = -0.62;
+      // Eagle-wing bow: heavier recurve, feathered limb fins and bladed tips. Grip at the middle, at local origin.
+      const arc = Math.PI * 1.05, R = 0.86, cx = -R;
       wb.g(torArc(R, 0.042, 28, 8, arc, -arc / 2), cx, 0, 0);
       for (let i = 0; i < 5; i++) { const a = -arc / 2 + (i + 1) * arc / 6; wb.b(tor(0.05, 0.012, 14, 6), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, a); }
       for (const sy of [-1, 1]) {
         for (let i = 0; i < 3; i++) wb.g(rbox(0.055, 0.3 - i * 0.03, 0.03, 0.012), cx - 0.06 - i * 0.03, sy * (0.5 + i * 0.12), 0, 0, 0, sy * (0.95 + i * 0.22));
         wb.add(cone(0.04, 0.2, 7), m.blade, cx + Math.cos(arc / 2) * R, sy * (Math.sin(arc / 2) * R + 0.06), 0, 0, 0, sy * 0.2);
       }
-      wb.add(cyl(0.034, 0.038, 0.24, 10), m.leather, cx, 0, 0);
-      wb.add(sph(12, 8), m.gem, cx, 0, 0.042, 0, 0, 0, 0.06);
-      addGemGlow(wgroup, cx, 0, 0.085, 0.26);
+      wb.add(cyl(0.034, 0.038, 0.24, 10), m.leather, 0, 0, 0);
+      wb.add(sph(12, 8), m.gem, 0.035, 0, 0.044, 0, 0, 0, 0.06);
+      addGemGlow(wgroup, 0.035, 0, 0.09, 0.26);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
       wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX - 0.02, 0, 0);
       break;
     }
     case 'grovebow': {
-      // Living-wood bow: thick branch limbs with knots, leaf blades and a glowing wooden heart.
-      const arc = Math.PI * 1.1, R = 0.82, cx = -0.6;
+      // Living-wood bow: thick branch limbs with knots, leaf blades and a glowing wooden heart. Grip at the middle.
+      const arc = Math.PI * 1.1, R = 0.82, cx = -R;
       wb.b(torArc(R, 0.058, 26, 8, arc, -arc / 2), cx, 0, 0);
       for (let i = 0; i < 4; i++) { const a = -arc / 2 + (i + 0.5) * arc / 4.6; wb.b(sph(10, 8), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, 0, 0.075); }
       for (let i = 0; i < 6; i++) { const a = -arc / 2 + (i + 0.5) * arc / 6.4; wb.add(rbox(0.085, i % 2 ? 0.2 : 0.26, 0.03, 0.012), m.blade, cx + Math.cos(a) * (R + 0.12), Math.sin(a) * (R + 0.12), 0, 0, 0, a - Math.PI / 2); }
-      wb.g(sph(12, 10), cx, 0, 0, 0, 0, 0, 0.075, 0.1, 0.07);
-      wb.add(sph(12, 9), m.gem, cx, 0, 0.05, 0, 0, 0, 0.065);
-      addGemGlow(wgroup, cx, 0, 0.1, 0.3);
+      wb.g(sph(12, 10), 0, 0, 0, 0, 0, 0, 0.075, 0.1, 0.07);
+      wb.add(sph(12, 9), m.gem, 0.03, 0, 0.055, 0, 0, 0, 0.065);
+      addGemGlow(wgroup, 0.03, 0, 0.105, 0.3);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
       wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
       break;
@@ -1087,6 +1122,8 @@ export class HeroRig {
   /** Class look of this rig (line x tier): silhouette kit, colours, weapon and halo. */
   look!: ClassLook;
   weaponKind: WeaponKind = 'vow';
+  /** Second blade in the left fist (BladeMaster, Master Swordsman); null for single-weapon classes and with a shield. */
+  offhand: THREE.Group | null = null;
   aura = new THREE.Group();
   auraRing!: THREE.Mesh;
   auraGlow!: THREE.Sprite;
@@ -1839,11 +1876,10 @@ export class HeroRig {
     }
 
     // ============================================================ WEAPON SOCKETS AND WEAPONS
-    // Sword socket: seated from the hand pose so the grip passes through the closed fist (melee lines); ranged lines keep their old carry.
-    const handR = new THREE.Group(); handR.name = 'socket_hand_r';
-    if (look.grip === 'carry') { handR.position.set(0, -0.46, 0.055); handR.rotation.set(-1.05, 0, 0.3); }
-    else { handR.position.copy(HAND_FRAME.R.socket); handR.rotation.copy(HAND_FRAME.R.euler); }
-    this.foreR.add(handR);
+    // Every weapon sits in the right fist: the socket is seated from the fist's grip pole and the weapon's grip point,
+    // so the palm wraps the handle and the handle runs along the grip axis (melee blades, staffs, polearms and bows).
+    const mount = weaponMount(look.weapon);
+    const handR = weaponSocket(this.foreR, HAND_FRAME.R, mount.q, mount.gripY); handR.name = 'socket_hand_r';
     // Shield socket (used only when the shield is equipped): the grip bar on the shield back lies along the left
     // fist's grip axis (shield local Y), and the dome faces out to the left and slightly forward, carried at the side.
     const handL = new THREE.Group(); handL.name = 'socket_hand_l';
@@ -1864,6 +1900,17 @@ export class HeroRig {
     wb.build(wgroup);
     this.weapon = wgroup;
     handR.add(wgroup);
+    // Off-hand blade: BladeMaster and Master Swordsman carry a second blade in the left fist (a shield fills that fist
+    // when one is equipped). Same socket rule: the left fist wraps the handle of its own blade.
+    if ((look.weapon === 'twin' || look.weapon === 'sunblade') && !wantsShield) {
+      const sockL = weaponSocket(this.foreL, HAND_FRAME.L, mount.q, mount.gripY); sockL.name = 'socket_weapon_l';
+      const wo = new THREE.Group(); wo.name = 'weapon_off';
+      const wb2 = mk();
+      buildClassWeapon(look.weapon, wb2, kit, m, addGemGlow, wo, true);
+      wb2.build(wo);
+      sockL.add(wo);
+      this.offhand = wo;
+    }
 
     // ============================================================ SHIELD (round, domed, rays + diamond boss gem)
     if (wantsShield) {
@@ -1917,11 +1964,12 @@ export class HeroRig {
     this.aura.add(this.auraGlow);
     this.aura.visible = false;
 
-    // Base pose.
+    // Base pose. The sword arm hangs forward of the body; the staff and bow arm hangs straighter so the weapon
+    // stands upright in the fist (the fist's grip axis runs near the forearm).
     this.armL.rotation.set(0.02, 0.1, -0.07);
     this.foreL.rotation.set(-0.12, 0, 0.02);
-    this.armR.rotation.set(-0.3, 0, 0.15);
-    this.foreR.rotation.set(-0.5, 0, 0);
+    this.armR.rotation.set(this.ranged ? -0.06 : -0.3, 0, this.ranged ? 0.04 : 0.15);
+    this.foreR.rotation.set(this.ranged ? -0.12 : -0.5, 0, 0);
     this.root.scale.setScalar(1.0);
 
     // Budget report (walk the finished graph once).
@@ -1980,13 +2028,18 @@ export class HeroRig {
     this.shinL.rotation.x = Math.max(0, -swingL) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
     this.shinR.rotation.x = Math.max(0, -swingR) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
 
-    // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side).
-    this.armL.rotation.x = 0.02 + Math.sin(walkPh) * 0.14 * walkK + Math.sin(runPh) * 0.2 * runK;
-    this.armL.rotation.z = -0.07;
-    this.foreL.rotation.x = -0.12 + walkK * 0.08;
-    // Right arm carries the weapon.
-    let rx = -0.3 - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15;
-    let rz = 0.15;
+    // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side). A dual-wield class
+    // carries its left blade in the same ready pose as the right arm, mirrored, so both blades hang clear of the legs.
+    const dual = this.offhand !== null;
+    this.armL.rotation.x = dual
+      ? -0.3 - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15
+      : 0.02 + Math.sin(walkPh) * 0.14 * walkK + Math.sin(runPh) * 0.2 * runK;
+    this.armL.rotation.z = dual ? -0.15 : -0.07;
+    this.foreL.rotation.x = (dual ? -0.5 - runK * 0.35 : -0.12) + walkK * 0.08;
+    // Right arm carries the weapon: the sword arm rests forward (-0.3), the staff and bow arm hangs straighter (-0.06).
+    const restX = this.ranged ? -0.06 : -0.3, restZ = this.ranged ? 0.04 : 0.15, restFore = this.ranged ? -0.12 : -0.5;
+    let rx = restX - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15;
+    let rz = restZ;
     let sy = 0;
 
     if (anim.attack >= 0) {
@@ -2010,7 +2063,12 @@ export class HeroRig {
       this.armL.rotation.x = -0.45 - Math.sin(p * Math.PI) * 0.6;
       this.foreR.rotation.x = -0.2;
     } else {
-      this.foreR.rotation.x = -0.5 - runK * 0.35;
+      this.foreR.rotation.x = restFore - runK * 0.35;
+    }
+    // Twin blades swing together: the left arm mirrors the right arm through the melee slash.
+    if (dual && anim.attack >= 0 && !this.ranged) {
+      this.armL.rotation.x = rx; this.armL.rotation.z = -rz;
+      this.foreL.rotation.x = this.foreR.rotation.x;
     }
     this.armR.rotation.x = rx;
     this.armR.rotation.z = rz;

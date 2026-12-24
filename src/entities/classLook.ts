@@ -30,7 +30,7 @@ export interface ClassLook {
   bg: [string, string];
   colors: LookColors;
   weapon: WeaponKind;
-  /** 'fist': the grip runs through the closed right fist; 'carry': staff/bow carry in the right hand. */
+  /** Portrait turn: 'fist' blades turn side-on; 'carry' staffs and bows turn 3/4. Every weapon sits in a fist. */
   grip: 'fist' | 'carry';
   robe: boolean;
   pauldron: PauldronKind;
@@ -63,7 +63,7 @@ const SEEDS: Record<string, Seed> = {
     weapon: 'twin', grip: 'fist', robe: false, pauldron: 'spiked', mantle: 'cloth', head: 'none', halo: 'blades', cape: 'short',
   },
   master_swordsman: {
-    id: 'master_swordsman', name: 'Master Swordsman', blurb: 'Ornate plate · royal cape · sun-disc sovereign blade',
+    id: 'master_swordsman', name: 'Master Swordsman', blurb: 'Ornate plate · royal cape · twin sun-disc blades',
     bg: ['#c08a2a', '#4a2c08'],
     colors: { primary: 0xffe08a, trim: 0xb98a3a, dark: 0x5a4426, cloth: 0x243a6a, gem: 0xfff0b0, glow: 0xfff2c0, accent: 0xfffbe8, hair: 0xe8e2d0 },
     weapon: 'sunblade', grip: 'fist', robe: false, pauldron: 'large', mantle: 'cloth', head: 'crown', halo: 'sun', cape: 'full',

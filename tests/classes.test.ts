@@ -24,7 +24,8 @@ const ctx2d: any = new Proxy({}, {
 };
 (globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
 
-import { HeroRig } from '../src/entities/rig';
+import * as THREE from 'three';
+import { HeroRig, HAND_FRAME } from '../src/entities/rig';
 import { CLASS_LOOKS, ADVENTURER_LOOK, classLookFor, cardBackground, lookById } from '../src/entities/classLook';
 import { JOB_LINES } from '../shared/constants';
 
@@ -121,6 +122,41 @@ test('every class builds on the shared body rig with its own look, weapon and ha
     assert.ok(high.stats.triangles < 60000, `high triangle budget (${high.stats.triangles})`);
     assert.ok(high.stats.meshDraws <= 48, `high draw budget (${high.stats.meshDraws})`);
   } finally { high.dispose(); }
+});
+
+test('every class weapon sits in its fist: the handle runs through the closed hand at the grip point and clears the pedestal', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  for (const look of CLASS_LOOKS) {
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      rig.update(1 / 60, 0.5, IDLE);
+      rig.root.updateMatrixWorld(true);
+      // One blade per fist: BladeMaster and Master Swordsman carry a second blade in the left fist, the rest carry one.
+      const dual = look.weapon === 'twin' || look.weapon === 'sunblade';
+      assert.equal(rig.offhand !== null, dual, `${look.id}: second blade in the left fist`);
+      if (rig.offhand) assert.ok(rig.offhand.parent!.parent === rig.foreL, `${look.id}: off-hand blade rides the left forearm`);
+      const check = (w: THREE.Group, hf: { pole: THREE.Vector3; A: THREE.Vector3 }, fore: THREE.Group, tag: string): void => {
+        const poleW = hf.pole.clone().applyMatrix4(fore.matrixWorld);
+        const dirW = hf.A.clone().transformDirection(fore.matrixWorld);
+        const at = poleW.clone().applyMatrix4(w.matrixWorld.clone().invert());
+        const wDir = new THREE.Vector3(0, 1, 0).transformDirection(w.matrixWorld);
+        assert.ok(Math.abs(Math.abs(dirW.dot(wDir)) - 1) < 1e-3, `${look.id} ${tag}: handle is not on the fist grip axis (${dirW.dot(wDir).toFixed(4)})`);
+        assert.ok(Math.abs(at.x) < 0.004 && Math.abs(at.z) < 0.004, `${look.id} ${tag}: handle misses the fist centre (${at.x.toFixed(3)}, ${at.z.toFixed(3)})`);
+        assert.ok(at.y > -0.12 && at.y < 0.3, `${look.id} ${tag}: fist grips outside the handle (${at.y.toFixed(3)})`);
+        // The weapon stays on or above the pedestal in the idle pose (no tip through the floor, none lying across the legs).
+        let minY = Infinity; const v = new THREE.Vector3();
+        w.traverse((o: any) => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); minY = Math.min(minY, v.y); } });
+        assert.ok(minY > 0.02, `${look.id} ${tag}: weapon dips under the pedestal (${minY.toFixed(3)})`);
+      };
+      check(rig.weapon, HAND_FRAME.R, rig.foreR, 'right');
+      if (rig.offhand) check(rig.offhand, HAND_FRAME.L, rig.foreL, 'left');
+    } finally { rig.dispose(); }
+  }
+  // A shield fills the left fist: a dual-wield class then carries only its right-hand blade.
+  for (const tier of [1, 2]) {
+    const armed = new HeroRig('mercenary', tier, null, { detail: 'low', shield: true });
+    try { assert.ok(armed.shield && armed.offhand === null, `mercenary tier ${tier}: shield takes the left fist`); } finally { armed.dispose(); }
+  }
 });
 
 test('the gallery page shows all 15 classes as cards with colour background, name, tier and a phone / PC layout', () => {
