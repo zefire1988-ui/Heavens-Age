@@ -678,10 +678,11 @@ export class HeroRig {
     this.auraRing = new THREE.Mesh(new THREE.RingGeometry(0.72, 0.92, 40), ringMat);
     this.auraRing.rotation.x = -Math.PI / 2;
     this.aura.add(this.auraRing);
-    const glowMat = new THREE.SpriteMaterial({ map: getTextures().glow, color: 0xffe6a0, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false });
+    const glowMat = new THREE.SpriteMaterial({ map: getTextures().glow, color: 0xffe6a0, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false });
     this.auraGlow = new THREE.Sprite(glowMat);
-    this.auraGlow.scale.set(3.8, 3.8, 1);
-    this.auraGlow.position.set(0, 1.2, 0);
+    // Small soft halo (about a head wide), not a ball: the ground ring carries the celestial aura.
+    this.auraGlow.scale.set(1.25, 1.25, 1);
+    this.auraGlow.position.set(0, 1.15, 0);
     this.aura.add(this.auraGlow);
     this.aura.visible = false;
 
@@ -798,8 +799,8 @@ export class HeroRig {
       this.auraRing.rotation.z += dt * 0.9;
       this.auraRing.scale.setScalar(0.9 + Math.sin(time * 2.2) * 0.08);
       const gm = this.auraGlow.material as THREE.SpriteMaterial;
-      gm.opacity = 0.22 + pulse * 0.16;
-      this.auraGlow.scale.setScalar(3.4 + Math.sin(time * 2.6) * 0.35);
+      gm.opacity = 0.1 + pulse * 0.08;
+      this.auraGlow.scale.setScalar(1.15 + Math.sin(time * 2.6) * 0.12);
     }
   }
 

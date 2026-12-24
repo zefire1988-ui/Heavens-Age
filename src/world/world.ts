@@ -14,7 +14,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onWorldMaps, getWorldMap, useSurface, markPlain, type WorldMapName } from '../core/worldTex';
 import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
-import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, type BuildMats } from './buildings';
+import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, type BuildMats } from './buildings';
+import { joinTitleName } from '../../shared/npcPrompt';
 
 const CHUNK = 200;
 const MAX_TREES = 1600;
@@ -278,6 +279,32 @@ function makeSnowCapGeo(): THREE.BufferGeometry {
     col[k * 3] = s * 0.95; col[k * 3 + 1] = s * 0.97; col[k * 3 + 2] = s;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
+}
+let _tcCone: THREE.BufferGeometry | null = null, _tcSnow: THREE.BufferGeometry | null = null, _tcTrunk: THREE.BufferGeometry | null = null;
+/**
+ * One real world conifer for town and festival decorations: bark trunk, the same four-tier needle crown as the
+ * forest (needle texture + terrain normal map, per-vertex shade) and, on cold continents, the snow cap. Base at
+ * y = 0; the crown top sits at about 1.11 x height.
+ */
+export function makeTownConifer(height: number, snowy: boolean, tint = 0x2c5a3c, turn = 0): THREE.Group {
+  const g = new THREE.Group();
+  if (!_tcCone) {
+    _tcCone = makeConiferGeo(); _tcSnow = makeSnowCapGeo();
+    _tcTrunk = new THREE.CylinderGeometry(0.55, 1, 1, 7, 1); _tcTrunk.translate(0, 0.5, 0);
+  }
+  const tex = getTextures();
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8a6e52, roughness: 0.92, metalness: 0.02 });
+  useSurface(trunkMat, 'bark', 1.6, 0.9);
+  const crownMat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.88, metalness: 0.02, vertexColors: true, map: makeNeedleTexture(), normalMap: tex.terrainNormal, normalScale: new THREE.Vector2(0.3, 0.3) });
+  const trunkH = height * 0.26, crownH = height * 0.9, crownW = height * 0.3;
+  const trunk = new THREE.Mesh(_tcTrunk!, trunkMat); trunk.scale.set(0.8, trunkH, 0.8); trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
+  const crown = new THREE.Mesh(_tcCone, crownMat); crown.position.y = trunkH * 0.72; crown.scale.set(crownW, crownH, crownW); crown.rotation.y = turn; crown.castShadow = true; crown.receiveShadow = true; g.add(crown);
+  if (snowy && _tcSnow) {
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.0, vertexColors: true });
+    const cap = new THREE.Mesh(_tcSnow, snowMat); cap.position.copy(crown.position); cap.scale.copy(crown.scale); cap.rotation.y = turn; g.add(cap);
+  }
+  g.userData.conifer = { needleTexture: !!crownMat.map, snowCap: !!(snowy && _tcSnow) };
+  return g;
 }
 function makeRoundGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
@@ -1061,7 +1088,7 @@ export class World {
         g.position.set(t.x, t.y, t.z);
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
-        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps });
+        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
       } else this.buildTown(t, c);
     }
     this.rebuildCamBlockers();
@@ -1183,10 +1210,11 @@ export class World {
     box(forge, markPlain(mat('forge_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4)), 2.2, 0.6, 1.8, 0, 1.6, -2.8, 0, 0, 0, false);
     glowSprite(forge, 0xff8a3a, 2.6, 0, 1.9, -2.8, 0.55);
 
-    // Banner poles.
+    // Banner poles with woven cloth banners (generated weave, trim border and emblem in the continent colours).
+    const bannerCloth = bannerMaterial(H, 'town_banner_' + c.id, c.id === 0 ? 0x1e3a6a : c.ground.mid, 0xd8b45a, c.id === 0 ? 0x1e3a6a : c.ground.mid, 0.08, c.id);
     for (const [px, pz] of [[-20, -10], [20, -10], [-22, 18], [22, 18]] as [number, number][]) {
       cyl(g, beamM, 0.16, 0.2, 9, px, 5.1, pz, 6);
-      box(g, markPlain(mat('banner', c.id === 0 ? 0x1e3a6a : c.ground.mid)), 0.8, 1.5, 2.6, px, 6.9, pz + 1.2);
+      box(g, bannerCloth, 0.8, 1.5, 2.6, px, 6.9, pz + 1.2);
       box(g, goldM, 1.1, 0.2, 2.9, px, 8.0, pz + 1.2);
       glowSprite(g, glowCol, 1.6, px, 9.4, pz + 1.2, 0.4);
     }
@@ -1218,7 +1246,7 @@ export class World {
       sphere(ng, markPlain(mat('npc_trim2', d.color, 0.4, 0.3, d.color, 0.4)), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
       glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
       ng.rotation.y = Math.atan2(-d.x, -d.z);
-      this.npcs.push({ id: `${t.id}_${d.type}`, name: `${d.title} ${d.name}`, type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng });
+      this.npcs.push({ id: `${t.id}_${d.type}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng });
     }
     // Owned guildhouse door.
     if (this.ownedTownId === t.id) {

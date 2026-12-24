@@ -80,7 +80,7 @@ const PRESS_BLOCKS = ['quest-open', 'helper-open', 'action-bar', 'hp-orb', 'mp-o
 
 // Press targets inside a block (quest tools, "Show all", chat Send, touch buttons).
 const PHONE_PRESS: HudSide = {
-  'interact-prompt': { cx: 0, b: 70, w: 220, h: 60 },
+  'interact-prompt': { cx: 0, b: 84, w: 230, h: 60 },
   'quest-expand': { l: 60, t: 75, w: TOUCH, h: TOUCH },
   'quest-close': { l: 120, t: 75, w: TOUCH, h: TOUCH },
   'quest-more': { l: 8, t: 180, w: 172, h: TOUCH },
@@ -90,7 +90,7 @@ const PHONE_PRESS: HudSide = {
   'touch-potion': { r: 8, b: 144 + 3 * (TOUCH + BTN_GAP), w: TOUCH, h: TOUCH }
 };
 const PC_PRESS: HudSide = {
-  'interact-prompt': { cx: 0, b: 76, w: 220, h: 54 },
+  'interact-prompt': { cx: 0, b: 84, w: 230, h: 54 },
   'quest-expand': { l: 82, t: 83, w: TOUCH, h: TOUCH },
   'quest-close': { l: 142, t: 83, w: TOUCH, h: TOUCH },
   'quest-more': { l: 12, t: 188, w: 190, h: TOUCH },

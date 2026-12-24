@@ -10,6 +10,7 @@ import { FASHION_SETS } from '../../shared/fashion';
 import { hudScaleFor, type HudScaleName } from '../../shared/hudScale';
 import { hudModeFor, layoutCssVars } from '../../shared/hudLayout';
 import { setLabelScale } from '../core/labels';
+import { promptText } from '../../shared/npcPrompt';
 
 /** Idle time before the HUD fades to half (ms). */
 const HUD_DIM_IDLE_MS = 4000;
@@ -68,7 +69,7 @@ export class UI implements GameUi {
   private dimTimer = 0;
   private elQuestList!: HTMLElement; private elBossBar!: HTMLElement; private elBossName!: HTMLElement; private elBossHp!: HTMLElement; private elBossFill!: HTMLElement;
   private elBanner!: HTMLElement; private elBannerTitle!: HTMLElement; private elBannerSub!: HTMLElement;
-  private elToasts!: HTMLElement; private elLoot!: HTMLElement; private elActionBar!: HTMLElement; private elPrompt!: HTMLElement; private elPromptText!: HTMLElement;
+  private elToasts!: HTMLElement; private elLoot!: HTMLElement; private elActionBar!: HTMLElement; private elPrompt!: HTMLElement; private elPromptText!: HTMLElement; private elPromptVerb!: HTMLElement;
   private elChatLog!: HTMLElement; private elChatForm!: HTMLFormElement; private elChatInput!: HTMLInputElement;
   private elPerf!: HTMLElement; private elFlash!: HTMLElement;
   private elSkillBtns: HTMLButtonElement[] = []; private elSkillCds: HTMLElement[] = [];
@@ -423,7 +424,7 @@ export class UI implements GameUi {
         </div>
         <div class="toasts" id="hud-toasts"></div>
         <div class="loot-feed" id="hud-loot"></div>
-        <div class="interact-prompt" id="hud-prompt"><kbd>E</kbd><span id="hud-prompt-text"></span></div>
+        <div class="interact-prompt" id="hud-prompt"><kbd>E</kbd><span class="ip-body"><span class="ip-verb" id="hud-prompt-verb"></span><span class="ip-name" id="hud-prompt-text"></span></span></div>
         <div class="chat-box clickable">
           <div class="chat-log" id="chat-log"></div>
           <form class="chat-form" id="chat-form" autocomplete="off">
@@ -494,7 +495,7 @@ export class UI implements GameUi {
     this.elQuestList = q('hud-quests'); this.elBossBar = q('hud-boss'); this.elBossName = q('hud-boss-name'); this.elBossHp = q('hud-boss-text'); this.elBossFill = q('hud-boss-fill');
     this.elBanner = q('hud-banner'); this.elBannerTitle = q('hud-banner-title'); this.elBannerSub = q('hud-banner-sub');
     this.elToasts = q('hud-toasts'); this.elLoot = q('hud-loot'); this.elActionBar = q('hud-actions');
-    this.elPrompt = q('hud-prompt'); this.elPromptText = q('hud-prompt-text');
+    this.elPrompt = q('hud-prompt'); this.elPromptText = q('hud-prompt-text'); this.elPromptVerb = q('hud-prompt-verb');
     this.elChatLog = q('chat-log'); this.elChatForm = q('chat-form') as any; this.elChatInput = q('chat-input') as any;
     this.elPerf = q('hud-perf');
     this.elMenuPop = q('menu-pop'); this.elHelper = q('helper-panel'); this.elHelperOpen = q('helper-open');
@@ -846,8 +847,15 @@ export class UI implements GameUi {
   }
   prompt(text: string | null): void {
     if (!this.elPrompt) return;
-    if (text) { this.elPromptText.textContent = text; this.elPrompt.classList.add('show'); }
-    else this.elPrompt.classList.remove('show');
+    if (text) {
+      // Slim two-line box: short verb on top, the target name below (clipped with an ellipsis by CSS when it is long).
+      const p = promptText(text);
+      this.elPromptVerb.textContent = p.verb;
+      this.elPromptVerb.style.display = p.verb ? '' : 'none';
+      this.elPromptText.textContent = p.name;
+      this.elPromptText.title = p.name;
+      this.elPrompt.classList.add('show');
+    } else this.elPrompt.classList.remove('show');
   }
   lootToast(msg: string, rarity: string): void {
     if (!this.elLoot) return;

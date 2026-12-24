@@ -11,7 +11,8 @@ import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
-import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, type BuildMats } from './buildings';
+import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, type BuildMats } from './buildings';
+import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
 import {
@@ -124,6 +125,8 @@ export interface CitadelCtx {
   event?: { id: string; name: string; icon: string; palette: number[] } | null;
   /** Warm glows that switch on at night (windows, braziers). */
   lamps?: THREE.Sprite[];
+  /** Real world conifer (needle texture, snow cap when cold) for the festival tree; the world passes makeTownConifer. */
+  conifer?: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => void;
 }
 
 /** Canvas-text sprite used for the owning guild's name above the citadel banner. */
@@ -387,7 +390,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const house: BuildMats = makeBuildingMats(H, 'cit_h_' + id, { wall: S.wall, stone: S.stone, roof: S.roof, glassGlow: S.glow });
   const trimM = markPlain(H.mat('cit_trim_' + id, S.trim, 0.3, 0.9, 0x2a1a00, 0.2));
   const glowM = markPlain(H.mat('cit_glow_' + id, S.glow, 0.4, 0.1, S.glow, 2.2));
-  const bannerM = markPlain(H.mat('cit_banner_' + id, S.banner, 0.8, 0.05, S.banner, 0.18));
+  // Woven cloth banner: generated weave map with a trim border and diamond emblem in the continent colours.
+  const bannerM = bannerMaterial(H, 'cit_banner_' + id, S.banner, S.trim, S.banner, 0.1, id);
   const glassM = markPlain(H.mat('cit_glass_' + id, 0x2c2118, 0.35, 0.1, S.glow, 0.6));
   const fireM = markPlain(H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4));
   const darkM = markPlain(H.mat('cit_dark_' + id, 0x1a1c22, 0.8, 0.2));
@@ -575,15 +579,40 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     ng.userData.decor = true;
     H.glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
     // Small prop per role so each service is readable at a glance.
-    if (d.type === 'mailbox') { H.box(ng, H.mat('mailbox_red', 0xb83a2a, 0.6, 0.3), 1.0, 1.4, 0.9, 0.9, 2.0, 0.2); H.box(ng, trimM, 1.1, 0.25, 1.0, 0.9, 2.8, 0.2, 0, 0, 0, false); }
-    else if (d.type === 'equipment') { H.cyl(ng, trimM, 0.7, 0.8, 0.35, 0.95, 2.2, 0.1, 10, Math.PI / 2); }
-    else if (d.type === 'stones') { H.sphere(ng, glowM, 0.42, 0.95, 2.1, 0.1, 1, 1.2, 1, false); H.glowSprite(ng, S.glow, 1.8, 0.95, 2.2, 0.1, 0.6); }
+    if (d.type === 'mailbox') { H.box(ng, M.timber, 0.16, 1.5, 0.16, 0.9, 0.75, 0.2); H.box(ng, M.iron, 0.8, 0.62, 0.6, 0.9, 1.72, 0.24); H.box(ng, trimM, 0.9, 0.1, 0.7, 0.9, 2.06, 0.24, 0, 0, 0, false); }
+    else if (d.type === 'equipment') {
+      // Wooden shield on an iron stand with a round iron boss and a gold rim.
+      H.cyl(ng, M.iron, 0.05, 0.07, 1.9, 0.95, 0.95, 0.1, 6);
+      H.cyl(ng, M.timber, 0.62, 0.62, 0.1, 0.95, 2.0, 0.14, 14, Math.PI / 2);
+      H.cyl(ng, trimM, 0.66, 0.66, 0.05, 0.95, 2.0, 0.1, 14, Math.PI / 2, 0, 0, false);
+      H.sphere(ng, M.iron, 0.12, 0.95, 2.0, 0.2, 1, 1, 0.6);
+    }
+    else if (d.type === 'stones') { H.cyl(ng, M.timber, 0.5, 0.56, 0.9, 0.95, 0.45, 0.1, 10); H.box(ng, M.stone, 1.0, 0.14, 0.9, 0.95, 0.97, 0.1); H.sphere(ng, glowM, 0.36, 0.95, 1.42, 0.1, 1, 1.2, 1, false); H.glowSprite(ng, S.glow, 1.6, 0.95, 1.5, 0.1, 0.6); }
     else if (d.type === 'quest') { H.cyl(ng, H.mat('quest_scroll', 0xf0e0b8, 0.8, 0.0), 0.18, 0.18, 1.4, -0.9, 1.8, 0.1, 8, 0, 0, 0.3); }
-    else if (d.type === 'arena') { H.cyl(ng, trimM, 0.1, 0.14, 3.2, -0.9, 2.0, 0.1, 6); H.box(ng, trimM, 1.2, 0.8, 0.2, -0.9, 3.7, 0.1, 0, 0, 0, false); }
-    else if (d.type === 'daily') { H.cyl(ng, trimM, 0.16, 0.2, 2.6, -0.9, 1.9, 0.1, 8); H.box(ng, H.mat('daily_board', 0xf0e0b8, 0.8, 0.0), 1.2, 1.0, 0.14, -0.9, 3.5, 0.1, 0, 0, 0, false); }
-    else if (d.type === 'holiday') { H.cyl(ng, H.mat('holiday_pole', 0xffd27a, 0.4, 0.7, 0x4a2c00), 0.08, 0.1, 3.4, -0.9, 2.2, 0.1, 6); H.box(ng, H.mat('holiday_flag', 0xff5a8a, 0.7, 0.1, 0xff5a8a, 0.35), 1.1, 0.7, 0.12, -0.35, 3.5, 0.1, 0, 0, 0, false); }
+    else if (d.type === 'arena') {
+      // Forge-iron sign post on a stone footing with a bracket arm and a hanging carved board (painted crossed-swords emblem). About hero height.
+      const wood = H.mat('sign_wood_arena', 0xffffff, 0.82, 0.03, 0x000000, 0, { map: signBoardTexture('arena', id) });
+      const px = -0.95, pz = 0.1;
+      H.box(ng, M.stone, 0.56, 0.34, 0.56, px, 0.17, pz);
+      H.cyl(ng, M.iron, 0.07, 0.11, 2.55, px, 0.34 + 1.275, pz, 8);
+      H.box(ng, M.iron, 1.02, 0.075, 0.075, px - 0.48, 2.86, pz);
+      H.box(ng, M.iron, 0.075, 0.2, 0.075, px - 0.28, 2.73, pz);
+      H.box(ng, M.iron, 0.075, 0.2, 0.075, px - 0.82, 2.73, pz);
+      H.box(ng, M.timber, 0.98, 0.72, 0.07, px - 0.52, 2.28, pz);
+      H.box(ng, wood, 0.86, 0.6, 0.085, px - 0.52, 2.28, pz, 0, 0, 0, false);
+    }
+    else if (d.type === 'daily') {
+      // Timber-framed notice board on two posts with a painted notices panel. About hero height.
+      const wood = H.mat('sign_wood_daily', 0xffffff, 0.82, 0.03, 0x000000, 0, { map: signBoardTexture('daily', id) });
+      const px = -0.95, pz = 0.1;
+      for (const sx of [-0.52, 0.52]) { H.box(ng, M.timber, 0.12, 2.2, 0.12, px + sx, 1.1, pz); H.box(ng, M.stone, 0.24, 0.2, 0.24, px + sx, 0.1, pz); }
+      H.box(ng, M.timber, 1.3, 0.1, 0.14, px, 2.16, pz);
+      H.box(ng, M.timber, 1.22, 0.92, 0.07, px, 1.66, pz);
+      H.box(ng, wood, 1.06, 0.78, 0.085, px, 1.66, pz, 0, 0, 0, false);
+    }
+    else if (d.type === 'holiday') { H.cyl(ng, M.timber, 0.06, 0.09, 2.5, -0.9, 1.25, 0.1, 8); H.box(ng, bannerM, 0.9, 0.62, 0.06, -0.47, 2.12, 0.1, 0, 0, 0, false); }
     ng.rotation.y = Math.atan2(-d.x, -d.z);
-    ctx.npcs.push({ id: `${t.id}_${d.type}_${i}`, name: `${d.title} ${d.name}`, type: d.type, x: t.x + d.x, y: t.y + 0.9, z: t.z + d.z, townId: t.id, group: ng });
+    ctx.npcs.push({ id: `${t.id}_${d.type}_${i}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.9, z: t.z + d.z, townId: t.id, group: ng });
   }
 
   // Owning guild: banner and name shown on the citadel (title only; the guild gets no other city control).
@@ -608,22 +637,29 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     const pal = ctx.event.palette?.length ? ctx.event.palette : [0xff5a7a, 0x8fd8ff, 0xffd27a];
     const eg = new THREE.Group(); eg.userData.decor = true; g.add(eg);
     for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2; const r = 35; const col = pal[i % pal.length];
+      const a = (i / 12) * Math.PI * 2; const r = 35;
       const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
-      H.cyl(eg, H.mat('hol_pole', 0x2a2a32, 0.8, 0.2), 0.14, 0.2, 6.2, lx, 3.6, lz, 6);
-      H.sphere(eg, H.mat('hol_lantern_' + col, col, 0.5, 0.2, col, 1.6), 0.55, lx, 7.0, lz, 1, 1.25, 1);
-      H.glowSprite(eg, col, 2.0, lx, 7.0, lz, 0.5);
+      // Festival lanterns are real lantern posts: stone footing, slim iron post, bracket arm and the shared iron lantern
+      // (framed lamp with a small warm core and a 1.9 m soft glow) hanging from the arm.
+      H.box(eg, M.stone, 0.78, 0.46, 0.78, lx, 0.23, lz);
+      H.box(eg, M.stone, 0.6, 0.34, 0.6, lx, 0.62, lz);
+      H.cyl(eg, M.iron, 0.075, 0.12, 2.9, lx, 0.78 + 1.45, lz, 8);
+      H.box(eg, M.iron, 0.66, 0.075, 0.075, lx, 0.78 + 2.9 - 0.08, lz + 0.3, 0, 0, 0, false);
+      H.box(eg, M.iron, 0.07, 0.3, 0.07, lx, 0.78 + 2.9 - 0.2, lz + 0.56, 0, 0, 0, false);
+      addLantern(eg, H, lx, 0.78 + 2.9 - 0.62, lz + 0.56, 1.0, 0xffc878);
     }
     // Event-specific topiary / centrepiece just north of the monument.
     const ex = 0, ez = -18, c1 = pal[0], c2 = pal[pal.length - 1];
     const matA = H.mat('hol_a_' + c1, c1, 0.5, 0.2, c1, 0.7), matB = H.mat('hol_b_' + c2, c2, 0.5, 0.2, c2, 0.7);
     if (ctx.event.id === 'winter' || ctx.event.id === 'newyear') {
-      // Snow-covered tree with stars.
-      H.cyl(eg, H.mat('hol_trunk', 0x4a3524, 0.9, 0.05), 0.5, 0.7, 2.2, ex, 1.8, ez, 8);
-      for (let k = 0; k < 3; k++) { const cone = new THREE.Mesh(new THREE.ConeGeometry(4.2 - k * 1.0, 4.0, 10), H.mat('hol_pine_' + k, 0x2e6a4a, 0.8, 0.05)); cone.position.set(ex, 4.2 + k * 2.6, ez); cone.castShadow = true; eg.add(cone); }
-      for (let k = 0; k < 6; k++) { const a = k * 1.05; H.sphere(eg, k % 2 ? matA : matB, 0.34, ex + Math.cos(a) * (2.6 - k * 0.28), 3.6 + k * 1.05, ez + Math.sin(a) * (2.6 - k * 0.28), 1, 1, 1); }
-      H.box(eg, H.mat('hol_star', 0xffe27a, 0.3, 0.8, 0xffc23a, 1.8), 1.1, 1.1, 0.25, ex, 12.6, ez, 0, 0, Math.PI / 4, false);
-      H.glowSprite(eg, 0xffe27a, 3.0, ex, 12.6, ez, 0.5);
+      // The festival tree is the same real conifer as the world forest (bark trunk, four-tier needle crown with the
+      // needle texture, snow cap on cold continents) at festival size, with a small warm star lantern on top. No baubles.
+      const treeH = 13.5;
+      if (ctx.conifer) ctx.conifer(eg, ex, 0, ez, treeH, !!S.snow, 0x2c5a3c);
+      else { H.cyl(eg, M.timber, 0.28, 0.42, 3.2, ex, 1.6, ez, 8); H.cyl(eg, M.roof, 0.5, 2.6, 10.5, ex, 8.4, ez, 10); }
+      const topY = ctx.conifer ? treeH * 1.114 + 0.15 : 13.8;
+      H.box(eg, trimM, 0.44, 0.44, 0.1, ex, topY, ez, 0, 0, Math.PI / 4, false);
+      addLantern(eg, H, ex, topY + 0.62, ez, 1.0, 0xffd27a);
     } else if (ctx.event.id === 'halloween') {
       for (let k = 0; k < 4; k++) {
         const a = k * 1.57 + 0.4; const px = ex + Math.cos(a) * 4.2, pz = ez + Math.sin(a) * 4.2, sz = 0.8 + (k % 2) * 0.3;

@@ -122,6 +122,61 @@ export function addBrazier(parent: THREE.Object3D, H: MonHelpers, x: number, y: 
   return g;
 }
 
+/** Woven cloth map for banners and pennants (generated in code, no download): base colour, weave, hanging folds, trim border and a diamond emblem. */
+export function bannerClothTexture(base: number, trim: number, seed = 0): THREE.CanvasTexture {
+  const S = 128; const cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d')!;
+  const b = new THREE.Color(base), t = new THREE.Color(trim);
+  g.fillStyle = `#${b.getHexString()}`; g.fillRect(0, 0, S, S);
+  for (let y = 0; y < S; y += 2) { g.fillStyle = `rgba(0,0,0,${0.05 + 0.04 * ((y * 7 + seed) % 3 === 0 ? 1 : 0)})`; g.fillRect(0, y, S, 1); }
+  for (let x = 0; x < S; x += 3) { g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(x, 0, 1, S); }
+  for (let x = 0; x < S; x++) { const f = 0.5 + 0.5 * Math.sin((x / S) * Math.PI * 6 + seed * 1.7); g.fillStyle = `rgba(0,0,0,${(0.18 * (1 - f)).toFixed(3)})`; g.fillRect(x, 0, 1, S); }
+  g.strokeStyle = `#${t.getHexString()}`; g.lineWidth = 8; g.strokeRect(6, 6, S - 12, S - 12);
+  g.fillStyle = `#${t.getHexString()}`; g.beginPath(); g.moveTo(S / 2, 30); g.lineTo(S - 34, S / 2); g.lineTo(S / 2, S - 30); g.lineTo(34, S / 2); g.closePath(); g.fill();
+  g.fillStyle = `#${b.clone().multiplyScalar(0.72).getHexString()}`; g.beginPath(); g.moveTo(S / 2, 46); g.lineTo(S - 50, S / 2); g.lineTo(S / 2, S - 46); g.lineTo(50, S / 2); g.closePath(); g.fill();
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true; return tex;
+}
+
+/** Painted wooden board map for service signs (generated in code): planks, a paint coat and a simple emblem per role. */
+export function signBoardTexture(kind: 'arena' | 'daily' | 'general', seed = 0): THREE.CanvasTexture {
+  const S = 128; const cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d')!;
+  // planks
+  const plank = 32;
+  for (let i = 0; i < 4; i++) {
+    const l = 0.82 + 0.1 * Math.abs(Math.sin(i * 2.3 + seed));
+    g.fillStyle = `rgb(${(132 * l) | 0},${(96 * l) | 0},${(58 * l) | 0})`; g.fillRect(0, i * plank, S, plank);
+    g.fillStyle = 'rgba(28,18,10,0.85)'; g.fillRect(0, i * plank, S, 2);
+    for (let k = 0; k < 9; k++) { g.fillStyle = `rgba(40,26,14,${0.12 + 0.1 * ((k + i) % 2)})`; g.fillRect(((k * 37 + i * 11 + seed * 13) % S), i * plank + 5 + (k % 3) * 7, 22, 1); }
+  }
+  const px = 14, py = 14, pw = S - 28, ph = S - 28;
+  if (kind === 'arena') {
+    g.fillStyle = '#5a1c18'; g.fillRect(px, py, pw, ph);
+    g.strokeStyle = '#e0b04a'; g.lineWidth = 6; g.strokeRect(px + 4, py + 4, pw - 8, ph - 8);
+    // crossed swords
+    g.strokeStyle = '#f0d080'; g.lineWidth = 7; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(34, 34); g.lineTo(S - 34, S - 34); g.stroke();
+    g.beginPath(); g.moveTo(S - 34, 34); g.lineTo(34, S - 34); g.stroke();
+    g.strokeStyle = '#b8862a'; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(30, 44); g.lineTo(44, 30); g.stroke(); g.beginPath(); g.moveTo(S - 44, 30); g.lineTo(S - 30, 44); g.stroke();
+  } else if (kind === 'daily') {
+    g.fillStyle = '#e6d8b4'; g.fillRect(px, py, pw, ph);
+    g.fillStyle = '#3a2a1a'; g.font = 'bold 18px serif'; g.fillText('NOTICES', 26, 36);
+    g.fillStyle = 'rgba(52,36,20,0.8)';
+    for (let i = 0; i < 5; i++) g.fillRect(24, 48 + i * 13, S - 48 - (i % 2) * 18, 4);
+    g.fillStyle = '#9a2a22'; g.fillRect(24, 24, 74, 6);
+  } else {
+    g.fillStyle = '#3a2e22'; g.fillRect(px, py, pw, ph);
+    g.strokeStyle = '#c8a45a'; g.lineWidth = 5; g.strokeRect(px + 4, py + 4, pw - 8, ph - 8);
+  }
+  // weathering specs
+  for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(20,12,6,${0.08 + 0.1 * ((i * 7) % 3) / 3})`; g.fillRect((i * 53 + seed * 17) % S, (i * 29 + seed * 11) % S, 2, 2); }
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true; return tex;
+}
+
+/** Cloth banner material: woven map in the continent banner colour with the trim colour emblem; marked plain for the audit. */
+export function bannerMaterial(H: MonHelpers, key: string, base: number, trim: number, glow = 0, glowInt = 0.12, seed = 0): THREE.MeshStandardMaterial {
+  return markPlain(H.mat(key, 0xffffff, 0.86, 0.02, glow, glowInt, { map: bannerClothTexture(base, trim, seed) }));
+}
+
 /** Gable triangle wall (in the local XY plane at depth z), textured with the wall material. */
 function gableTri(parent: THREE.Object3D, mat: THREE.Material, w: number, rise: number, eaveY: number, z: number, back: boolean): THREE.Mesh {
   const geo = new THREE.BufferGeometry();
