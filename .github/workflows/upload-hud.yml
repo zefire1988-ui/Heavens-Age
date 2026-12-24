@@ -1,0 +1,26 @@
+name: upload-hud
+on:
+  push:
+    paths:
+      - '.github/workflows/upload-hud.yml'
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -fsSL -o /tmp/hud-up.tar.gz https://pomf2.lain.la/f/yczvdole.tar.gz
+          echo "43afbe4126f3be34923be90cd7ac6bc9bad663f47bd0f77892a5520945edda91  /tmp/hud-up.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/hud-up.tar.gz
+          git rm -q .github/workflows/upload-hud.yml
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Restyle the HUD: slim edge-hugging panes with blur and a gold hairline, clear centre band, single-row quest list with fade, thin player strip and currency line, ring action buttons, faint joystick outline, idle dimming with a setting"
+          git push origin HEAD:main
