@@ -1,0 +1,27 @@
+name: upload classes7
+on:
+  push:
+    paths:
+      - '.github/workflows/upload-classes7.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: fetch and apply
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -A 'Mozilla/5.0' -o /tmp/classes7.tgz https://pomf2.lain.la/f/8s7ila4q.tgz
+          echo 'e3c9b40bea97f4aa611d1a6e746af70e3708e3489b0dc19c4538770cf226ac29  /tmp/classes7.tgz' | sha256sum -c -
+          tar -xzf /tmp/classes7.tgz
+          git config user.name 'Paul'
+          git config user.email 'zefire1988-ui@users.noreply.github.com'
+          git add -A -- HERO_RESEARCH.md src/entities/classLook.ts src/entities/rig.ts src/core/gallery.ts src/core/materials.ts src/core/showcase.ts src/main.ts src/styles.css tests/classes.test.ts tests/hero.test.ts
+          git rm -q -- .github/workflows/upload-classes7.yml
+          git commit -m 'Give all 15 classes their own armour, weapon and glow look, and add the ?classes=1 gallery page'
+          git push origin HEAD:main
