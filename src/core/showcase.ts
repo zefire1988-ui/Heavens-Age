@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { HeroRig, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, type HeroDetail, type HeroView } from '../entities/rig';
 
@@ -20,7 +21,7 @@ const detailOf = (q: StageQuality): HeroDetail => (q === 'low' ? 'low' : q === '
 
 export interface StageState {
   view: string; detail: HeroDetail; quality: StageQuality; heroTris: number; heroDraws: number; heroSprites: number;
-  calls: number; triangles: number; fps: number; frameMs: number; bloom: boolean;
+  calls: number; triangles: number; fps: number; frameMs: number; bloom: boolean; dof: boolean;
 }
 
 export class HeroStage {
@@ -41,6 +42,8 @@ export class HeroStage {
   protected composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private dofPass: BokehPass | null = null;
+  dofOn = false;
   private camPos = new THREE.Vector3(0, 1.32, 5.2);
   private camLook = new THREE.Vector3(0, 1.14, 0);
   private heroYaw = 0;
@@ -157,12 +160,16 @@ export class HeroStage {
     this.rim.intensity = HERO_RIM_INTENSITY[detailOf(q)];
     // Bloom on medium/high only, narrow and high-threshold so only the gem, runes and magic accents glow.
     if (q === 'low') {
-      this.composer = null; this.renderPass = null; this.bloomPass = null;
+      this.composer = null; this.renderPass = null; this.bloomPass = null; this.dofPass = null; this.dofOn = false;
     } else {
       if (!this.composer) {
         this.composer = new EffectComposer(this.renderer);
         this.renderPass = new RenderPass(this.scene, this.camera);
         this.composer.addPass(this.renderPass);
+        // Gentle depth of field: only switched on for the high-quality face close-up (focus on the face, soft backdrop).
+        this.dofPass = new BokehPass(this.scene, this.camera, { focus: 1.2, aperture: 0.00006, maxblur: 0.0035 });
+        this.dofPass.enabled = false;
+        this.composer.addPass(this.dofPass);
         this.bloomPass = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.2, 0.24, 1.6);
         this.composer.addPass(this.bloomPass);
         this.composer.addPass(new OutputPass());
@@ -239,6 +246,9 @@ export class HeroStage {
     let posX: number, posY: number, posZ: number, lookX: number, lookY: number, lookZ: number;
     let yawTarget: number, yawRate = 0;
     const aspect = Math.max(0.3, this.camera.aspect);
+    // Portrait lens for the face close-up (less wide-angle distortion), 30 degree lens for the full-body views.
+    const wantFov = this.auto ? 30 : this.view === 'face' ? 20 : 30;
+    if (Math.abs(this.camera.fov - wantFov) > 0.01) { this.camera.fov = wantFov; this.camera.updateProjectionMatrix(); }
     const tanH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     if (this.auto) {
       // Title screen: 24 s cycle of full-body orbit, push in to the face close-up, pull back to a bust shot, return.
@@ -261,7 +271,7 @@ export class HeroStage {
       this.camera.lookAt(this.camLook);
     } else {
       const fullDist = Math.min(8.4, Math.max(5.5, 0.95 / (tanH * aspect)));
-      const faceDist = Math.min(2.6, Math.max(1.0, 0.19 / (tanH * aspect)));
+      const faceDist = Math.min(2.6, Math.max(1.05, 0.185 / (tanH * aspect)));
       switch (this.view) {
         case 'front': posX = 0; posY = 1.36; posZ = fullDist; lookX = 0; lookY = 1.16; lookZ = 0; yawTarget = 0; break;
         case 'back': posX = 0; posY = 1.36; posZ = fullDist; lookX = 0; lookY = 1.16; lookZ = 0; yawTarget = Math.PI; break;
@@ -294,6 +304,15 @@ export class HeroStage {
     this.rim.intensity = HERO_RIM_INTENSITY[detailOf(this.quality)] + Math.sin(T * 0.8) * 0.12;
     this.rimGold.intensity = 1.15 + Math.sin(T * 0.6 + 1.0) * 0.15;
 
+    // Depth of field on the face close-up only, on high quality (and not on the title-screen orbit, to keep it light).
+    if (this.dofPass) {
+      const en = this.quality === 'high' && this.view === 'face' && !this.auto;
+      this.dofPass.enabled = en; this.dofOn = en;
+      if (en) {
+        const u = (this.dofPass as any).uniforms;
+        if (u && u.focus) u.focus.value = this.camera.position.distanceTo(this.camLook);
+      }
+    }
     if (this.composer && this.bloomPass) {
       this.renderer.info.reset();
       this.composer.render();
@@ -310,7 +329,7 @@ export class HeroStage {
       heroTris: this.rig.stats.triangles, heroDraws: this.rig.stats.meshDraws, heroSprites: this.rig.stats.sprites,
       calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles,
       fps: Math.round(this.fpsEma * 10) / 10, frameMs: Math.round(this.frameMsEma * 100) / 100,
-      bloom: !!this.composer
+      bloom: !!this.composer, dof: this.dofOn
     };
   }
   detailOf(): HeroDetail { return this.rig.detail; }
@@ -376,7 +395,7 @@ export class ShowcasePage {
 
   private statLine(): string {
     const s = this.stage.state();
-    return `VIEW ${s.view.toUpperCase()}  ·  HERO ${s.detail.toUpperCase()}  ·  HERO ${s.heroTris.toLocaleString()} TRIS / ${s.heroDraws} DRAWS  ·  STAGE ${s.calls} CALLS / ${s.triangles.toLocaleString()} TRIS  ·  ${s.fps.toFixed(0)} FPS (${s.frameMs.toFixed(1)} ms)  ·  BLOOM ${s.bloom ? 'ON' : 'OFF'}`;
+    return `VIEW ${s.view.toUpperCase()}  ·  HERO ${s.detail.toUpperCase()}  ·  HERO ${s.heroTris.toLocaleString()} TRIS / ${s.heroDraws} DRAWS  ·  STAGE ${s.calls} CALLS / ${s.triangles.toLocaleString()} TRIS  ·  ${s.fps.toFixed(0)} FPS (${s.frameMs.toFixed(1)} ms)  ·  BLOOM ${s.bloom ? 'ON' : 'OFF'}  ·  DOF ${s.dof ? 'ON' : 'OFF'}`;
   }
   setView(v: HeroView): void {
     this.stage.setView(v);

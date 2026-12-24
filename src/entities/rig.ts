@@ -32,7 +32,7 @@ interface DetailCfg {
   headW: number; headH: number; capeW: number; capeH: number; shieldSeg: number; shieldTube: number;
 }
 const DETAIL: Record<HeroDetail, DetailCfg> = {
-  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 52, headH: 38, capeW: 12, capeH: 18, shieldSeg: 32, shieldTube: 8 },
+  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 56, headH: 40, capeW: 12, capeH: 18, shieldSeg: 32, shieldTube: 8 },
   medium: { seg: 0.76, rbox: 1, rivets: true, fingerSegs: 3, hair: 0.68, headW: 42, headH: 30, capeW: 10, capeH: 14, shieldSeg: 24, shieldTube: 6 },
   low: { seg: 0.52, rbox: 1, rivets: false, fingerSegs: 2, hair: 0.42, headW: 30, headH: 22, capeW: 8, capeH: 10, shieldSeg: 16, shieldTube: 5 }
 };
@@ -103,10 +103,10 @@ class Bin {
 // ---------------------------------------------------------------- sculpted head, eyes and hair cards
 // Head sculpt: an ellipsoid shaped into a human face. Every feature is a function of the base point (x = left/right,
 // y = up, z = forward, metres in headCore space); the painted face atlas uses the same coordinates.
-const HR = { x: 0.151, y: 0.200, z: 0.19 };
+const HR = { x: 0.145, y: 0.204, z: 0.19 };
 const sm = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 const g1x = (x: number, y: number, cx: number, cy: number, sx: number, sy: number): number => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
-function headSculpt(nx: number, ny: number, nz: number): [number, number, number] {
+export function headSculpt(nx: number, ny: number, nz: number): [number, number, number] {
   const len = Math.hypot(nx / HR.x, ny / HR.y, nz / HR.z) || 1;
   let x = nx / len, y = ny / len, z = nz / len;
   const F = sm(0.0, 0.42, nz); // front mask
@@ -114,34 +114,50 @@ function headSculpt(nx: number, ny: number, nz: number): [number, number, number
   z -= 0.012 * F * sm(0.09, 0.19, y);
   x *= 1 - 0.05 * sm(0.72, 1.0, Math.abs(nx)) * (1 - sm(0.35, 0.8, ny));
   const jt = sm(0.015, -0.185, y);
-  x *= 1 - 0.27 * jt * jt;
+  x *= 1 - 0.28 * jt * jt;
   // Jaw corners (gonion) give the lower face a square, masculine frame.
   for (const s of [-1, 1]) x += s * 0.008 * g1x(x, y, s * 0.086, -0.112, 0.03, 0.03) * F;
   // The lower face fills forward: the jaw runs down to a real chin instead of following the ellipsoid underneath.
   const jawFill = 0.064 * Math.pow(sm(-0.085, -0.19, y), 1.15);
   z += F * jawFill;
   // Shorten the lower face a little: the chin sits higher, so the face is not long or horsey.
-  if (y < -0.150) y = -0.150 + (y + 0.150) * 0.86;
+  if (y < -0.150) y = -0.150 + (y + 0.150) * 0.82;
   let dz = 0;
   const g = (cx: number, cy: number, sx: number, sy: number): number => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
-  // Cheekbones and cheek hollows.
+  // Cheekbones, cheek apples (malar volume) and cheek hollows: rounder cheeks, not a smooth plane.
   dz += 0.007 * (g(0.090, 0.010, 0.032, 0.020) + g(-0.090, 0.010, 0.032, 0.020));
+  dz += 0.0075 * (g(0.068, -0.022, 0.026, 0.022) + g(-0.068, -0.022, 0.026, 0.022));
   dz -= 0.004 * (g(0.086, -0.050, 0.030, 0.022) + g(-0.086, -0.050, 0.030, 0.022));
+  // Temples: a slight hollow beside the brow, so the brow ridge stands out.
+  dz -= 0.0035 * (g(0.108, 0.036, 0.020, 0.026) + g(-0.108, 0.036, 0.020, 0.026));
+  // Nasolabial fold: a soft groove from each nose wing down to the mouth corner, with the cheek roll above it.
+  for (const s of [-1, 1]) {
+    const ax = s * 0.030, ay = -0.056, bx = s * 0.056, by = -0.105;
+    const vx = bx - ax, vy = by - ay; const t = Math.max(0, Math.min(1, ((x - ax) * vx + (y - ay) * vy) / (vx * vx + vy * vy)));
+    const dd = Math.hypot(x - ax - vx * t, y - ay - vy * t);
+    dz -= 0.0032 * Math.exp(-((dd / 0.0075) ** 2)) * sm(0.30, 0.9, t);
+    dz += 0.0024 * Math.exp(-(((dd - 0.012) / 0.007) ** 2)) * sm(0.25, 0.8, t);
+  }
   // Eye sockets: a deep soft bowl, deeper toward the nose.
   for (const s of [-1, 1]) {
     dz -= 0.029 * g(s * FACE.eyeX, FACE.eyeY + 0.001, 0.038, 0.027);
     dz -= 0.005 * g(s * 0.036, FACE.eyeY + 0.004, 0.020, 0.05);
   }
-  // Brow ridge and glabella.
-  dz += 0.010 * (g(0.060, 0.086, 0.046, 0.014) + g(-0.060, 0.086, 0.046, 0.014));
-  dz += 0.004 * g(0, 0.090, 0.022, 0.014);
+  // Brow ridge, glabella and the two corrugator bumps between the brows: a defined, slightly frowning brow.
+  dz += 0.0125 * (g(0.060, 0.086, 0.046, 0.013) + g(-0.060, 0.086, 0.046, 0.013));
+  dz += 0.006 * g(0, 0.090, 0.020, 0.013);
+  dz += 0.0022 * (g(0.0105, 0.087, 0.0065, 0.010) + g(-0.0105, 0.087, 0.0065, 0.010));
+  dz -= 0.0016 * g(0, 0.088, 0.004, 0.011);
   // Nose: root, bridge, tip, wings, nostril dents and the tucked-under base.
   dz += 0.004 * g(0, 0.050, 0.011, 0.016);
-  dz += 0.005 * g(0, -0.004, 0.013, 0.028) + 0.011 * g(0, -0.024, 0.013, 0.020);
-  dz += 0.019 * g(0, -0.037, 0.019, 0.016);
-  dz += 0.012 * (g(0.021, -0.051, 0.011, 0.011) + g(-0.021, -0.051, 0.011, 0.011));
-  dz -= 0.007 * (g(0.0105, -0.059, 0.0048, 0.0038) + g(-0.0105, -0.059, 0.0048, 0.0038));
-  dz -= 0.008 * g(0, -0.064, 0.016, 0.005);
+  dz += 0.005 * g(0, -0.004, 0.014, 0.028) + 0.011 * g(0, -0.026, 0.014, 0.022);
+  dz += 0.019 * g(0, -0.041, 0.018, 0.017);
+  dz += 0.011 * (g(0.0195, -0.054, 0.010, 0.011) + g(-0.0195, -0.054, 0.010, 0.011));
+  // Alar groove behind each nose wing and a sharper wing dome with a defined nostril rim.
+  dz -= 0.0045 * (g(0.0255, -0.0505, 0.0034, 0.0060) + g(-0.0255, -0.0505, 0.0034, 0.0060));
+  dz += 0.0038 * (g(0.0220, -0.0555, 0.0050, 0.0058) + g(-0.0220, -0.0555, 0.0050, 0.0058));
+  dz -= 0.0075 * (g(0.0098, -0.062, 0.0046, 0.0038) + g(-0.0098, -0.062, 0.0046, 0.0038));
+  dz -= 0.0085 * g(0, -0.067, 0.015, 0.005);
   dz -= 0.004 * g(0, 0.062, 0.013, 0.008);
   // Muzzle, sculpted lips (same curves as the painted lips) and chin.
   dz += 0.006 * g(0, -0.106, 0.060, 0.042);
@@ -152,9 +168,14 @@ function headSculpt(nx: number, ny: number, nz: number): [number, number, number
   dz += (0.0085 * upM + 0.0105 * loM) * (0.35 + 0.65 * Math.pow(1 - Math.min(1, Math.abs(x) / FACE.lipHalf) ** 2, 0.6));
   dz -= 0.0065 * inX * Math.exp(-(((y - lp.yl) / 0.0032) ** 2));
   dz -= 0.003 * (g(0.047, -0.1105, 0.007, 0.007) + g(-0.047, -0.1105, 0.007, 0.007));
-  dz -= 0.0025 * g(0, -0.090, 0.0045, 0.010);
+  // Philtrum: a deeper groove between two small ridges running from the nose base to the upper lip.
+  dz -= 0.0032 * g(0, -0.090, 0.0040, 0.010);
+  dz += 0.0013 * (g(0.0072, -0.089, 0.0026, 0.010) + g(-0.0072, -0.089, 0.0026, 0.010));
   dz -= 0.006 * g(0, -0.152, 0.034, 0.0075);
-  dz += 0.012 * g(0, -0.176, 0.036, 0.021);
+  dz += 0.013 * g(0, -0.176, 0.036, 0.021);
+  // Chin dimple and the two mental bumps beside it.
+  dz -= 0.0038 * g(0, -0.166, 0.0075, 0.008);
+  dz += 0.0022 * (g(0.017, -0.174, 0.011, 0.012) + g(-0.017, -0.174, 0.011, 0.012));
   z += F * dz;
   return [x, y, z];
 }
@@ -167,7 +188,7 @@ const LID_A = 1.05, LID_R = 0.0322, LID_Z = 0.95, LID_PIVOT_Y = FACE.eyeY, LID_P
 const lidMargin = (a: number, upper: boolean): number => {
   const bc = 0.01 + 0.0714 * a; // inner corner low, outer corner a little higher (heroic tilt)
   const k = 1 - Math.min(1, (a / LID_A) ** 2);
-  return upper ? bc + 0.23 * k : bc - 0.40 * k;
+  return upper ? bc + 0.36 * k : bc - 0.42 * k;
 };
 // Spherical lid band around one eyeball: wraps the eye from its margin up (upper) or down (lower) under the skin.
 function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number): THREE.BufferGeometry {
@@ -179,7 +200,10 @@ function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, se
     for (let j = 0; j <= segsB; j++) {
       const s = j / segsB;
       const b = b0 + (far - b0) * Math.pow(s, 0.85);
-      const roll = 1 + 0.05 * (1 - Math.min(1, s / 0.16)); // slightly thicker rolled lid edge
+      let roll = 1 + 0.05 * (1 - Math.min(1, s / 0.16)); // slightly thicker rolled lid edge
+      // Upper lid crease (supratarsal fold): a groove a few millimetres above the margin, riding the lid on each blink.
+      if (upper) roll -= 0.075 * Math.exp(-(((s - 0.13) / 0.045) ** 2));
+      else roll += 0.022 * Math.exp(-(((s - 0.16) / 0.07) ** 2));
       const st = Math.sin(b), ct = Math.cos(b);
       const px = cx + LID_R * roll * ct * Math.sin(a), py = LID_PIVOT_Y + LID_R * roll * st, pz = LID_PIVOT_Z + LID_R * roll * LID_Z * ct * Math.cos(a);
       pos.push(px, py, pz); uv.push(0.5 + px / (2 * FACE_UV.hw), 0.5 + py / (2 * FACE_UV.hh));
@@ -634,6 +658,8 @@ export class HeroRig {
   sockets!: HeroSockets;
   /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
   lidMesh!: THREE.Mesh;
+  /** Brow cards and lower lashes; they shift a fraction of a millimetre with the idle brow micro-motion. */
+  browMesh!: THREE.Mesh;
   /** Iris and cornea meshes pivoting on the eyeball centres for the living gaze. */
   eyeGaze!: THREE.Group;
   private gazeT = 0.7;
@@ -822,7 +848,7 @@ export class HeroRig {
       this.eyeGaze = new THREE.Group();
       this.eyeGaze.position.set(0, EY, EZ);
       headCore.add(this.eyeGaze);
-      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, 0.0216 / irisR));
+      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, 0.0138 / irisR));
       const iSeg = Math.max(12, Math.round(22 * Math.max(0.6, cfg.seg))), iRing = Math.max(3, Math.round(4 * Math.max(0.6, cfg.seg)));
       const irisParts: THREE.BufferGeometry[] = [], corneaParts: THREE.BufferGeometry[] = [];
       const cSeg = Math.max(10, Math.round(16 * Math.max(0.6, cfg.seg))), cRing = Math.max(6, Math.round(9 * Math.max(0.6, cfg.seg)));
@@ -936,6 +962,7 @@ export class HeroRig {
       const browMesh = new THREE.Mesh(mergeGeometries(parts, false)!, m.brow);
       browMesh.castShadow = false; browMesh.receiveShadow = true;
       headCore.add(browMesh);
+      this.browMesh = browMesh;
     }
     // Wet line of both lids, tear ducts and the dark outer eye corners (lip material, one draw).
     {
@@ -1500,7 +1527,7 @@ export class HeroRig {
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;
     iu.uTime.value = time;
-    iu.uPupil.value = 0.27 + 0.018 * Math.sin(time * 0.7);
+    iu.uPupil.value = 0.17 + 0.016 * Math.sin(time * 0.7) + 0.006 * Math.sin(time * 1.9 + 0.6);
     this.blinkT -= dt;
     if (this.blinkT <= 0) { this.blinkT = 3.0 + Math.random() * 2.4; this.blink = 1; }
     let amt = 0;
@@ -1516,6 +1543,18 @@ export class HeroRig {
     this.lidMesh.position.y = LID_PIVOT_Y * (1 - bcs) + LID_PIVOT_Z * bsn;
     this.lidMesh.position.z = LID_PIVOT_Z * (1 - bcs) - LID_PIVOT_Y * bsn;
     iu.uLid.value = amt * 0.75;
+    // Idle head sway: a slow, small turn and nod so the hero never looks frozen; the neck pivot sits at the head group.
+    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014;
+    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016;
+    this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009;
+    // Brow micro-motion: a faint rest lift and settle, in step with the slow sway.
+    if (this.browMesh) {
+      const bm = Math.sin(time * 0.47 + 0.6) * 0.00055 + Math.sin(time * 1.13) * 0.00018;
+      this.browMesh.position.y = bm;
+      this.browMesh.rotation.x = Math.sin(time * 0.39) * 0.006;
+    }
+    // Skin scatter strength by preset: full wrap + back-light on high and medium, the same cheap term softer on low.
+    this.mats.sss.value = this.detail === 'low' ? 0.72 : 1.0;
     // Living gaze: tiny saccades and a slow drift, always forward.
     this.gazeT -= dt;
     if (this.gazeT <= 0) { this.gazeT = 1.4 + Math.random() * 2.4; this.gazeX = (Math.random() - 0.5) * 0.05; this.gazeY = (Math.random() - 0.5) * 0.022; }

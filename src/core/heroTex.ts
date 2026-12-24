@@ -151,6 +151,7 @@ function makeSkin(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
 
 // ---------------------------------------------------------------- painted face atlas (planar front projection)
 const g1 = (v: number, c: number, s: number): number => Math.exp(-((v - c) / s) * ((v - c) / s));
+const g2 = (x: number, y: number, cx: number, cy: number, sx: number, sy: number): number => Math.exp(-(((x - cx) / sx) ** 2 + ((y - cy) / sy) ** 2));
 const sstep = (a: number, b: number, x: number): number => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -164,14 +165,23 @@ export function lipCurves(x: number): { yl: number; top: number; bot: number } {
 }
 
 function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture } {
-  const S = 768, N = 512, R = 256;
+  // Higher-resolution atlas pass: 1024 colour (tone, blood flush, creases, brows, lips), 768 height-to-normal (pores and
+  // creases measured in world metres: the face is 0.40 m wide, so 420-760 cycles per metre is real pore scale) and a
+  // 512 roughness map (shiny T-zone, matte cheeks, glossy lips, matte creases).
+  const S = 1024, N = 768, R = 512;
   const { hw, hh } = FACE_UV;
   const eyeX = FACE.eyeX, eyeY = FACE.eyeY;
   const segDist = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
     const vx = bx - ax, vy = by - ay; const t = clamp01(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy));
     return Math.hypot(px - ax - vx * t, py - ay - vy * t);
   };
-  // 1. Base tone: warm northern skin with soft blotches, blush, socket and fold shading baked per pixel.
+  // Shared crease shapes (metres): upper lid crease, lower lid line, nasolabial fold, alar crease.
+  const lidCreaseY = (x: number, sx: number): number => { const t = Math.min(1, (x - sx * eyeX) / 0.036); return eyeY + 0.0215 - 0.0085 * t * t; };
+  const lidLowY = (x: number, sx: number): number => { const t = Math.min(1, (x - sx * eyeX) / 0.036); return eyeY - 0.0225 + 0.0075 * t * t; };
+  const nasoDist = (x: number, y: number): number => Math.min(segDist(x, y, 0.027, -0.058, 0.055, -0.106), segDist(x, y, -0.027, -0.058, -0.055, -0.106));
+  const alarDist = (x: number, y: number): number => Math.min(segDist(x, y, 0.0250, -0.046, 0.0305, -0.0555), segDist(x, y, -0.0250, -0.046, -0.0305, -0.0555));
+
+  // 1. Base tone: warm northern skin with multi-scale mottling, blood flush, baked cavity shade and crease lines.
   const { c, g } = canvas(S, S);
   const img = g.createImageData(S, S);
   for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
@@ -179,35 +189,62 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     const n1 = fbm(x * 16 + 3.1, y * 16 + 7.7, 5, 3) - 0.5;
     const n2 = vnoise(x * 85 + 1.3, y * 85 + 2.9, 9) - 0.5;
     const n3 = fbm(x * 5 + 5, y * 5 + 1, 17, 2) - 0.5;
-    let r = 231 + n1 * 12 + n2 * 3 + n3 * 7;
-    let gr = 184 + n1 * 10 + n2 * 3 + n3 * 6;
-    let b = 157 + n1 * 9 + n2 * 3 + n3 * 5;
-    // Blush: cheeks, nose, chin.
-    const warm = 0.55 * (g1(x, 0.085, 0.040) + g1(x, -0.085, 0.040)) * g1(y, -0.018, 0.034)
-      + 0.9 * g1(x, 0, 0.022) * g1(y, -0.038, 0.026) + 0.45 * g1(x, 0, 0.03) * g1(y, -0.172, 0.022);
-    r += warm * 16; gr -= warm * 7; b -= warm * 7;
+    const n4 = vnoise(x * 260 + 0.4, y * 260 + 3.3, 21) - 0.5;
+    let r = 232 + n1 * 11 + n2 * 4 + n3 * 5 + n4 * 3;
+    let gr = 182 + n1 * 9 + n2 * 4 + n3 * 4 + n4 * 3;
+    let b = 154 + n1 * 8 + n2 * 4 + n3 * 4 + n4 * 2;
+    // Blood flush: cheek apples, nose tip and wings, chin, faint forehead and ears-side warmth.
+    const warm = 0.95 * (g1(x, 0.088, 0.038) + g1(x, -0.088, 0.038)) * g1(y, -0.020, 0.032)
+      + 0.85 * g1(x, 0, 0.024) * g1(y, -0.040, 0.028) + 0.45 * (g1(x, 0.024, 0.012) + g1(x, -0.024, 0.012)) * g1(y, -0.050, 0.014)
+      + 0.40 * g1(x, 0, 0.03) * g1(y, -0.172, 0.022) + 0.22 * g1(x, 0, 0.06) * g1(y, 0.105, 0.03);
+    r += warm * 7; gr -= warm * 3; b -= warm * 4;
+    // Freckles: sparse small spots over the nose bridge and cheek apples.
+    const fr = Math.pow(vnoise(x * 430 + 9.1, y * 430 + 4.4, 31), 7)
+      * (g1(x, 0.082, 0.05) * g1(y, -0.022, 0.032) + g1(x, -0.082, 0.05) * g1(y, -0.022, 0.032) + 0.6 * g1(x, 0, 0.028) * g1(y, -0.02, 0.022));
+    r -= fr * 14; gr -= fr * 19; b -= fr * 18;
     // Forehead a touch lighter.
     const fore = g1(x, 0, 0.07) * g1(y, 0.125, 0.045);
     r += fore * 6; gr += fore * 5; b += fore * 4;
-    // Eye sockets: deeper and cooler toward the lid, with a soft crease above.
+    // Eye sockets: deeper and cooler toward the lid.
     let sh = g1(x, eyeX, 0.048) * g1(y, eyeY + 0.002, 0.030) + g1(x, -eyeX, 0.048) * g1(y, eyeY + 0.002, 0.030);
     sh = Math.min(1, sh);
     r *= 1 - 0.22 * sh; gr *= 1 - 0.26 * sh; b *= 1 - 0.20 * sh;
     // Shadow under the brow ridge.
     const ub = g1(x, 0.058, 0.055) * g1(y, 0.071, 0.009) + g1(x, -0.058, 0.055) * g1(y, 0.071, 0.009);
     r *= 1 - 0.12 * ub; gr *= 1 - 0.14 * ub; b *= 1 - 0.11 * ub;
+    // Lid crease and lower lid line: darker skin folds above and below the eye.
+    for (const sx of [-1, 1]) {
+      const gx = g2(x, y, sx * eyeX, eyeY, 0.034, 0.020);
+      const uc = Math.exp(-(((y - lidCreaseY(x, sx)) / 0.0030) ** 2)) * gx;
+      r *= 1 - 0.20 * uc; gr *= 1 - 0.23 * uc; b *= 1 - 0.19 * uc;
+      const lc = Math.exp(-(((y - lidLowY(x, sx)) / 0.0034) ** 2)) * gx;
+      r *= 1 - 0.11 * lc; gr *= 1 - 0.13 * lc; b *= 1 - 0.11 * lc;
+      // Soft bag under the lower lid.
+      const bag = g2(x, y, sx * (eyeX - 0.002), eyeY - 0.030, 0.030, 0.008);
+      r *= 1 - 0.05 * bag; gr *= 1 - 0.07 * bag; b *= 1 - 0.06 * bag;
+    }
     // Sides of the nose, under the nose, nasolabial folds, under the lip, mouth corners.
     const ns = (g1(x, 0.026, 0.009) + g1(x, -0.026, 0.009)) * g1(y, -0.012, 0.036);
     r *= 1 - 0.11 * ns; gr *= 1 - 0.12 * ns; b *= 1 - 0.09 * ns;
+    // Alar crease (groove behind each nose wing) and nostril wing shade.
+    const al = Math.exp(-((alarDist(x, y) / 0.0038) ** 2));
+    r *= 1 - 0.20 * al; gr *= 1 - 0.22 * al; b *= 1 - 0.18 * al;
     const un = g1(x, 0, 0.03) * g1(y, -0.067, 0.005);
     r *= 1 - 0.22 * un; gr *= 1 - 0.24 * un; b *= 1 - 0.20 * un;
-    const nl = (ax: number) => g1(segDist(x, y, ax * 0.030, -0.056, ax * 0.055, -0.106), 0, 0.0085);
-    const fold = Math.min(1, nl(1) + nl(-1)) * sstep(-0.07, -0.075, y) * (1 - sstep(-0.10, -0.095, y) * 0);
-    r *= 1 - 0.09 * fold; gr *= 1 - 0.10 * fold; b *= 1 - 0.08 * fold;
+    const fold = Math.exp(-((nasoDist(x, y) / 0.0085) ** 2)) * sstep(-0.07, -0.075, y) * sstep(-0.118, -0.108, y);
+    r *= 1 - 0.13 * fold; gr *= 1 - 0.15 * fold; b *= 1 - 0.12 * fold;
+    // Philtrum: a shaded groove between two faint ridges.
+    const ph = g1(x, 0, 0.0036) * g1(y, -0.090, 0.010);
+    r *= 1 - 0.09 * ph; gr *= 1 - 0.10 * ph; b *= 1 - 0.08 * ph;
+    const phr = (g1(x, 0.0072, 0.0026) + g1(x, -0.0072, 0.0026)) * g1(y, -0.089, 0.010);
+    r += phr * 2; gr += phr * 2; b += phr * 1.5;
     const ul = g1(x, 0, 0.032) * g1(y, -0.152, 0.008);
     r *= 1 - 0.16 * ul; gr *= 1 - 0.18 * ul; b *= 1 - 0.15 * ul;
     const mc = (g1(x, 0.0475, 0.007) + g1(x, -0.0475, 0.007)) * g1(y, -0.106, 0.007);
     r *= 1 - 0.26 * mc; gr *= 1 - 0.30 * mc; b *= 1 - 0.24 * mc;
+    // Chin: dimple shade below the lower lip and a small mental highlight.
+    const dim = g1(x, 0, 0.008) * g1(y, -0.165, 0.008);
+    r *= 1 - 0.10 * dim; gr *= 1 - 0.12 * dim; b *= 1 - 0.10 * dim;
     // Cheek hollow below the cheekbone.
     const ch = (g1(x, 0.086, 0.03) + g1(x, -0.086, 0.03)) * g1(y, -0.052, 0.022);
     r *= 1 - 0.06 * ch; gr *= 1 - 0.07 * ch; b *= 1 - 0.05 * ch;
@@ -234,15 +271,15 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
   soft(0.075, -0.125, 0.05, 0.045, '128,122,126', 0.08);
   soft(-0.075, -0.125, 0.05, 0.045, '128,122,126', 0.08);
   soft(0, -0.089, 0.04, 0.009, '116,110,114', 0.08);
-  for (let i = 0; i < 1100; i++) {
+  for (let i = 0; i < 1500; i++) {
     const x = (hashf(i, 1, 41) - 0.5) * 0.22, y = -0.075 - Math.pow(hashf(i, 2, 41), 0.8) * 0.12;
     if (Math.abs(x) > 0.092 - (y + 0.19) * (y + 0.19) * 8) continue;
-    const a = 0.035 + hashf(i, 3, 41) * 0.055;
+    const a = 0.03 + hashf(i, 3, 41) * 0.05;
     g.fillStyle = `rgba(92,92,104,${a})`;
-    g.beginPath(); g.arc(X(x), Y(y), 0.6 + hashf(i, 4, 41) * 0.7, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(X(x), Y(y), 0.7 + hashf(i, 4, 41) * 0.9, 0, Math.PI * 2); g.fill();
   }
   g.restore();
-  // 3. Lips: soft rose-brown upper lip, fuller lower lip with a light sheen, dark lip line and corner shadows.
+  // 3. Lips: soft rose-brown upper lip, fuller lower lip with a light sheen, dark lip line, corner shadows, fine lip creases.
   const pathLip = (upper: boolean): void => {
     g.beginPath();
     const n = 20;
@@ -251,7 +288,7 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     g.closePath();
   };
   g.save();
-  g.shadowColor = 'rgba(120,60,60,0.55)'; g.shadowBlur = S * 0.006;
+  g.shadowColor = 'rgba(120,60,60,0.55)'; g.shadowBlur = S * 0.005;
   pathLip(true);
   let lg = g.createLinearGradient(0, Y(-0.089), 0, Y(-0.107));
   lg.addColorStop(0, 'rgba(176,112,106,0.86)'); lg.addColorStop(1, 'rgba(150,86,84,0.94)');
@@ -260,66 +297,117 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
   lg = g.createLinearGradient(0, Y(-0.107), 0, Y(-0.132));
   lg.addColorStop(0, 'rgba(166,98,94,0.94)'); lg.addColorStop(0.55, 'rgba(198,128,120,0.92)'); lg.addColorStop(1, 'rgba(178,110,104,0.86)');
   g.fillStyle = lg; g.fill();
-  g.restore();
-  // Lip line.
+  // Fine vertical lip creases (clipped to the lips).
   g.save();
-  g.strokeStyle = 'rgba(88,40,44,0.8)'; g.lineCap = 'round'; g.lineWidth = Math.max(1.4, S * 0.0028);
-  g.shadowColor = 'rgba(70,30,34,0.5)'; g.shadowBlur = S * 0.004;
+  pathLip(true); g.clip();
+  for (let i = 0; i < 26; i++) {
+    const x = -FACE.lipHalf * 0.86 + (i + 0.3 * hashf(i, 7, 5)) / 26 * FACE.lipHalf * 1.72; const p = lipCurves(x);
+    g.strokeStyle = `rgba(104,52,54,${0.10 + hashf(i, 8, 5) * 0.10})`; g.lineWidth = Math.max(1, S * 0.0009);
+    g.beginPath(); g.moveTo(X(x), Y(p.yl + 0.001)); g.lineTo(X(x + (hashf(i, 9, 5) - 0.5) * 0.003), Y(p.top - 0.0015)); g.stroke();
+  }
+  g.restore();
+  g.save();
+  pathLip(false); g.clip();
+  for (let i = 0; i < 30; i++) {
+    const x = -FACE.lipHalf * 0.90 + (i + 0.3 * hashf(i, 17, 5)) / 30 * FACE.lipHalf * 1.8; const p = lipCurves(x);
+    g.strokeStyle = `rgba(110,56,58,${0.10 + hashf(i, 18, 5) * 0.12})`; g.lineWidth = Math.max(1, S * 0.001);
+    g.beginPath(); g.moveTo(X(x), Y(p.yl - 0.001)); g.lineTo(X(x + (hashf(i, 19, 5) - 0.5) * 0.004), Y(p.bot + 0.002)); g.stroke();
+  }
+  g.restore();
+  g.restore();
+  // Lip line and vermilion border.
+  g.save();
+  g.strokeStyle = 'rgba(88,40,44,0.8)'; g.lineCap = 'round'; g.lineWidth = Math.max(1.4, S * 0.0026);
+  g.shadowColor = 'rgba(70,30,34,0.5)'; g.shadowBlur = S * 0.003;
   g.beginPath();
   for (let i = 0; i <= 20; i++) { const x = -FACE.lipHalf * 0.96 + (i / 20) * 2 * FACE.lipHalf * 0.96; const p = lipCurves(x); if (i === 0) g.moveTo(X(x), Y(p.yl)); else g.lineTo(X(x), Y(p.yl)); }
+  g.stroke();
+  g.strokeStyle = 'rgba(160,98,92,0.14)'; g.lineWidth = Math.max(1, S * 0.001); g.shadowBlur = 0;
+  g.beginPath();
+  for (let i = 0; i <= 20; i++) { const x = -FACE.lipHalf * 0.9 + (i / 20) * 2 * FACE.lipHalf * 0.9; const p = lipCurves(x); if (i === 0) g.moveTo(X(x), Y(p.top)); else g.lineTo(X(x), Y(p.top)); }
   g.stroke(); g.restore();
   // Lower lip highlight and corner shadows.
   soft(0.0, -0.121, 0.022, 0.006, '250,200,190', 0.3);
   soft(0.048, -0.105, 0.011, 0.010, '70,34,36', 0.5);
   soft(-0.048, -0.105, 0.011, 0.010, '70,34,36', 0.5);
   // 4. Nostrils and the crease under the nose tip.
-  soft(0.0115, -0.0585, 0.0075, 0.0045, '40,22,20', 0.88);
-  soft(-0.0115, -0.0585, 0.0075, 0.0045, '40,22,20', 0.88);
-  soft(0, -0.0635, 0.006, 0.004, '96,58,48', 0.5);
-  // 5. Eyebrow root shadow (soft warm grey under the brow cards) and a thin lash root line above the eye.
+  soft(0.0108, -0.0615, 0.0068, 0.0040, '38,20,18', 0.90);
+  soft(-0.0108, -0.0615, 0.0068, 0.0040, '38,20,18', 0.90);
+  soft(0, -0.0665, 0.006, 0.004, '96,58,48', 0.5);
+  // 5. Eyebrows: soft root shadow plus short painted hair strokes along the arch (the cards add the 3D strands).
   for (const sx of [-1, 1]) {
-    g.save();
-    g.strokeStyle = 'rgba(96,82,78,0.32)'; g.lineCap = 'round'; g.lineWidth = S * 0.016; g.shadowColor = 'rgba(96,82,78,0.4)'; g.shadowBlur = S * 0.008;
-    g.beginPath();
-    for (let i = 0; i <= 12; i++) {
-      const u = i / 12;       const nx = 0.12 + 0.58 * u, ny = (1 - u) * (1 - u) * 0.31 + 2 * u * (1 - u) * 0.42 + u * u * 0.28;
+    const P = (u: number): [number, number] => {
+      const nx = 0.12 + 0.58 * u, ny = (1 - u) * (1 - u) * 0.31 + 2 * u * (1 - u) * 0.42 + u * u * 0.28;
       const len = Math.hypot(nx, ny, Math.sqrt(Math.max(0.01, 1 - nx * nx - ny * ny)));
-      const xx = sx * (nx / len) * 0.166, yy = (ny / len) * 0.203;
-      if (i === 0) g.moveTo(X(xx), Y(yy)); else g.lineTo(X(xx), Y(yy));
+      return [sx * (nx / len) * 0.166, (ny / len) * 0.203];
+    };
+    g.save();
+    g.strokeStyle = 'rgba(104,86,78,0.24)'; g.lineCap = 'round'; g.lineWidth = S * 0.011; g.shadowColor = 'rgba(96,82,78,0.3)'; g.shadowBlur = S * 0.005;
+    g.beginPath();
+    for (let i = 0; i <= 12; i++) { const [xx, yy] = P(i / 12); if (i === 0) g.moveTo(X(xx), Y(yy)); else g.lineTo(X(xx), Y(yy)); }
+    g.stroke();
+    g.shadowBlur = 0;
+    for (let i = 0; i < 110; i++) {
+      const u = hashf(i, 3, 61 + sx), h2 = hashf(i, 4, 61 + sx);
+      const [ax, ay] = P(u);
+      const off = (h2 - 0.5) * 0.012 * (1 - 0.4 * u);
+      const bx = ax, by = ay + off;
+      const dirx = sx * (0.55 + 0.35 * u), diry = (0.55 - 0.9 * u) * (0.6 + 0.5 * hashf(i, 5, 61 + sx));
+      const l = 0.006 + 0.006 * hashf(i, 6, 61);
+      g.strokeStyle = `rgba(${74 + h2 * 24 | 0},${62 + h2 * 20 | 0},${56 + h2 * 18 | 0},${0.12 + 0.18 * hashf(i, 7, 61)})`;
+      g.lineWidth = Math.max(0.7, S * 0.0005 + S * 0.0005 * h2);
+      g.beginPath(); g.moveTo(X(bx), Y(by)); g.lineTo(X(bx + dirx * l), Y(by + diry * l)); g.stroke();
     }
-    g.stroke(); g.restore();
+    g.restore();
   }
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Roughness map: lips glossy, T-zone lightly oily, cheeks and jaw matte.
+  // Roughness map: lips glossy, T-zone oily, cheeks and jaw matte, creases and stubble rougher, fine uneven scale noise.
   const { c: rc, g: rg } = canvas(R, R);
   const rimg = rg.createImageData(R, R);
   for (let py = 0; py < R; py++) for (let px = 0; px < R; px++) {
     const x = (px + 0.5) / R * 2 * hw - hw, y = hh - (py + 0.5) / R * 2 * hh;
-    let v = 0.52 + (fbm(x * 22, y * 22, 11, 3) - 0.5) * 0.12;
-    v -= 0.08 * g1(x, 0, 0.07) * g1(y, 0.125, 0.04); // forehead
-    v -= 0.1 * g1(x, 0, 0.02) * g1(y, -0.03, 0.05); // nose
+    let v = 0.56 + (fbm(x * 22, y * 22, 11, 3) - 0.5) * 0.14 + (vnoise(x * 150, y * 150, 13) - 0.5) * 0.10 + (vnoise(x * 380, y * 380, 15) - 0.5) * 0.07;
+    v -= 0.11 * g1(x, 0, 0.075) * g1(y, 0.125, 0.045); // forehead T-zone
+    v -= 0.14 * g1(x, 0, 0.020) * g1(y, -0.022, 0.050); // nose bridge and tip
+    v -= 0.06 * g1(x, 0, 0.028) * g1(y, -0.170, 0.020); // chin
+    v += 0.06 * (g1(x, 0.088, 0.036) * g1(y, -0.020, 0.030) + g1(x, -0.088, 0.036) * g1(y, -0.020, 0.030)); // matte cheeks
+    v += 0.09 * (Math.exp(-((nasoDist(x, y) / 0.008) ** 2)) + Math.exp(-((alarDist(x, y) / 0.004) ** 2))); // creases matte
     const lp = lipCurves(x); const inLip = clamp01((y - lp.bot) / 0.003) * clamp01((lp.top - y) / 0.003) * clamp01((FACE.lipHalf - Math.abs(x)) / 0.004);
-    v -= 0.22 * inLip;
+    v -= 0.24 * inLip;
     v += 0.08 * g1(y, -0.115, 0.06) * (1 - inLip); // stubble is matte
-    const q = Math.max(0, Math.min(255, Math.round(v * 255))); const i = (py * R + px) * 4;
+    const q = Math.max(0, Math.min(255, Math.round(Math.max(0.05, Math.min(1, v)) * 255))); const i = (py * R + px) * 4;
     rimg.data[i] = rimg.data[i + 1] = rimg.data[i + 2] = q; rimg.data[i + 3] = 255;
   }
   rg.putImageData(rimg, 0, 0);
   const rough = new THREE.CanvasTexture(rc); rough.colorSpace = THREE.NoColorSpace; rough.wrapS = rough.wrapT = THREE.ClampToEdgeWrapping;
 
-  // Normal map: pores all over, vertical lip lines, fine creases between the brows and at the outer eye corners.
+  // Normal map: pore-scale height measured in world metres (420 / 760 / 1300 cycles per metre), lip lines, lid creases,
+  // nasolabial and alar grooves, philtrum, faint forehead lines, crow's feet, brow furrow and stubble bumps.
   const hgt = new Float32Array(N * N);
   for (let py = 0; py < N; py++) for (let px = 0; px < N; px++) {
     const x = (px + 0.5) / N * 2 * hw - hw, y = hh - (py + 0.5) / N * 2 * hh;
-    const pores = (vnoise(x * 210 + 0.7, y * 210 + 4.2, 5) - 0.5) * 0.5 + (vnoise(x * 430, y * 430, 6) - 0.5) * 0.3;
+    const pores = (vnoise(x * 260 + 0.7, y * 260 + 4.2, 5) - 0.5) * 0.50 + (vnoise(x * 470, y * 470, 6) - 0.5) * 0.34 + (vnoise(x * 760, y * 760, 7) - 0.5) * 0.14;
     const lp = lipCurves(x);
     const inLip = clamp01((y - lp.bot) / 0.0025) * clamp01((lp.top - y) / 0.0025) * clamp01((FACE.lipHalf - Math.abs(x)) / 0.004);
-    const lipLines = Math.sin((x * 1200) + vnoise(x * 90, y * 90, 3) * 6) * 0.5;
+    const lipLines = Math.sin((x * 1250) + vnoise(x * 90, y * 90, 3) * 6) * 0.5;
     const browFurrow = Math.sin(x * 900 + y * 120) * 0.35 * g1(x, 0, 0.022) * g1(y, 0.085, 0.02);
     const crow = Math.sin((Math.abs(x) - 0.10) * 1000 + y * 700) * 0.3 * g1(Math.abs(x), 0.10, 0.014) * g1(y, 0.045, 0.012);
-    const stubbleB = (vnoise(x * 160, y * 160, 23) - 0.5) * 0.55 * clamp01((-0.05 - y) / 0.03) * (1 - inLip);
-    hgt[py * N + px] = pores * (1 - 0.6 * inLip) * 0.26 + lipLines * 0.16 * inLip + browFurrow * 0.7 + crow * 0.7 + stubbleB * 0.6;
+    const foreLines = (Math.exp(-(((y - 0.118) / 0.0035) ** 2)) + 0.7 * Math.exp(-(((y - 0.134) / 0.0035) ** 2))) * g2(x, y, 0, 0.126, 0.052, 0.016) * 0.5
+      * Math.sin(x * 160 + y * 40);
+    let lid = 0;
+    for (const sx of [-1, 1]) {
+      const gx = g2(x, y, sx * eyeX, eyeY, 0.034, 0.020);
+      lid += -0.85 * Math.exp(-(((y - lidCreaseY(x, sx)) / 0.0026) ** 2)) * gx;
+      lid += -0.40 * Math.exp(-(((y - lidLowY(x, sx)) / 0.0030) ** 2)) * gx;
+    }
+    const naso = -0.75 * Math.exp(-((nasoDist(x, y) / 0.0040) ** 2)) * sstep(-0.062, -0.072, y) * sstep(-0.122, -0.110, y);
+    const alar = -0.60 * Math.exp(-((alarDist(x, y) / 0.0026) ** 2));
+    const phil = (g1(x, 0.0072, 0.0026) + g1(x, -0.0072, 0.0026) - g1(x, 0, 0.0034)) * g1(y, -0.089, 0.010) * 0.45;
+    const dim = -0.35 * g1(x, 0, 0.008) * g1(y, -0.165, 0.008);
+    const stubbleB = (vnoise(x * 300, y * 300, 23) - 0.5) * 0.6 * clamp01((-0.05 - y) / 0.03) * (1 - inLip);
+    hgt[py * N + px] = pores * (1 - 0.6 * inLip) * 0.26 + lipLines * 0.20 * inLip + browFurrow * 0.6 + crow * 0.6 + foreLines * 0.5
+      + lid + naso + alar + phil + dim + stubbleB * 0.55;
   }
   const normal = new THREE.CanvasTexture(normalCanvas(hgt, N, N, 1.7));
   normal.colorSpace = THREE.NoColorSpace; normal.wrapS = normal.wrapT = THREE.ClampToEdgeWrapping; normal.anisotropy = 4;

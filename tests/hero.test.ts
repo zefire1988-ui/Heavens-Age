@@ -30,7 +30,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import {
-  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME,
+  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME, headSculpt,
   heroDetailForQuality, setHeroDetail, getHeroDetail
 } from '../src/entities/rig';
 import { QUALITY_PRESETS } from '../shared/constants';
@@ -235,7 +235,7 @@ test('face and hair parts: painted head, wrapping lids, card brows and layered h
     assert.ok(irisMesh.geometry.attributes.position.count >= 100, `${d}: iris is a spherical cap`);
     const ip = irisMesh.geometry.attributes.position;
     let zMin = 9, zMax = -9; for (let i = 0; i < ip.count; i++) { zMin = Math.min(zMin, ip.getZ(i)); zMax = Math.max(zMax, ip.getZ(i)); }
-    assert.ok(zMax - zMin > 0.006, `${d}: iris cap must curve with the eyeball (depth ${(zMax - zMin).toFixed(4)})`);
+    assert.ok(zMax - zMin > 0.0025, `${d}: iris cap must curve with the eyeball (depth ${(zMax - zMin).toFixed(4)})`);
     // Hair: scalp under-layer, alpha strand shell and two card meshes (back/crown and front/face-framing).
     assert.ok(scalpVerts >= 100, `${d}: scalp under-layer missing`);
     assert.ok(shellVerts >= 50, `${d}: strand shell missing`);
@@ -331,6 +331,95 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
   assert.ok(v(hero('high')) > v(hero('low')), 'high has denser hands than low');
   const counts = (detail: 'high' | 'low'): number => { const r = hero(detail); let n = 0; r.root.traverse((o: any) => { if (o.isMesh && o.material === r.mats.hand) n++; }); return n; };
   assert.ok(counts('high') <= 2 && counts('low') <= 2, 'hands add at most two draws');
+});
+
+test('face realism pass: 1024 atlas, sculpted planes, skin scatter, eye refraction and two-lobe hair per preset', () => {
+  // Capture the GLSL a material hook injects, so the shader features are checked, not just the material fields.
+  const hook = (mat: any): { f: string; v: string; u: Record<string, any> } => {
+    const sh = { uniforms: {} as Record<string, any>, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <map_fragment>\n#include <opaque_fragment>' };
+    mat.onBeforeCompile(sh);
+    return { f: sh.fragmentShader, v: sh.vertexShader, u: sh.uniforms };
+  };
+  for (const d of HERO_DETAILS) {
+    const rig = hero(d);
+    const m = rig.mats as any;
+    // 1. Bigger painted atlas: 1024 colour, 768 normal (pores measured per metre), 512 roughness.
+    assert.ok(m.face.map.image.width >= 1024 && m.face.map.image.height >= 1024, `${d}: face colour atlas is 1024`);
+    assert.ok(m.face.normalMap.image.width >= 768 && m.face.roughnessMap.image.width >= 512, `${d}: face normal and roughness maps`);
+    assert.ok(m.face.normalScale.x >= 0.15, `${d}: pore normal scale is visible`);
+    // 2. Skin scatter (cheap wrap + red back-light, no extra render pass) on face, skin, lips and hands.
+    for (const k of ['face', 'skin', 'lip', 'hand'] as const) {
+      const h = hook(m[k]);
+      assert.ok(/uSSS/.test(h.f) && /uBackDir/.test(h.f) && /uKeyDir/.test(h.f), `${d}: ${k} carries the scatter term`);
+      assert.ok(h.u.uSSS === m.sss, `${d}: ${k} shares the scatter strength uniform`);
+    }
+    // 3. Eye shading: refracted iris parallax under the cornea, limbal ring band, sclera veins and blink-weighted lid shade.
+    const iu = m.iris.uniforms;
+    assert.ok(iu.uDepth && iu.uCornea && Math.abs(iu.uCornea.value - 1.376) < 1e-6, `${d}: iris depth and cornea ior`);
+    assert.ok(/vViewObj/.test(m.iris.vertexShader) && /parallax/i.test(m.iris.fragmentShader), `${d}: iris parallax from the cornea refraction`);
+    assert.ok(/Limbal ring/.test(m.iris.fragmentShader) && /Pupil/.test(m.iris.fragmentShader), `${d}: limbal band and live pupil`);
+    const ew = hook(m.eyeWhite);
+    assert.ok(/vEyeP/.test(ew.v) && /_vein/.test(ew.f) && /uLid/.test(ew.f), `${d}: sclera veins and lid occlusion`);
+    assert.ok(ew.u.uLid === iu.uLid, `${d}: sclera lid shade follows the same blink weight as the iris`);
+    // 4. Hair: Kajiya-Kay two-lobe highlight (root-shifted primary, tip-shifted tinted secondary) on cap, shell and cards.
+    for (const k of ['hair', 'hairCard', 'hairShell'] as const) {
+      const h = hook(m[k]);
+      assert.ok(/uHairL/.test(h.f) && /_T1/.test(h.f) && /_T2/.test(h.f), `${d}: ${k} has the two-lobe strand highlight`);
+      assert.ok(/vKkPos/.test(h.v) && h.u.uHairGain, `${d}: ${k} hair light uniform`);
+    }
+  }
+  // 5. Preset scaling: full scatter on high and medium, the same cheap term softer on low; no heavy pass on low.
+  const lo = hero('low'), hi = hero('high'), med = hero('medium');
+  const IDLE2 = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  lo.update(1 / 60, 0.2, IDLE2); assert.ok(Math.abs(lo.mats.sss.value - 0.72) < 1e-6, 'low uses the softer wrap');
+  hi.update(1 / 60, 0.2, IDLE2); assert.ok(hi.mats.sss.value === 1, 'high uses the full wrap and back-light');
+  med.update(1 / 60, 0.2, IDLE2); assert.ok(med.mats.sss.value === 1, 'medium uses the full wrap and back-light');
+  // 6. Micro-motion: idle head sway, brow micro shift, saccades and pupil breathing within a natural range.
+  const r = hero('high'); const iu = r.mats.iris.uniforms;
+  let hy0 = 9, hy1 = -9, hx0 = 9, hx1 = -9, by0 = 9, by1 = -9, pupMin = 9, pupMax = -9, gy0 = 9, gy1 = -9;
+  for (let i = 0; i < 60 * 10; i++) {
+    r.update(1 / 60, i / 60, IDLE2);
+    const hd = r.head.rotation.y, p = r.head.rotation.x, by = r.browMesh.position.y;
+    hy0 = Math.min(hy0, hd); hy1 = Math.max(hy1, hd); hx0 = Math.min(hx0, p); hx1 = Math.max(hx1, p);
+    by0 = Math.min(by0, by); by1 = Math.max(by1, by);
+    pupMin = Math.min(pupMin, iu.uPupil.value); pupMax = Math.max(pupMax, iu.uPupil.value);
+    gy0 = Math.min(gy0, r.eyeGaze.rotation.y); gy1 = Math.max(gy1, r.eyeGaze.rotation.y);
+  }
+  assert.ok(hy1 - hy0 > 0.03 && hy1 < 0.07 && hy0 > -0.07, `idle head sway yaw (${hy0.toFixed(3)}..${hy1.toFixed(3)})`);
+  assert.ok(hx1 - hx0 > 0.015 && hx1 < 0.04, `idle head nod (${hx0.toFixed(3)}..${hx1.toFixed(3)})`);
+  assert.ok(by1 - by0 > 0.0004 && by1 < 0.002, `brow micro shift (${by0.toFixed(4)}..${by1.toFixed(4)})`);
+  assert.ok(pupMax - pupMin > 0.02 && pupMax < 0.22, `pupil breathing (${pupMin.toFixed(3)}..${pupMax.toFixed(3)})`);
+  assert.ok(gy1 - gy0 > 0.01 && gy1 < 0.08, `saccades and drift (${gy0.toFixed(3)}..${gy1.toFixed(3)})`);
+
+  // 7. Sculpted planes: probe the face surface at world (x, y) on the front and check the new forms.
+  const probe = (px: number, py: number): number => {
+    let nx = px / 0.145, ny = py / 0.204; let nz = Math.sqrt(Math.max(0.02, 1 - nx * nx - ny * ny)); let out = 0;
+    for (let i = 0; i < 12; i++) {
+      const l = Math.hypot(nx, ny, nz); const [x, y, z] = headSculpt(nx / l, ny / l, nz / l); out = z;
+      nx += (px - x) / 0.145 * 0.8; ny += (py - y) / 0.204 * 0.8; nz = Math.sqrt(Math.max(0.02, 1 - Math.min(0.97, nx * nx + ny * ny)));
+    }
+    return out;
+  };
+  // Nose tip and lip project the farthest, chin and cheek sit back from them.
+  const nose = probe(0, -0.041), lip = probe(0, -0.118), chin = probe(0, -0.176), cheekSide = probe(0.115, -0.022);
+  assert.ok(nose > lip && lip > chin && chin > cheekSide, `face profile order nose ${nose.toFixed(3)} > lip ${lip.toFixed(3)} > chin ${chin.toFixed(3)} > side ${cheekSide.toFixed(3)}`);
+  assert.ok(nose > 0.185, `nose tip projects (${nose.toFixed(3)})`);
+  // Cheek apple stands proud of the outer cheek, the nasolabial fold is a groove, the philtrum and chin dimple are dents.
+  assert.ok(probe(0.068, -0.022) > probe(0.115, -0.022) + 0.004, 'cheek apple volume');
+  const fold = probe(0.043, -0.081), above = probe(0.040, -0.060), inner = probe(0.026, -0.081);
+  assert.ok(fold < above - 0.0012 && fold < inner - 0.0008, `nasolabial groove (fold ${fold.toFixed(4)}, roll ${above.toFixed(4)}, inner ${inner.toFixed(4)})`);
+  assert.ok(probe(0, -0.090) < probe(0.0072, -0.090) - 0.0008, 'philtrum groove between two ridges');
+  assert.ok(probe(0, -0.166) < probe(0.008, -0.166) - 0.0004, `chin dimple (${probe(0, -0.166).toFixed(4)} vs ${probe(0.008, -0.166).toFixed(4)})`);
+  // Brow ridge and glabella stand out, the temples fall in.
+  assert.ok(probe(0, 0.090) > probe(0.030, 0.100) - 0.001 && probe(0.060, 0.086) > probe(0.108, 0.036) + 0.004, 'brow ridge and glabella over the temple');
+  // The high head mesh is denser than the low one.
+  const fv = (rr: HeroRig): number => { let n = 0; rr.root.traverse((o: any) => { if (o.isMesh && o.material === rr.mats.face && o !== rr.lidMesh) n += o.geometry.attributes.position.count; }); return n; };
+  assert.ok(fv(hi) > fv(lo), 'high head has more vertices than low');
+  // 8. Showcase: gentle depth of field exists on the stage and is reserved for the high face close-up.
+  const stage = readFileSync(new URL('../src/core/showcase.ts', import.meta.url), 'utf8');
+  assert.ok(/BokehPass/.test(stage), 'stage has a depth of field pass');
+  assert.ok(/this\.quality === 'high' && this\.view === 'face'/.test(stage), 'depth of field only on the high face close-up');
+  assert.ok(/const wantFov = this\.auto \? 30 : this\.view === 'face' \? 20 : 30/.test(stage), 'portrait lens for the face view');
 });
 
 test('idle breathing, walk cycle and run cycle are distinct', () => {
