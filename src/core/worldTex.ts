@@ -37,7 +37,7 @@ export function onWorldMaps(cb: Sink): void {
         const e = (maps[name] ||= {});
         e[k] = prep(t);
         for (const s of sinks) s(maps);
-      }, undefined, () => { /* missing map is fine: material falls back to flat values */ });
+      }, undefined, () => { console.warn(`[worldTex] ${name}_${k}.webp did not load; the built-in ${name} texture stays on every surface.`); });
     }
   }
 }
@@ -146,10 +146,17 @@ function applySurf(s: Surf): void {
 
 /** Adds stone / slate / timber detail and a normal map to a standard material on every preset. The built-in map shows at once; the CC0 map replaces it when it arrives. */
 export function useSurface(m: THREE.MeshStandardMaterial, kind: WorldMapName, repeat = 2, normalScale = 0.8): void {
+  m.userData.__bld = kind;
   if (surfs.some((s) => s.m === m)) return;
   const s: Surf = { m, kind, repeat, ns: normalScale };
   surfs.push(s);
   applySurf(s);
+}
+
+/** Marks a colour-only material as a deliberate non-textured part (metal trim, glass, embers, cloth, NPCs). */
+export function markPlain<T extends THREE.Material>(m: T): T {
+  m.userData.__plain = true;
+  return m;
 }
 
 sinks.push(() => { for (const s of surfs) applySurf(s); });

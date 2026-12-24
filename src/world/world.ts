@@ -11,9 +11,10 @@ import { getTextures } from '../core/textures';
 import type { EngineRenderer } from '../core/renderer';
 import { stdMat, glowSpriteMat, basicMat } from '../core/materials';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { onWorldMaps, getWorldMap, useSurface, type WorldMapName } from '../core/worldTex';
+import { onWorldMaps, getWorldMap, useSurface, markPlain, type WorldMapName } from '../core/worldTex';
 import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
+import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, type BuildMats } from './buildings';
 
 const CHUNK = 200;
 const MAX_TREES = 1600;
@@ -616,7 +617,18 @@ export class World {
     set('uNGrass', pick('terrain_grass', 'n')); set('uNSoil', pick(slot1, 'n')); set('uNRock', pick('terrain_rock', 'n')); set('uNSnow', pick('terrain_snow', 'n'));
   }
   private applyWorldTextures(): void {
-    if (this.continentId >= 0) this.applyTerrainTextures();
+    if (this.continentId >= 0) { this.applyTerrainTextures(); this.auditTownLook(); }
+  }
+
+  /** Runtime check: logs any town or citadel building material left without a texture map (and any oversized lamp). */
+  auditTownLook(): { materials: ReturnType<typeof auditBuildingMaterials>; lanterns: { count: number; issues: string[] }; glows: { count: number; issues: string[] } } {
+    const materials = auditBuildingMaterials(this.townGroup);
+    const lanterns = auditLanterns(this.townGroup);
+    const glows = auditGlows(this.townGroup, 8);
+    if (materials.issues.length) console.warn('[buildings] materials without a texture map:', materials.issues.slice(0, 8).join(' | '));
+    if (lanterns.issues.length) console.warn('[buildings] lantern check:', lanterns.issues.slice(0, 6).join(' | '));
+    if (glows.issues.length) console.warn('[buildings] glow check:', glows.issues.slice(0, 6).join(' | '));
+    return { materials, lanterns, glows };
   }
 
   // ---------------- Low ground mist ----------------
@@ -1053,6 +1065,7 @@ export class World {
       } else this.buildTown(t, c);
     }
     this.rebuildCamBlockers();
+    this.auditTownLook();
   }
 
   /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
@@ -1092,16 +1105,20 @@ export class World {
     this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: t.capital });
     const isWinter = c.id === 0 || c.id === 4;
     const roofColor = c.id === 5 ? 0x3a2a2c : c.id === 8 ? 0x4a4480 : c.id === 7 ? 0x9a6238 : isWinter ? 0x5a3a2a : 0x4a3a34;
-    const wallM = mat('town_wall', c.id === 4 ? 0xc8d8e8 : c.id === 7 ? 0xd8b888 : 0x8a7458, 0.88, 0.02);
+    const H = { mat, glowSprite, box, cyl, sphere };
+    const wallColor = c.id === 4 ? 0xc8d8e8 : c.id === 7 ? 0xd8b888 : 0x8a7458;
+    const wallM = mat('town_wall', wallColor, 0.88, 0.02);
     const beamM = mat('town_beam', 0x3a2a1e, 0.85, 0.05);
     const roofM = mat('town_roof', roofColor, 0.7, 0.12, 0x000000, 0, isWinter ? { normalMap: getTextures().terrainNormal, normalScale: new THREE.Vector2(0.4, 0.4) } : {});
     const stoneM = mat('town_stone', c.ground.rock, 0.9, 0.04);
-    const goldM = mat('town_gold', 0xffc23a, 0.25, 0.95, 0x4a2c00, 0.25);
-    const winM = mat('town_win', 0xffd58a, 0.4, 0.0, 0xffb050, 2.4);
-    const glowCol = c.id === 8 ? 0xbca8ff : c.id === 0 || c.id === 4 ? 0x8fd8ff : 0xffd58a;
+    const goldM = markPlain(mat('town_gold', 0xffc23a, 0.25, 0.95, 0x4a2c00, 0.25));
+    const glowHex = c.id === 8 ? 0xbca8ff : c.id === 0 || c.id === 4 ? 0x8fd8ff : 0xffd58a;
+    const glowCol = glowHex;
     // CC0 PBR surfaces: stone walls, slate roofs, timber beams and rock plinths.
-    useSurface(wallM, 'wall', 1.6, 0.85); useSurface(roofM, 'roof', 2.2, 0.9); useSurface(beamM, 'wood', 2.0, 0.8); useSurface(stoneM, 'cliff', 1.2, 0.85);
+    useSurface(wallM, 'wall', 2.0, 0.85); useSurface(roofM, 'roof', 2.4, 0.9); useSurface(beamM, 'wood', 2.0, 0.8); useSurface(stoneM, 'cliff', 2.0, 0.85);
     const propWoodM = mat('town_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propWoodM, 'wood', 1.6, 0.85);
+    // Town houses use the shared medieval house builder: textured walls, timber frame, slate gable roof, recessed door and windows, lanterns.
+    const houseMats: BuildMats = makeBuildingMats(H, 'town_h_' + c.id, { wall: wallColor, stone: c.ground.rock, roof: roofColor, glassGlow: glowHex, gold: 0xffc23a });
 
     // Plaza disc slightly raised.
     // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
@@ -1123,60 +1140,49 @@ export class World {
       const bx = Math.cos(ang + 0.1) * rad, bz = Math.sin(ang + 0.1) * rad;
       const house = new THREE.Group();
       house.position.set(bx, 0.5, bz); house.rotation.y = -ang - Math.PI / 2; g.add(house);
-      const w = special === 'house' ? 10 + (bi % 2) * 2 : 13, d = 9, h = special === 'house' ? 5.4 : 6.2;
-      box(house, stoneM, w + 1.2, 1.2, d + 1.2, 0, 0.6, 0);
-      box(house, wallM, w, h, d, 0, 1.2 + h / 2, 0);
-      for (const sx of [-1, 1]) {
-        box(house, beamM, 0.5, h, 0.5, sx * (w / 2 - 0.1), 1.2 + h / 2, d / 2 + 0.1);
-        box(house, beamM, 0.5, h, 0.5, sx * (w / 2 - 0.1), 1.2 + h / 2, -d / 2 - 0.1);
-      }
-      box(house, beamM, w + 0.3, 0.5, d + 0.3, 0, 1.2 + h, 0);
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), roofM);
-      roof.scale.set(w * 0.82, 4.4, d * 0.82); roof.position.y = 1.2 + h + 2.2; roof.rotation.y = Math.PI / 4; roof.castShadow = true; roof.receiveShadow = true; house.add(roof);
-      // Door + windows.
-      box(house, beamM, 1.7, 2.6, 0.25, 0, 1.2 + 1.3, d / 2 + 0.02);
-      box(house, winM, 1.0, 1.4, 0.18, w / 2 - 2.2, 1.2 + 2.4, d / 2 + 0.03, 0, 0, 0, false);
-      box(house, winM, 1.0, 1.4, 0.18, -w / 2 + 2.2, 1.2 + 2.4, d / 2 + 0.03, 0, 0, 0, false);
-      glowSprite(house, glowCol, 4.5, 0, 3.2, d / 2 + 0.7, 0.5);
-      // Roof ridge beams.
-      box(house, beamM, w * 0.86, 0.3, 0.3, 0, 1.2 + h + 0.15, 0, 0, 0, 0, false);
+      const w = special === 'house' ? 10 + (bi % 2) * 2 : 13, d = 9, h = special === 'house' ? 5.8 : 6.4;
+      buildHouse(house, H, houseMats, { w, d, h, roofKind: 'gable', special: special === 'house' ? 'house' : special, lanternScale: 0.9, lanternColor: 0xffc878 });
+      const eave = 1.4 + h;
       if (special === 'forge') {
-        box(house, stoneM, 3.4, 4.2, 3.0, w / 2 + 1.2, 2.3, -1.2);
-        box(house, mat('forge_glow', 0xff7a2a, 0.4, 0.10, 0xff5a1a, 3.2), 1.6, 1.4, 0.3, w / 2 + 1.2, 2.4, 0.35, 0, 0, 0, false);
-        glowSprite(house, 0xff8a3a, 9, w / 2 + 1.2, 3.4, 1.2, 0.8);
+        const cx = w / 2 + 1.5;
+        box(house, houseMats.stone, 2.8, eave + 2.2, 2.8, cx, (eave + 2.2) / 2, -1.3);
+        box(house, houseMats.stone, 3.3, 0.45, 3.3, cx, eave + 2.4, -1.3);
+        box(house, houseMats.iron, 1.7, 1.7, 0.2, cx, 2.7, 0.14, 0, 0, 0, false);
+        box(house, markPlain(mat('forge_glow', 0xff7a2a, 0.4, 0.10, 0xff5a1a, 2.4)), 1.3, 1.3, 0.16, cx, 2.7, 0.24, 0, 0, 0, false);
+        glowSprite(house, 0xff8a3a, 2.4, cx, 2.8, 0.7, 0.55);
       } else if (special === 'bank') {
-        box(house, goldM, 12.8, 0.45, 9.8, 0, 1.2 + h - 0.25, 0);
-        for (let k = -2; k <= 2; k++) { box(house, stoneM, 1.1, 5.4, 1.1, k * 3, 3.9, d / 2 + 1.4); box(house, goldM, 1.4, 0.4, 1.4, k * 3, 6.8, d / 2 + 1.4); }
-        box(house, goldM, 12.4, 0.6, 1.4, 0, 7.1, d / 2 + 1.4);
+        for (let k = -2; k <= 2; k++) { cyl(house, houseMats.stone, 0.42, 0.52, 4.6, k * 2.9, 2.5, d / 2 + 1.9, 10); box(house, goldM, 1.2, 0.32, 1.2, k * 2.9, 5.0, d / 2 + 1.9, 0, 0, 0, false); }
+        box(house, houseMats.timber, 12.4, 0.55, 1.4, 0, 5.4, d / 2 + 1.9);
       } else if (special === 'guild') {
-        box(house, goldM, 2.0, 0.5, 0.3, 0, 7.4, d / 2 + 1.5, 0, 0, 0.6);
-        box(house, goldM, 2.0, 0.5, 0.3, 0, 7.4, d / 2 + 1.5, 0, 0, -0.6);
+        box(house, goldM, 2.0, 0.45, 0.28, 0, 4.6, d / 2 + 0.5, 0, 0, 0.6, false);
+        box(house, goldM, 2.0, 0.45, 0.28, 0, 4.6, d / 2 + 0.5, 0, 0, -0.6, false);
       }
       bi++;
     }
 
     // Waypoint stone with glowing rune ring.
     const way = new THREE.Group(); way.position.set(9, TOWN_FLOOR_Y, 9); g.add(way);
-    box(way, stoneM, 2.4, 0.8, 2.4, 0, 0.4, 0); box(way, mat('way_stone', 0x4a5866, 0.6, 0.2, c.ground.accent, 0.5), 1.5, 4.8, 1.5, 0, 3.0, 0);
-    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.13, 8, 28), mat('way_rune', c.ground.accent, 0.3, 0.3, c.ground.accent, 2.5));
+    box(way, stoneM, 2.4, 0.8, 2.4, 0, 0.4, 0); box(way, markPlain(mat('way_stone', 0x4a5866, 0.6, 0.2, c.ground.accent, 0.5)), 1.5, 4.8, 1.5, 0, 3.0, 0);
+    const runeRing = new THREE.Mesh(new THREE.TorusGeometry(1.4, 0.13, 8, 28), markPlain(mat('way_rune', c.ground.accent, 0.3, 0.3, c.ground.accent, 2.5)));
     runeRing.position.set(0, 3.2, 0); runeRing.rotation.x = Math.PI / 2; way.add(runeRing);
     this.spin.push({ obj: runeRing, sx: 0, sy: 0.9, sz: 0, baseY: 3.2, bob: 0 });
-    glowSprite(way, glowCol, 12, 0, 4.4, 0, 0.7);
+    glowSprite(way, glowCol, 4.5, 0, 4.4, 0, 0.5);
 
     // Forge anvil by the plaza.
     const forge = new THREE.Group(); forge.position.set(-14, TOWN_FLOOR_Y, 8); g.add(forge);
     box(forge, stoneM, 4.2, 1.4, 3.2, 0, 0.7, 0);
-    box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 1.8, 0.8, 0.8, 0, 1.9, 0);
-    box(forge, mat('anvil', 0x2a2e36, 0.35, 0.95), 0.9, 0.6, 1.5, 0, 2.3, 0);
-    box(forge, mat('forge_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 3.4), 2.2, 0.6, 1.8, 0, 1.6, -2.8, 0, 0, 0, false);
-    glowSprite(forge, 0xff8a3a, 11, 0, 3, -2.2, 0.85);
+    const anvilM = markPlain(mat('anvil', 0x2a2e36, 0.35, 0.95));
+    box(forge, anvilM, 1.8, 0.8, 0.8, 0, 1.9, 0);
+    box(forge, anvilM, 0.9, 0.6, 1.5, 0, 2.3, 0);
+    box(forge, markPlain(mat('forge_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4)), 2.2, 0.6, 1.8, 0, 1.6, -2.8, 0, 0, 0, false);
+    glowSprite(forge, 0xff8a3a, 2.6, 0, 1.9, -2.8, 0.55);
 
     // Banner poles.
     for (const [px, pz] of [[-20, -10], [20, -10], [-22, 18], [22, 18]] as [number, number][]) {
       cyl(g, beamM, 0.16, 0.2, 9, px, 5.1, pz, 6);
-      box(g, mat('banner', c.id === 0 ? 0x1e3a6a : c.ground.mid), 0.8, 1.5, 2.6, px, 6.9, pz + 1.2);
+      box(g, markPlain(mat('banner', c.id === 0 ? 0x1e3a6a : c.ground.mid)), 0.8, 1.5, 2.6, px, 6.9, pz + 1.2);
       box(g, goldM, 1.1, 0.2, 2.9, px, 8.0, pz + 1.2);
-      glowSprite(g, glowCol, 3.4, px, 9.4, pz + 1.2, 0.45);
+      glowSprite(g, glowCol, 1.6, px, 9.4, pz + 1.2, 0.4);
     }
 
     // Merged props: crates, barrels and fences in matching weathered wood (one draw call).
@@ -1198,12 +1204,13 @@ export class World {
     for (let i = 0; i < defs.length; i++) {
       const d = defs[i];
       const ng = new THREE.Group(); ng.position.set(d.x, 0.62, d.z); g.add(ng);
-      const robe = mat('npc_' + d.type, 0x3a4a5e, 0.8, 0.1);
+      ng.userData.decor = true;
+      const robe = markPlain(mat('npc_' + d.type, 0x3a4a5e, 0.8, 0.1));
       cyl(ng, robe, 0.34, 0.46, 1.35, 0, 0.9, 0, 8);
-      sphere(ng, mat('npc_skin', 0xe8b894, 0.6, 0), 0.2, 0, 1.82, 0, 1, 1.08, 1);
-      cyl(ng, mat('npc_trim', d.color, 0.5, 0.3, 0x000000, 0), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
-      sphere(ng, mat('npc_trim2', d.color, 0.4, 0.3, d.color, 0.4), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
-      glowSprite(ng, d.color, 4.2, 0, 2.5, 0, 0.55);
+      sphere(ng, markPlain(mat('npc_skin', 0xe8b894, 0.6, 0)), 0.2, 0, 1.82, 0, 1, 1.08, 1);
+      cyl(ng, markPlain(mat('npc_trim', d.color, 0.5, 0.3, 0x000000, 0)), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
+      sphere(ng, markPlain(mat('npc_trim2', d.color, 0.4, 0.3, d.color, 0.4)), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
+      glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
       ng.rotation.y = Math.atan2(-d.x, -d.z);
       this.npcs.push({ id: `${t.id}_${d.type}`, name: `${d.title} ${d.name}`, type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng });
     }
@@ -1211,7 +1218,7 @@ export class World {
     if (this.ownedTownId === t.id) {
       const gh = new THREE.Group(); gh.position.set(-25, TOWN_FLOOR_Y - 0.2, -3); gh.rotation.y = 1.2; g.add(gh);
       box(gh, wallM, 11, 6, 8, 0, 3.2, 0); box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); box(gh, beamM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); box(gh, goldM, 11.4, 0.5, 8.4, 0, 6.25, 0);
-      glowSprite(gh, 0xffd58a, 7, 0, 3.4, 5, 0.6);
+      for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 0.95, glowHex);
     }
   }
 

@@ -4,7 +4,8 @@ import type { TownDef } from '../../shared/types';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
-import { useSurface } from '../core/worldTex';
+import { markPlain, useSurface } from '../core/worldTex';
+import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, type BuildMats } from './buildings';
 import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
 
@@ -85,26 +86,27 @@ function bannerTextSprite(text: string, color: string): THREE.Sprite {
 
 export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: CitadelCtx): void {
   const H = ctx.helpers; const S = CITADEL_STYLES[c.id] ?? CITADEL_STYLES[0];
-  const wallM = H.mat('cit_wall_' + c.id, S.wall, 0.86, 0.04);
-  const stoneM = H.mat('cit_stone_' + c.id, S.stone, 0.9, 0.06);
-  const roofM = H.mat('cit_roof_' + c.id, S.roof, 0.68, 0.14);
-  const trimM = H.mat('cit_trim_' + c.id, S.trim, 0.3, 0.9, 0x2a1a00, 0.2);
-  const glowM = H.mat('cit_glow_' + c.id, S.glow, 0.4, 0.1, S.glow, 2.6);
-  const bannerM = H.mat('cit_banner_' + c.id, S.banner, 0.8, 0.05, S.banner, 0.18);
-  const winM = H.mat('cit_win_' + c.id, S.glow, 0.4, 0.0, S.glow, 2.4);
-  const darkM = H.mat('cit_dark_' + c.id, 0x1a1c22, 0.8, 0.2);
-  // CC0 PBR surfaces on the citadel stone, roof and timber.
-  useSurface(wallM, 'wall', 1.8, 0.9); useSurface(stoneM, 'cliff', 1.2, 0.9); useSurface(roofM, 'roof', 2.4, 0.95);
+  // Curtain wall, towers and gate: textured stone, roof and timber. Trim, cloth, glass and iron stay colour-only.
+  const wallM = surfaceMat(H, 'cit_wall_' + c.id, S.wall, 0.86, 0.04, 'wall', 1.8, 0.9);
+  const stoneM = surfaceMat(H, 'cit_stone_' + c.id, S.stone, 0.9, 0.06, 'cliff', 1.6, 0.9);
+  const roofM = surfaceMat(H, 'cit_roof_' + c.id, S.roof, 0.68, 0.14, 'roof', 2.4, 0.95);
+  const beamM = surfaceMat(H, 'cit_beam', 0x4a3424, 0.86, 0.04, 'wood', 2.2, 0.85);
+  const trimM = markPlain(H.mat('cit_trim_' + c.id, S.trim, 0.3, 0.9, 0x2a1a00, 0.2));
+  const glowM = markPlain(H.mat('cit_glow_' + c.id, S.glow, 0.4, 0.1, S.glow, 2.2));
+  const bannerM = markPlain(H.mat('cit_banner_' + c.id, S.banner, 0.8, 0.05, S.banner, 0.18));
+  const glassM = markPlain(H.mat('cit_glass_' + c.id, 0x2c2118, 0.35, 0.1, S.glow, 0.6));
+  const ironM = markPlain(H.mat('cit_iron', 0x1c1e24, 0.55, 0.72));
+  const fireM = markPlain(H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4));
+  const darkM = markPlain(H.mat('cit_dark_' + c.id, 0x1a1c22, 0.8, 0.2));
+  // Textured house set for the service buildings around the plaza (stone walls, slate roof, timber frame and door).
+  const houseMats: BuildMats = makeBuildingMats(H, 'cit_h_' + c.id, { wall: S.wall, stone: S.stone, roof: S.roof, glassGlow: S.glow, gold: S.trim });
+  void beamM;
   // Floor materials: the plaza top is one 100 m disc, so it needs its own high repeat to show paving stones.
   const plazaM = H.mat('cit_plaza_' + c.id, S.stone, 0.9, 0.06); useSurface(plazaM, 'wall', 24, 0.9);
   const inlayM = H.mat('cit_inlay_' + c.id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15); useSurface(inlayM, 'cliff', 9, 0.8);
   // Merged wooden props near the plaza edge: crates, barrels and fences (one draw call), turned away from the NPC ring.
   const propM = H.mat('cit_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propM, 'wood', 1.6, 0.85);
   const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y), propM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
-  const lamp = (parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.7): void => {
-    const s = H.glowSprite(parent, color, scale, x, y, z, opacity);
-    ctx.lamps?.push(s);
-  };
 
   // Raised stone plaza with a ring inlay. The slab top is exactly CITADEL_FLOOR_Y, the height the player ground function uses.
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
@@ -128,8 +130,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       H.cyl(g, stoneM, 3.4, 4.4, tall, x, tall * 0.5, z, 10);
       H.cyl(g, wallM, 4.4, 4.4, 1.4, x, tall, z, 10);
       for (let k = 0; k < 6; k++) { const a2 = k / 6 * Math.PI * 2; H.box(g, stoneM, 1.0, 1.6, 1.0, x + Math.cos(a2) * 3.7, tall + 1.3, z + Math.sin(a2) * 3.7, 0, 0, 0, false); }
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(4.4, 9, 10), i % 2 ? roofM : trimM); cap.position.set(x, tall + 5.6, z); cap.castShadow = true; g.add(cap);
-      lamp(g, S.glow, 12, x, tall + 2.0, z, 0.65);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(4.4, 9, 10), roofM); cap.position.set(x, tall + 5.6, z); cap.castShadow = true; g.add(cap);
+      addLantern(g, H, x, tall + 2.7, z + 4.3, 1.4, S.glow);
     }
   }
   // Inner skyline: a ring of tall slender towers behind the houses so the citadel reads as a real city silhouette from afar.
@@ -139,8 +141,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     const r = 58 + (i % 2) * 6; const x = Math.cos(a) * r, z = Math.sin(a) * r;
     const th = 26 + (i % 3) * 7;
     H.cyl(g, stoneM, 2.6, 3.6, th, x, th * 0.5 + 1, z, 9);
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(3.6, 12 + (i % 2) * 4, 8), i % 2 ? roofM : trimM); spike.position.set(x, th + 7 + (i % 2) * 2, z); spike.castShadow = true; g.add(spike);
-    lamp(g, S.glow, 9, x, th - 2, z + 0.6, 0.5);
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(3.6, 12 + (i % 2) * 4, 8), roofM); spike.position.set(x, th + 7 + (i % 2) * 2, z); spike.castShadow = true; g.add(spike);
+    addLantern(g, H, x, th - 1.0, z + 3.0, 1.2, S.glow);
   }
 
   // Grand gate on the south side: twin towers, arch, portcullis, banners, braziers and guardian statues.
@@ -159,22 +161,21 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.box(gate, wallM, 7, 15, 7.4, sx * 11, 9, 0.4);
     H.box(gate, trimM, 9.6, 0.8, 9.6, sx * 11, 20.2, 0);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(6.4, 8, 8), roofM); cap.position.set(sx * 11, 24.6, 0); cap.castShadow = true; gate.add(cap);
-    H.glowSprite(gate, S.glow, 16, sx * 11, 27, 0, 0.6);
     H.box(gate, bannerM, 0.35, 9, 3.0, sx * 6.4, 13, 4.4, 0, 0, 0, false);
     H.box(gate, trimM, 0.45, 0.6, 3.4, sx * 6.4, 17.8, 4.4, 0, 0, 0, false);
-    H.box(gate, winM, 1.4, 2.4, 0.3, sx * 11, 12, 4.8, 0, 0, 0, false);
+    H.box(gate, beamM, 1.72, 2.72, 0.22, sx * 11, 12, 4.78, 0, 0, 0, false);
+    H.box(gate, glassM, 1.4, 2.4, 0.16, sx * 11, 12, 4.88, 0, 0, 0, false);
+    addLantern(gate, H, sx * 11, 21.3, 5.4, 1.5, S.glow);
   }
   H.box(gate, stoneM, 24, 4.5, 6, 0, 16.2, 0);
   H.box(gate, trimM, 25, 0.8, 6.6, 0, 18.7, 0);
-  H.box(gate, glowM, 12, 0.7, 0.5, 0, 13.6, 3.2, 0, 0, 0, false);
+  H.box(gate, trimM, 12, 0.7, 0.5, 0, 13.6, 3.2, 0, 0, 0, false);
   for (let i = -4; i <= 4; i++) H.box(gate, darkM, 0.55, 13.4, 0.55, i * 1.35, 7.2, 1.8, 0, 0, 0, false);
   for (const sx of [-1, 1]) {
     // Gate braziers.
     // Gate floor at this spot follows the landing top.
     const gateFloorLocal = worldHeight(t.x + sx * 4.2, t.z + 50 + 5.4) - t.y - CITADEL_FLOOR_Y;
-    H.cyl(gate, darkM, 0.5, 0.8, 2.4, sx * 4.2, 1.2 + gateFloorLocal, 5.4, 8);
-    H.cyl(gate, glowM, 1.0, 0.6, 0.9, sx * 4.2, 2.8 + gateFloorLocal, 5.4, 8, 0, 0, 0, false);
-    lamp(gate, S.glow, 13, sx * 4.2, 3.6 + gateFloorLocal, 5.4, 0.85);
+    addBrazier(gate, H, sx * 4.2, gateFloorLocal, 5.4, 1.5, 0xffb060);
     // Guardian statues facing the road, standing on the gate landing.
     const st = new THREE.Group(); st.position.set(sx * 17.5, worldHeight(t.x + sx * 17.5, t.z + 50 + 5.5) - t.y - CITADEL_FLOOR_Y, 5.5); st.rotation.y = Math.PI + sx * 0.25; gate.add(st);
     H.box(st, stoneM, 3.6, 2.6, 3.6, 0, 1.3, 0);
@@ -184,7 +185,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.cyl(st, trimM, 0.75, 1.0, 0.55, 0, 8.75, 0, 8);
     H.box(st, trimM, 2.6, 3.2, 0.4, sx * 1.4, 5.8, 0.6, 0, 0, sx * 0.15);
     H.cyl(st, trimM, 0.14, 0.18, 8.5, -sx * 2.2, 6.2, 0.3, 6);
-    H.box(st, glowM, 0.8, 1.0, 0.2, -sx * 2.2, 10.7, 0.3, 0, 0, 0, false);
+    H.box(st, glassM, 0.8, 1.0, 0.2, -sx * 2.2, 10.7, 0.3, 0, 0, 0, false);
   }
 
   // Central monument (unique per continent).
@@ -201,14 +202,11 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.box(g, bannerM, 0.14, 5.2, 2.4, x, 8.2, z + 1.3, 0, 0, 0, false);
     H.box(g, trimM, 0.2, 0.35, 2.7, x, 10.9, z + 1.3, 0, 0, 0, false);
     H.sphere(g, trimM, 0.28, x, 11.9, z, 1, 1.2, 1, false);
-    H.glowSprite(g, S.glow, 5, x, 9.2, z + 1.3, 0.45);
   }
   for (let i = 0; i < 8; i++) {
     const a = i / 8 * Math.PI * 2 + Math.PI / 8;
     const r = 24; const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    H.cyl(g, darkM, 0.42, 0.85, 1.9, x, 1.45, z, 8);
-    H.cyl(g, glowM, 0.95, 0.55, 0.8, x, 3.0, z, 8, 0, 0, 0, false);
-    lamp(g, S.glow, 10, x, 3.8, z, 0.8);
+    addBrazier(g, H, x, CITADEL_FLOOR_Y, z, 1.4, 0xffb060);
   }
   // Inner statue pairs on the main avenue.
   for (const sx of [-1, 1]) {
@@ -218,7 +216,6 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.sphere(st, wallM, 0.7, 0, 6.9, 0, 1, 1.1, 1);
     H.cyl(st, trimM, 0.62, 0.85, 0.5, 0, 7.4, 0, 8);
     H.box(st, trimM, 1.9, 2.6, 0.35, sx * 1.0, 4.8, 0.5, 0, 0, sx * 0.15);
-    H.glowSprite(st, S.glow, 7, 0, 7.6, 0, 0.4);
   }
 
   // Service buildings around the plaza (radius 41), skipping the south avenue.
@@ -229,44 +226,26 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     const kind = kinds[i % kinds.length];
     const r = 41.5; const bx = Math.cos(a) * r, bz = Math.sin(a) * r;
     const house = new THREE.Group(); house.position.set(bx, 0.55, bz); house.rotation.y = -a - Math.PI / 2; g.add(house);
-    const w = kind === 'house' ? 12 : 15, d = 10, h = kind === 'house' ? 6 : 7.5;
-    H.box(house, stoneM, w + 1.4, 1.4, d + 1.4, 0, 0.7, 0);
-    H.box(house, wallM, w, h, d, 0, 1.4 + h / 2, 0);
-    H.box(house, trimM, w + 0.4, 0.5, d + 0.4, 0, 1.4 + h, 0, 0, 0, 0, false);
-    for (const sx of [-1, 1]) H.box(house, darkM, 0.55, h, 0.55, sx * (w / 2 - 0.1), 1.4 + h / 2, d / 2 + 0.15, 0, 0, 0, false);
-    const top = 1.4 + h;
-    if (S.roofKind === 'gable') {
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1, 1, 4), roofM); roof.scale.set(w * 0.82, 5, d * 0.82); roof.position.y = top + 2.5; roof.rotation.y = Math.PI / 4; roof.castShadow = true; house.add(roof);
-    } else if (S.roofKind === 'dome') {
-      H.sphere(house, roofM, w * 0.36, 0, top, 0, 1, 0.72, 1);
-      H.cyl(house, trimM, 0.18, 0.28, 2.4, 0, top + w * 0.27 + 1.0, 0, 6);
-    } else if (S.roofKind === 'spire') {
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(w * 0.48, 11, 6), roofM); roof.position.y = top + 5.5; roof.castShadow = true; house.add(roof);
-      H.cyl(house, trimM, w * 0.5, w * 0.5, 0.5, 0, top + 0.25, 0, 6);
-      H.glowSprite(house, S.glow, 8, 0, top + 12, 0, 0.5);
-    } else {
-      H.box(house, wallM, w * 0.5, 3.2, d * 0.5, 0, top + 1.6, 0);
-      H.sphere(house, roofM, w * 0.2, 0, top + 3.2, 0, 1, 0.8, 1);
-      H.box(house, trimM, w + 0.6, 0.6, 1.0, 0, top + 0.5, d / 2 + 0.2, 0, 0, 0, false);
-      for (let k = -2; k <= 2; k++) H.box(house, trimM, 0.6, 1.2, 0.6, k * (w / 4.5), top + 0.9, d / 2 + 0.2, 0, 0, 0, false);
-    }
-    // Door + lit windows + glow.
-    H.box(house, darkM, 2.0, 3.0, 0.3, 0, 2.9, d / 2 + 0.05, 0, 0, 0, false);
-    H.box(house, winM, 1.2, 1.7, 0.2, w / 2 - 2.4, 1.4 + h * 0.62, d / 2 + 0.04, 0, 0, 0, false);
-    H.box(house, winM, 1.2, 1.7, 0.2, -w / 2 + 2.4, 1.4 + h * 0.62, d / 2 + 0.04, 0, 0, 0, false);
-    lamp(house, S.glow, 6.5, 0, 3.6, d / 2 + 0.9, 0.5);
-    lamp(house, 0xffc878, 5.0, w / 2 - 2.4, 1.4 + h * 0.62, d / 2 + 0.7, 0.6);
+    const w = kind === 'house' ? 12 : 15, d = 10, h = kind === 'house' ? 6.2 : 7.5;
+    // Real medieval house: stone plinth and ground storey, timber-framed upper storey, recessed door and windows,
+    // slate gable roof (or the biome roof shape) and two small iron lanterns beside the door.
+    buildHouse(house, H, houseMats, { w, d, h, roofKind: S.roofKind, special: kind === 'house' ? 'house' : kind, lanternScale: 1.05, lanternColor: 0xffc878 });
+    const eave = 1.4 + h;
     if (kind === 'forge') {
-      H.box(house, stoneM, 4, 7.5, 3.2, w / 2 + 1.6, 4.0, -1.2);
-      H.box(house, H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 3.2), 1.8, 1.6, 0.3, w / 2 + 1.6, 3.4, 0.45, 0, 0, 0, false);
-      H.glowSprite(house, 0xff8a3a, 11, w / 2 + 1.6, 5.6, 1.2, 0.8);
+      const cx = w / 2 + 1.7;
+      H.box(house, houseMats.stone, 3.0, eave + 2.6, 3.0, cx, (eave + 2.6) / 2, -1.4);
+      H.box(house, houseMats.stone, 3.5, 0.5, 3.5, cx, eave + 2.8, -1.4);
+      H.box(house, ironM, 1.9, 1.9, 0.2, cx, 3.0, 0.16, 0, 0, 0, false);
+      H.box(house, fireM, 1.5, 1.5, 0.16, cx, 3.0, 0.26, 0, 0, 0, false);
+      H.glowSprite(house, 0xff8a3a, 2.6, cx, 3.1, 0.8, 0.55);
+
     } else if (kind === 'bank') {
-      H.box(house, trimM, w + 0.6, 0.5, d + 0.6, 0, top - 0.3, 0, 0, 0, 0, false);
-      for (let k = -2; k <= 2; k++) { H.cyl(house, stoneM, 0.55, 0.65, 5.6, k * 3.2, 4.4, d / 2 + 1.6, 10); H.box(house, trimM, 1.5, 0.4, 1.5, k * 3.2, 7.4, d / 2 + 1.6); }
-      H.box(house, trimM, 13.4, 0.7, 1.5, 0, 7.9, d / 2 + 1.6);
+
+      for (let k = -2; k <= 2; k++) { H.cyl(house, houseMats.stone, 0.42, 0.52, 5.0, k * 3.0, 2.5, d / 2 + 2.0, 10); H.box(house, trimM, 1.3, 0.34, 1.3, k * 3.0, 5.25, d / 2 + 2.0, 0, 0, 0, false); }
+      H.box(house, houseMats.timber, 13.4, 0.6, 1.5, 0, 5.7, d / 2 + 2.0);
     } else if (kind === 'guild') {
-      H.box(house, trimM, 2.2, 0.5, 0.3, 0, top + 1.6, d / 2 + 0.6, 0, 0, 0.6, false);
-      H.box(house, trimM, 2.2, 0.5, 0.3, 0, top + 1.6, d / 2 + 0.6, 0, 0, -0.6, false);
+      H.box(house, trimM, 2.0, 0.45, 0.28, 0, 4.9, d / 2 + 0.5, 0, 0, 0.6, false);
+      H.box(house, trimM, 2.0, 0.45, 0.28, 0, 4.9, d / 2 + 0.5, 0, 0, -0.6, false);
     }
   }
 
@@ -274,7 +253,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   if (ctx.ownedTownId === t.id) {
     const gh = new THREE.Group(); gh.position.set(-30, CITADEL_FLOOR_Y - 0.2, -18); gh.rotation.y = 0.7; g.add(gh);
     H.box(gh, wallM, 11, 6, 8, 0, 3.2, 0); H.box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); H.box(gh, darkM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); H.box(gh, trimM, 11.4, 0.5, 8.4, 0, 6.25, 0);
-    H.glowSprite(gh, S.glow, 8, 0, 3.4, 5, 0.6);
+    for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 1.1, S.glow);
   }
 
   // Every service NPC lives inside the citadel walls.
@@ -300,11 +279,12 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.sphere(ng, H.mat('npc_skin', 0xe8b894, 0.6, 0), 0.2, 0, 1.82, 0, 1, 1.08, 1);
     H.cyl(ng, H.mat('npc_trim_' + d.color, d.color, 0.5, 0.3, 0x000000, 0), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
     H.sphere(ng, H.mat('npc_gem_' + d.color, d.color, 0.4, 0.3, d.color, 0.4), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
-    H.glowSprite(ng, d.color, 4.6, 0, 2.5, 0, 0.6);
+    ng.userData.decor = true;
+    H.glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
     // Small prop per role so each service is readable at a glance.
     if (d.type === 'mailbox') { H.box(ng, H.mat('mailbox_red', 0xb83a2a, 0.6, 0.3), 1.0, 1.4, 0.9, 0.9, 2.0, 0.2); H.box(ng, trimM, 1.1, 0.25, 1.0, 0.9, 2.8, 0.2, 0, 0, 0, false); }
     else if (d.type === 'equipment') { H.cyl(ng, trimM, 0.7, 0.8, 0.35, 0.95, 2.2, 0.1, 10, Math.PI / 2); }
-    else if (d.type === 'stones') { H.sphere(ng, glowM, 0.42, 0.95, 2.1, 0.1, 1, 1.2, 1, false); H.glowSprite(ng, S.glow, 5, 0.95, 2.2, 0.1, 0.7); }
+    else if (d.type === 'stones') { H.sphere(ng, glowM, 0.42, 0.95, 2.1, 0.1, 1, 1.2, 1, false); H.glowSprite(ng, S.glow, 1.8, 0.95, 2.2, 0.1, 0.6); }
     else if (d.type === 'quest') { H.cyl(ng, H.mat('quest_scroll', 0xf0e0b8, 0.8, 0.0), 0.18, 0.18, 1.4, -0.9, 1.8, 0.1, 8, 0, 0, 0.3); }
     else if (d.type === 'arena') { H.cyl(ng, trimM, 0.1, 0.14, 3.2, -0.9, 2.0, 0.1, 6); H.box(ng, trimM, 1.2, 0.8, 0.2, -0.9, 3.7, 0.1, 0, 0, 0, false); }
     else if (d.type === 'daily') { H.cyl(ng, trimM, 0.16, 0.2, 2.6, -0.9, 1.9, 0.1, 8); H.box(ng, H.mat('daily_board', 0xf0e0b8, 0.8, 0.0), 1.2, 1.0, 0.14, -0.9, 3.5, 0.1, 0, 0, 0, false); }
@@ -315,7 +295,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Owning guild: banner and name shown on the citadel (title only; the guild gets no other city control).
   if (ctx.owner) {
-    const og = new THREE.Group(); og.position.set(0, 0.8, -30); g.add(og);
+    const og = new THREE.Group(); og.position.set(0, 0.8, -30); og.userData.decor = true; g.add(og);
     const gm = H.mat('cit_owner_banner_' + S.banner, S.banner, 0.7, 0.1, S.banner, 0.3);
     for (const sx of [-1, 1]) {
       H.cyl(og, trimM, 0.18, 0.24, 11, sx * 4.2, 5.5, 0, 6);
@@ -325,7 +305,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     H.box(og, trimM, 8.6, 0.5, 0.5, 0, 10.2, 0, 0, 0, 0, false);
     H.box(og, trimM, 8.6, 0.5, 0.5, 0, 4.6, 0, 0, 0, 0, false);
     H.box(og, glowM, 2.2, 2.2, 0.2, 0, 7.4, 0.2, Math.PI / 4, 0, 0, false);
-    H.glowSprite(og, S.glow, 9, 0, 7.6, 1.2, 0.5);
+    H.glowSprite(og, S.glow, 3.5, 0, 7.6, 1.2, 0.4);
     const sp = bannerTextSprite(ctx.owner.guildName.slice(0, 22), '#ffe6a8'); sp.position.set(0, 12.6, 0.3); og.add(sp);
     const sp2 = bannerTextSprite(`Owns this citadel · ${ctx.owner.tax}% shop tax`, '#cfe6ff'); sp2.position.set(0, 2.6, 0.3); sp2.scale.set(13, 2.0, 1); og.add(sp2);
   }
@@ -333,13 +313,13 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   // Holiday decorations: lantern ring and a centrepiece, coloured by the active event.
   if (ctx.event) {
     const pal = ctx.event.palette?.length ? ctx.event.palette : [0xff5a7a, 0x8fd8ff, 0xffd27a];
-    const eg = new THREE.Group(); g.add(eg);
+    const eg = new THREE.Group(); eg.userData.decor = true; g.add(eg);
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2; const r = 35; const col = pal[i % pal.length];
       const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
       H.cyl(eg, H.mat('hol_pole', 0x2a2a32, 0.8, 0.2), 0.14, 0.2, 6.2, lx, 3.6, lz, 6);
       H.sphere(eg, H.mat('hol_lantern_' + col, col, 0.5, 0.2, col, 1.6), 0.55, lx, 7.0, lz, 1, 1.25, 1);
-      H.glowSprite(eg, col, 7, lx, 7.0, lz, 0.6);
+      H.glowSprite(eg, col, 2.0, lx, 7.0, lz, 0.5);
     }
     // Event-specific topiary / centrepiece just north of the monument.
     const ex = 0, ez = -18, c1 = pal[0], c2 = pal[pal.length - 1];
@@ -350,37 +330,37 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       for (let k = 0; k < 3; k++) { const cone = new THREE.Mesh(new THREE.ConeGeometry(4.2 - k * 1.0, 4.0, 10), H.mat('hol_pine_' + k, 0x2e6a4a, 0.8, 0.05)); cone.position.set(ex, 4.2 + k * 2.6, ez); cone.castShadow = true; eg.add(cone); }
       for (let k = 0; k < 6; k++) { const a = k * 1.05; H.sphere(eg, k % 2 ? matA : matB, 0.34, ex + Math.cos(a) * (2.6 - k * 0.28), 3.6 + k * 1.05, ez + Math.sin(a) * (2.6 - k * 0.28), 1, 1, 1); }
       H.box(eg, H.mat('hol_star', 0xffe27a, 0.3, 0.8, 0xffc23a, 1.8), 1.1, 1.1, 0.25, ex, 12.6, ez, 0, 0, Math.PI / 4, false);
-      H.glowSprite(eg, 0xffe27a, 12, ex, 12.6, ez, 0.7);
+      H.glowSprite(eg, 0xffe27a, 3.0, ex, 12.6, ez, 0.5);
     } else if (ctx.event.id === 'halloween') {
       for (let k = 0; k < 4; k++) {
         const a = k * 1.57 + 0.4; const px = ex + Math.cos(a) * 4.2, pz = ez + Math.sin(a) * 4.2, sz = 0.8 + (k % 2) * 0.3;
         H.sphere(eg, H.mat('hol_pumpkin_' + k, 0xff7a22, 0.6, 0.1, 0xff5a10, 0.6), sz, px, 1.1 + sz * 0.4, pz, 1, 0.8, 1);
         H.cyl(eg, H.mat('hol_stem', 0x3a5a2a, 0.9, 0.05), 0.14, 0.2, 0.5, px, 1.2 + sz * 1.3, pz, 6);
-        H.glowSprite(eg, 0xff9a3a, 6, px, 1.3 + sz, pz, 0.6);
+        H.glowSprite(eg, 0xff9a3a, 1.8, px, 1.3 + sz, pz, 0.5);
       }
       H.cyl(eg, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex - 4, 3.9, ez - 3, 8);
       H.cyl(eg, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex + 4, 3.9, ez - 3, 8);
-      H.sphere(eg, matA, 0.6, ex, 8.0, ez - 3, 1, 0.9, 1); H.glowSprite(eg, c1, 10, ex, 8.0, ez - 3, 0.7);
+      H.sphere(eg, matA, 0.6, ex, 8.0, ez - 3, 1, 0.9, 1); H.glowSprite(eg, c1, 2.4, ex, 8.0, ez - 3, 0.5);
     } else if (ctx.event.id === 'valentine') {
       for (let k = 0; k < 3; k++) {
         const a = k * 2.1 + 0.5; const px = ex + Math.cos(a) * 5, pz = ez + Math.sin(a) * 5;
         H.sphere(eg, matA, 1.5, px - 0.7, 2.2 + k, pz, 1, 1, 0.8); H.sphere(eg, matA, 1.5, px + 0.7, 2.2 + k, pz, 1, 1, 0.8);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.6, 12), matA); cone.rotation.z = Math.PI; cone.position.set(px, 0.9 + k, pz); eg.add(cone);
-        H.glowSprite(eg, c1, 9, px, 2.2 + k, pz, 0.6);
+        H.glowSprite(eg, c1, 2.2, px, 2.2 + k, pz, 0.5);
       }
     } else if (ctx.event.id === 'summer' || ctx.event.id === 'spring' || ctx.event.id === 'midyear') {
       for (let k = 0; k < 5; k++) {
         const a = k * 1.26; const px = ex + Math.cos(a) * 4.6, pz = ez + Math.sin(a) * 4.6;
         H.cyl(eg, H.mat('hol_stemg', 0x3a7a3a, 0.8, 0.05), 0.16, 0.22, 3.2, px, 2.4, pz, 6);
         H.sphere(eg, H.mat('hol_flower_' + (k % 2 ? c1 : c2), k % 2 ? c1 : c2, 0.5, 0.2, k % 2 ? c1 : c2, 0.6), 0.95, px, 4.2, pz, 1, 0.7, 1);
-        H.glowSprite(eg, k % 2 ? c1 : c2, 7, px, 4.2, pz, 0.55);
+        H.glowSprite(eg, k % 2 ? c1 : c2, 2.0, px, 4.2, pz, 0.5);
       }
       H.cyl(eg, H.mat('hol_fountain', 0xbcd2e6, 0.6, 0.2), 3.6, 0.4, 0.9, ex, 1.0, ez, 14);
       H.cyl(eg, H.mat('hol_water', 0x6fd8ff, 0.2, 0.1, 0x2a9aff, 0.8), 2.9, 2.9, 0.35, ex, 1.55, ez, 14);
-      H.glowSprite(eg, 0x8fe0ff, 10, ex, 2.2, ez, 0.6);
+      H.glowSprite(eg, 0x8fe0ff, 2.2, ex, 2.2, ez, 0.5);
     } else {
       H.cyl(eg, trimM, 0.5, 0.6, 6, ex, 3.6, ez, 8);
-      H.sphere(eg, matA, 1.4, ex, 7.4, ez, 1, 1, 1); H.glowSprite(eg, c1, 14, ex, 7.4, ez, 0.8);
+      H.sphere(eg, matA, 1.4, ex, 7.4, ez, 1, 1, 1); H.glowSprite(eg, c1, 3.0, ex, 7.4, ez, 0.55);
       H.sphere(eg, matB, 0.9, ex - 2.2, 6.4, ez + 0.5, 1, 1, 1); H.sphere(eg, matB, 0.9, ex + 2.2, 6.4, ez - 0.5, 1, 1, 1);
     }
   }
