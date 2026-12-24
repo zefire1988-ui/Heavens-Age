@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { getTextures } from './textures';
 import { getProcTextures, onHeroMaps, FACE } from './heroTex';
-import { JOB_LINES } from '../../shared/constants';
+import { classLookFor } from '../entities/classLook';
 
 export interface ArmorMats {
   /** One vertex-coloured PBR plate material for all armour metals (gold, bronze, dark steel) so a body part is one draw. */
@@ -67,8 +67,10 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   if (cached) return cached;
   const tex = getTextures();
   const proc = getProcTextures();
-  const line = JOB_LINES.find((l) => l.id === lineId);
-  const c = fashion ? fashion.colors : (line ? line.colors : ADVENTURER);
+  // Class palette: each class (line x tier) has its own colours from the class look (line colours shifted per tier).
+  // A fashion item overrides the colours. Textures and maps are shared by every class.
+  const look = classLookFor(lineId, tier);
+  const c = fashion ? fashion.colors : look.colors;
   const t = Math.max(0, Math.min(2, tier));
   const boost = fashion ? 0.3 + fashion.glowStrength * 0.4 : 1 + t * 0.1;
 
@@ -113,7 +115,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   });
 
   const fur = new THREE.MeshStandardMaterial({ color: 0x9aa2b2, roughness: 0.95, metalness: 0.0, normalMap: proc.leatherNormal, normalScale: new THREE.Vector2(1.8, 1.8) });
-  const gem = new THREE.MeshPhysicalMaterial({ color: c.gem, roughness: 0.08, metalness: 0.2, emissive: c.gem, emissiveIntensity: 2.5 + t * 0.35 + (fashion ? fashion.glowStrength * 0.5 : 0), envMapIntensity: 1.8, clearcoat: 1.0, clearcoatRoughness: 0.05, ior: 1.8 });
+  const gem = new THREE.MeshPhysicalMaterial({ color: c.gem, roughness: 0.08, metalness: 0.2, emissive: c.gem, emissiveIntensity: 2.8 + t * 0.25 + (fashion ? fashion.glowStrength * 0.5 : 0), envMapIntensity: 1.8, clearcoat: 1.0, clearcoatRoughness: 0.05, ior: 1.8 });
   const blade = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(c.primary).lerp(new THREE.Color(0xb9c2cc), 0.45), metalness: 1.0, roughness: 0.3, envMapIntensity: 1.3,
     emissive: c.glow, emissiveIntensity: 0.22 + t * 0.1,
@@ -125,19 +127,20 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   // Skin scatter shared state. The cheap wrap + back-light model runs on every preset; the rig scales it down on low.
   const sss = { value: 1 };
   // Hair: dark-rooted scalp under-layer (strand tile), plus alpha strand cards and a strand shell for the layered locks.
+  const hairHex = look.colors.hair ?? 0xaab4c6;
   const hair = new THREE.MeshPhysicalMaterial({
-    color: 0xaab4c6, map: proc.hairTile, roughness: 0.62, metalness: 0.0, emissive: 0x141c2e, emissiveIntensity: 0.12,
+    color: new THREE.Color(hairHex).multiplyScalar(0.9), map: proc.hairTile, roughness: 0.62, metalness: 0.0, emissive: 0x141c2e, emissiveIntensity: 0.12,
     normalMap: proc.hairNormal, normalScale: new THREE.Vector2(1.2, 1.2),
     sheen: 0.55, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.5
   });
   const hairCard = new THREE.MeshPhysicalMaterial({
-    color: 0xc6cedc, map: proc.hair, alphaTest: 0.32, transparent: false, side: THREE.DoubleSide, roughness: 0.46, metalness: 0.0,
+    color: new THREE.Color(hairHex).lerp(new THREE.Color(0xffffff), 0.2), map: proc.hair, alphaTest: 0.32, transparent: false, side: THREE.DoubleSide, roughness: 0.46, metalness: 0.0,
     normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.9, 0.9),
     emissive: 0x1c263c, emissiveIntensity: 0.2, sheen: 0.55, sheenRoughness: 0.3, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.5
   });
   // Alpha strand shell just above the scalp under-layer: adds strand break-up and depth between the cards.
   const hairShell = new THREE.MeshPhysicalMaterial({
-    color: 0xb4bdcc, map: proc.hair, alphaTest: 0.26, transparent: false, side: THREE.DoubleSide, roughness: 0.52, metalness: 0.0,
+    color: new THREE.Color(hairHex).lerp(new THREE.Color(0xffffff), 0.08), map: proc.hair, alphaTest: 0.26, transparent: false, side: THREE.DoubleSide, roughness: 0.52, metalness: 0.0,
     normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.7, 0.7),
     emissive: 0x161f34, emissiveIntensity: 0.16, sheen: 0.55, sheenRoughness: 0.34, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.45
   });

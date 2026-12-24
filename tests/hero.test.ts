@@ -36,7 +36,8 @@ import {
 import { QUALITY_PRESETS } from '../shared/constants';
 
 const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
-const hero = (detail: 'high' | 'medium' | 'low' = 'high', line: string | null = 'mercenary', tier = 1): HeroRig => new HeroRig(line, tier, null, { detail });
+// Tier index is 0-based: tier 0 on the mercenary line is the Mercenary class (the default hero).
+const hero = (detail: 'high' | 'medium' | 'low' = 'high', line: string | null = 'mercenary', tier = 0): HeroRig => new HeroRig(line, tier, null, { detail });
 
 test('hero budget: triangles and draws per preset, with a lower-detail copy for distance', () => {
   const high = hero('high'), medium = hero('medium'), low = hero('low');
@@ -157,7 +158,7 @@ test('weapon sockets: sword in the right hand, no shield by default, shield in t
     assert.equal(r.weapon.parent, r.sockets.handR, `${line ?? 'adventurer'}: weapon in the right hand`);
   }
   // The shield mesh and its red gem stay in the code: the greatsword line can equip it as an item.
-  const armed = new HeroRig('mercenary', 1, null, { detail: 'high', shield: true });
+  const armed = new HeroRig('mercenary', 0, null, { detail: 'high', shield: true });
   assert.ok(armed.shield, 'shield can be equipped');
   assert.equal(armed.shield!.parent, armed.sockets.handL, 'equipped shield sits in the left hand socket');
   assert.ok(armed.gemGlow.length > rig.gemGlow.length, 'equipped shield adds its gem glow sprite');
@@ -570,7 +571,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     }
     // 5. Equipped shield: the grip bar sits in the left fist, the dome faces out to the left, and the shield hits neither
     //    the legs nor the blade. (Kept in the code for a later item.)
-    const arm = new HeroRig('mercenary', 1, null, { detail: d, shield: true });
+    const arm = new HeroRig('mercenary', 0, null, { detail: d, shield: true });
     arm.update(0.016, 0.4, IDLE2); arm.root.updateMatrixWorld(true);
     const bar = new THREE.Vector3(0, 0, -0.215).applyMatrix4(arm.shield!.matrixWorld);
     const pL = HAND_FRAME.L.pole.clone().applyMatrix4(arm.foreL.matrixWorld);
@@ -595,7 +596,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
   assert.ok(stats.low.tris < stats.medium.tris && stats.medium.tris < stats.high.tris, 'triangles rise per preset');
   // 7. The showcase stage builds the default hero (no shield option passed).
   const stage = readFileSync(new URL('../src/core/showcase.ts', import.meta.url), 'utf8');
-  assert.ok(/new HeroRig\('mercenary', 1, null, \{ detail: detailOf\(this\.quality\) \}\)/.test(stage), 'showcase builds the default hero');
+  assert.ok(/new HeroRig\('mercenary', 0, null, \{ detail: detailOf\(this\.quality\) \}\)/.test(stage), 'showcase builds the default hero');
   assert.ok(!/shield\s*:/.test(stage), 'showcase never asks for a shield');
 });
 

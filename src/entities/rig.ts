@@ -13,6 +13,7 @@ import { getArmorMats, type ArmorMats } from '../core/materials';
 import { FACE, FACE_UV, handUV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
+import { classLookFor, type ClassLook, type WeaponKind } from './classLook';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
 export const HERO_DETAILS: readonly HeroDetail[] = ['low', 'medium', 'high'];
@@ -561,9 +562,8 @@ let bladeGeo: THREE.ExtrudeGeometry | null = null;
 
 // Split cloak: shoulders narrow at the top, two long tails with a V notch at the hem and baked drape folds.
 const capeCache = new Map<string, THREE.BufferGeometry>();
-function makeCapeGeo(sw: number, sh: number): THREE.BufferGeometry {
-  const key = `${sw}_${sh}`; const hit = capeCache.get(key); if (hit) return hit;
-  const H = 1.18, W = 0.74;
+function makeCapeGeo(sw: number, sh: number, H = 1.18, W = 0.74): THREE.BufferGeometry {
+  const key = `${sw}_${sh}_${H}_${W}`; const hit = capeCache.get(key); if (hit) return hit;
   const g = new THREE.PlaneGeometry(W, H, sw, sh);
   g.translate(0, -H / 2, 0);
   const p = g.attributes.position;
@@ -617,6 +617,448 @@ function tabardGeo(): THREE.BufferGeometry {
   _tabardGeo = tg; return tg;
 }
 
+// ================================================================ CLASS KITS
+// Each of the 15 classes reuses the one body rig and swaps a few parts: pauldrons, mantle, headgear, halo, robe/sleeve/cloth,
+// cape length and the weapon. All pieces merge into the existing material bins (no new materials, no new textures).
+interface KitCtx { m: ArmorMats; pal: Pal; trim: boolean; rivet: (bin: Bin, x: number, y: number, z: number, r?: number) => void }
+
+/** One side's pauldron for the slim, spiked and winged kits (the large kit is the house layered pauldron). */
+function kitPauldron(t: Bin, look: ClassLook, sx: number, c: KitCtx): void {
+  const px = sx * 0.35, py = 0.63;
+  if (look.pauldron === 'slim') {
+    t.k(sph(12, 10), px + sx * 0.015, py - 0.02, 0, 0, 0, 0, 0.125, 0.12, 0.125);
+    t.g(sph(18, 12), px + sx * 0.045, py + 0.045, 0, 0.08, 0, sx * -0.3, 0.13, 0.105, 0.155);
+    t.b(rbox(0.1, 0.07, 0.26, 0.024), px + sx * 0.15, py - 0.065, 0, 0, 0, sx * -0.5);
+    t.b(tor(0.125, 0.011, 18, 6), px + sx * 0.1, py - 0.02, 0, 0.08, 0, sx * -0.38, 1, 0.8, 1.15);
+    if (c.trim) t.add(octGeo, c.m.gem, px + sx * 0.11, py + 0.03, 0.15, 0, 0, 0, 0.022, 0.026, 0.02);
+  } else if (look.pauldron === 'spiked') {
+    t.k(sph(14, 10), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.14, 0.13, 0.13);
+    t.g(sph(20, 14), px + sx * 0.065, py + 0.06, 0, 0.08, 0, sx * -0.34, 0.14, 0.115, 0.165);
+    t.b(rbox(0.12, 0.08, 0.28, 0.028), px + sx * 0.2, py - 0.085, 0, 0, 0, sx * -0.52);
+    for (let i = 0; i < 3; i++) t.b(cone(0.042, 0.3 - i * 0.05, 7), px + sx * (0.06 + i * 0.085), py + 0.25 - i * 0.045, -0.03 + i * 0.035, -0.1 + i * 0.12, 0, sx * -(0.28 + i * 0.16));
+    t.g(rbox(0.032, 0.17, 0.2, 0.012), px + sx * 0.085, py + 0.19, 0, 0, 0, sx * -0.34);
+    if (c.trim) t.add(octGeo, c.m.gem, px + sx * 0.15, py + 0.05, 0.16, 0, 0, 0, 0.026, 0.03, 0.022);
+  } else if (look.pauldron === 'winged') {
+    t.k(sph(14, 10), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.13, 0.12, 0.125);
+    t.g(sph(20, 14), px + sx * 0.06, py + 0.06, 0, 0.08, 0, sx * -0.32, 0.135, 0.11, 0.16);
+    t.b(tor(0.135, 0.012, 20, 6), px + sx * 0.11, py - 0.03, 0, 0.08, 0, sx * -0.42, 1, 0.8, 1.15);
+    for (let i = 0; i < 3; i++) t.g(rbox(0.036, 0.32 - i * 0.05, 0.07, 0.016), px + sx * (0.14 + i * 0.07), py + 0.2 - i * 0.035, -0.03 - i * 0.04, -0.16 + i * 0.1, 0, sx * -(0.75 + i * 0.14));
+    t.b(cone(0.035, 0.18, 6), px + sx * 0.07, py + 0.2, 0.02, 0, 0, sx * -0.25);
+  }
+}
+
+/** Collar, leaf or cowl mantle for the classes that do not wear the fur + cloth half-mantle. */
+function kitMantle(t: Bin, look: ClassLook, c: KitCtx): void {
+  const m = c.m;
+  if (look.mantle === 'collar') {
+    // Tall flared collar behind the neck.
+    t.add(cyl(0.2, 0.15, 0.32, 16, true), m.cloth, 0, 0.86, -0.06, -0.2, 0, 0, 1, 1, 0.7);
+    t.g(tor(0.2, 0.013, 18, 6), 0, 1.005, -0.088, Math.PI / 2 - 0.2, 0, 0, 1, 0.7, 1);
+    t.b(tor(0.155, 0.013, 18, 6), 0, 0.715, -0.022, Math.PI / 2 - 0.2, 0, 0, 1, 0.76, 1);
+  } else if (look.mantle === 'leaf') {
+    t.add(makeMantleGeo(), m.cloth, 0, 0.6, -0.012);
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 4; i++) t.g(rbox(0.075, 0.02, 0.22, 0.01), sx * (0.15 + i * 0.075), 0.69 - i * 0.03, 0.03 - i * 0.045, 0.2, sx * (0.5 + i * 0.2), sx * -0.72 - i * 0.16);
+      t.b(tor(0.15, 0.011, 16, 6), sx * 0.2, 0.675, -0.01, Math.PI / 2, 0, 0, 1, 0.8, 0.9);
+      t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.192, 0.2, 0, Math.PI / 4);
+    }
+  } else if (look.mantle === 'hood') {
+    // Shoulder cowl of the hooded archer.
+    t.add(tor(0.2, 0.05, 24, 8), m.cloth, 0, 0.7, -0.03, Math.PI / 2 + 0.06, 0, 0.02, 1.25, 0.75, 1.0);
+    t.b(tor(0.228, 0.012, 24, 6), 0, 0.652, -0.02, Math.PI / 2 + 0.06, 0, 0.02, 1.2, 0.7, 0.95);
+  }
+}
+
+/** Open-front cloth hood around the head, built in torso space (head centre is torso y 0.9 + 0.07). */
+function kitHood(t: Bin, m: ArmorMats, trim: boolean): void {
+  // Opening faces +Z (the face): the gap is centred on phi = PI/2.
+  const g = new THREE.SphereGeometry(1, 16, 11, Math.PI * 0.86, Math.PI * 1.28, 0, Math.PI * 0.66);
+  t.add(g, m.cloth, 0, 0.985, -0.02, 0.06, 0, 0, 0.178, 0.215, 0.19);
+  t.add(cone(0.085, 0.3, 8), m.cloth, 0, 1.03, -0.2, 0.95, 0, 0);
+  t.add(cyl(0.17, 0.24, 0.2, 14, true), m.cloth, 0, 0.82, -0.02, 0, 0, 0, 1, 1, 0.9);
+  if (trim) t.b(tor(0.155, 0.011, 20, 6), 0, 0.935, 0.155, 0.42, 0, 0, 1, 1, 1);
+}
+
+/** Crown, tiara or antlers, in head space (the skull in head space sits at y 0.07 with radii 0.104 / 0.147 / 0.137). */
+function kitHeadgear(hc: Bin, look: ClassLook, c: KitCtx): void {
+  const m = c.m;
+  if (look.head === 'crown') {
+    hc.g(tor(0.128, 0.015, 22, 6), 0, 0.186, 0, Math.PI / 2, 0, 0);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2; const h = 0.15 + 0.07 * Math.max(0, Math.cos(a));
+      hc.g(cone(0.032, h, 6), Math.sin(a) * 0.126, 0.19 + h * 0.5, Math.cos(a) * 0.124, 0.12 * Math.cos(a), 0, -0.12 * Math.sin(a));
+    }
+    hc.b(tor(0.131, 0.007, 22, 5), 0, 0.175, 0, Math.PI / 2, 0, 0);
+    hc.add(octGeo, m.gem, 0, 0.19, 0.132, 0, 0, 0, 0.022, 0.028, 0.016);
+  } else if (look.head === 'tiara') {
+    hc.g(tor(0.126, 0.008, 22, 6), 0, 0.178, -0.005, Math.PI / 2, 0, 0);
+    hc.g(cone(0.032, 0.15, 6), 0, 0.245, 0.1, 0.2, 0, 0);
+    for (const sx of [-1, 1]) hc.g(cone(0.022, 0.09, 6), sx * 0.062, 0.212, 0.084, 0.15, 0, sx * -0.3);
+    hc.add(octGeo, m.gem, 0, 0.182, 0.124, 0, 0, 0, 0.022, 0.027, 0.016);
+  } else if (look.head === 'antlers') {
+    for (const sx of [-1, 1]) {
+      const bx = sx * 0.075, by = 0.19, bz = -0.01;
+      hc.b(cone(0.03, 0.24, 6), bx + sx * 0.05, by + 0.1, bz, 0, 0, sx * -0.5);
+      hc.b(cone(0.024, 0.2, 6), bx + sx * 0.12, by + 0.24, bz - 0.02, -0.2, 0, sx * -0.3);
+      hc.b(cone(0.02, 0.16, 6), bx + sx * 0.02, by + 0.27, bz, 0, 0, sx * 0.1);
+      hc.b(cone(0.018, 0.14, 6), bx + sx * 0.12, by + 0.2, bz + 0.05, 0.5, 0, sx * -0.9);
+      hc.b(cone(0.016, 0.12, 6), bx + sx * 0.17, by + 0.33, bz - 0.03, -0.2, 0, sx * -0.15);
+      hc.g(tor(0.035, 0.012, 10, 5), bx + sx * 0.02, by + 0.02, bz, 0, 0, sx * -0.5);
+    }
+  }
+}
+
+/** Class halo: one emissive mesh in head space, framing the head from behind (or floating flat above it). */
+function kitHalo(head: THREE.Object3D, look: ClassLook, c: KitCtx): THREE.Object3D | null {
+  if (look.halo === 'none') return null;
+  const hb = new Bin(c.pal, null);
+  const mat = c.m.emblem;
+  const add = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): void => { hb.add(g, mat, x, y, z, rx, ry, rz, sx, sy, sz); };
+  const ringV = (): void => { add(tor(0.36, 0.017, 30, 6), 0, 0.24, -0.2); };
+  const ringF = (r: number, y: number): void => { add(tor(r, 0.02, 28, 6), 0, y, -0.05, Math.PI / 2, 0, 0); };
+  switch (look.halo) {
+    case 'ring':
+      ringF(0.33, 0.5);
+      break;
+    case 'blades':
+      ringV();
+      for (let i = 0; i < 7; i++) { const a = Math.PI * (0.1 + 0.8 * i / 6); add(cone(0.05, 0.28, 6), Math.cos(a) * 0.44, 0.24 + Math.sin(a) * 0.44, -0.2, 0, 0, a - Math.PI / 2); }
+      break;
+    case 'sun':
+      ringV(); add(tor(0.19, 0.012, 24, 5), 0, 0.24, -0.2);
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; add(cone(0.04, i % 2 ? 0.14 : 0.2, 5), Math.cos(a) * 0.46, 0.24 + Math.sin(a) * 0.46, -0.2, 0, 0, a - Math.PI / 2); }
+      break;
+    case 'flame':
+      ringF(0.3, 0.46);
+      for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; add(cone(0.05, 0.22, 6), Math.sin(a) * 0.3, 0.57, -0.05 + Math.cos(a) * 0.3, Math.cos(a) * 0.3, 0, -Math.sin(a) * 0.3); }
+      break;
+    case 'storm':
+      ringV();
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; for (let k = 0; k < 3; k++) { const R = 0.42 + k * 0.11, off = (k % 2 ? 1 : -1) * 0.09; add(rbox(0.03, 0.14, 0.022, 0.007), Math.cos(a + off) * R, 0.24 + Math.sin(a + off) * R, -0.2, 0, 0, a + off + Math.PI / 2 + (k % 2 ? -0.5 : 0.5)); } }
+      break;
+    case 'feather':
+      ringV();
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; add(rbox(0.06, 0.24, 0.016, 0.008), Math.cos(a) * 0.46, 0.24 + Math.sin(a) * 0.46, -0.2, 0, 0, a - Math.PI / 2 + (i % 2 ? 0.28 : -0.28)); }
+      break;
+    case 'leaf':
+      ringV();
+      for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; add(rbox(0.095, i % 4 === 0 ? 0.28 : 0.22, 0.02, 0.012), Math.cos(a) * 0.47, 0.24 + Math.sin(a) * 0.47, -0.2, 0, 0, a - Math.PI / 2); }
+      break;
+    case 'wings':
+      add(tor(0.3, 0.016, 28, 6), 0, 0.24, -0.22);
+      for (const sx of [-1, 1]) for (let i = 0; i < 4; i++) add(rbox(0.06, 0.32 + i * 0.05, 0.018, 0.008), sx * (0.4 + i * 0.085), 0.3 + i * 0.075, -0.2, 0, 0, sx * (0.42 - i * 0.2));
+      add(cone(0.05, 0.22, 6), 0, 0.62, -0.2);
+      break;
+    case 'moon': {
+      const arc = new THREE.TorusGeometry(0.36, 0.045, 8, 22, Math.PI * 1.22);
+      add(arc, 0, 0.24, -0.2, 0, 0, -0.35);
+      add(octGeo, 0.2, 0.1, -0.17, 0, 0, 0, 0.06, 0.075, 0.06);
+      break;
+    }
+    case 'orbs':
+      ringF(0.3, 0.5);
+      add(octGeo, 0, 0.68, -0.04, 0, 0.5, 0, 0.055, 0.075, 0.055);
+      add(octGeo, -0.21, 0.6, -0.06, 0, 0.3, 0, 0.04, 0.055, 0.04);
+      add(octGeo, 0.21, 0.6, -0.06, 0, 0.8, 0, 0.04, 0.055, 0.04);
+      break;
+    case 'fangs':
+      ringV();
+      for (let i = 0; i < 5; i++) { const a = Math.PI * (0.08 + 0.84 * i / 4); add(cone(0.042, 0.26, 6), Math.cos(a) * 0.45, 0.24 + Math.sin(a) * 0.45, -0.2, 0, 0, a - Math.PI / 2); }
+      break;
+    case 'stars':
+      ringV(); add(tor(0.27, 0.011, 26, 5), 0, 0.24, -0.2, 0, 0.95, 0);
+      add(octGeo, 0, 0.24, -0.2, 0, 0, 0, 0.075, 0.095, 0.075);
+      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; add(octGeo, Math.cos(a) * 0.36, 0.24 + Math.sin(a) * 0.36, -0.2, 0, 0.4, 0, 0.04, 0.055, 0.04); }
+      break;
+  }
+  const grp = new THREE.Group(); grp.name = 'halo';
+  hb.build(grp, false);
+  head.add(grp);
+  return grp;
+}
+
+// Sovereign blade (Master Swordsman): long straight double-edged blade with a clipped centre point (our own shape).
+let sunBladeGeo: THREE.ExtrudeGeometry | null = null;
+function makeSunBladeGeo(): THREE.ExtrudeGeometry {
+  if (sunBladeGeo) return sunBladeGeo;
+  const sh = new THREE.Shape();
+  sh.moveTo(-0.1, 0); sh.lineTo(0.1, 0); sh.lineTo(0.086, 1.9); sh.lineTo(0, 2.34); sh.lineTo(-0.086, 1.9);
+  sh.closePath();
+  const g = new THREE.ExtrudeGeometry(sh, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.022, bevelSize: 0.018, bevelSegments: 2 });
+  g.translate(0, 0, -0.02); g.computeVertexNormals();
+  sunBladeGeo = g;
+  return g;
+}
+
+/** One huge signature weapon per class, built into the weapon bin. Grip along +Y, blade/shaft head toward +Y. */
+function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, addGemGlow: (parent: THREE.Object3D, x: number, y: number, z: number, size: number) => void, wgroup: THREE.Group): void {
+  const trim = c.trim;
+  const torArc = (r: number, t: number, seg: number, tube: number, arc: number, rz = 0): THREE.TorusGeometry => { const g = new THREE.TorusGeometry(r, t, tube, seg, arc); g.rotateZ(rz); return g; };
+  switch (kind) {
+    case 'vow': {
+      // Sunward Vow greatsword: wrapped grip, gem pommel, ring crossguard with two short quillons, single-edged rune blade.
+      if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(16, 12), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
+      wb.b(tor(0.05, 0.012, 18, 8), 0, -0.125, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
+      if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
+      wb.g(tor(0.155, 0.03, 24, 8), 0, 0.33, 0);
+      wb.b(tor(0.155, 0.012, 24, 6), 0, 0.33, 0.028);
+      for (const sx of [-1, 1]) {
+        wb.g(rbox(0.07, 0.06, 0.08, 0.022), sx * 0.155, 0.31, 0, 0, 0, sx * 0.5);
+        wb.b(cone(0.032, 0.13, 8), sx * 0.22, 0.22, 0, 0, 0, sx * 0.25 + Math.PI);
+        wb.b(sph(8, 6), sx * 0.095, 0.33, 0.036, 0, 0, 0, 0.014);
+      }
+      wb.g(rbox(0.12, 0.075, 0.085, 0.024), 0, 0.245, 0);
+      wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, 0.245, 0.046, 0, 0, Math.PI / 4);
+      if (!bladeGeo) bladeGeo = makeBladeGeo();
+      wb.add(bladeGeo, m.blade, 0.03, 0.26, 0);
+      wb.add(rbox(0.018, 1.22, 0.064, 0.008), m.bladeCore, 0.04, 0.98, 0);
+      wb.g(rbox(0.1, 0.09, 0.076, 0.02), 0.025, 0.33, 0);
+      break;
+    }
+    case 'twin': {
+      // Twin Fang blades: one grip, crossed guard, a long fang and a shorter off-hand fang.
+      if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(14, 10), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
+      wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
+      if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
+      wb.g(rbox(0.56, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, 0.62);
+      wb.g(rbox(0.56, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, -0.62);
+      wb.b(sph(10, 8), 0, 0.31, 0, 0, 0, 0, 0.09, 0.09, 0.078);
+      for (const sx of [-1, 1]) { wb.b(cone(0.03, 0.12, 7), sx * 0.25, 0.45, 0, 0, 0, sx * -0.4); wb.b(cone(0.03, 0.12, 7), sx * 0.25, 0.17, 0, 0, 0, sx * 0.4); }
+      if (!bladeGeo) bladeGeo = makeBladeGeo();
+      wb.add(bladeGeo, m.blade, -0.075, 0.32, 0, 0, 0, 0.05, 0.95, 0.95, 0.95);
+      wb.add(rbox(0.018, 1.1, 0.06, 0.008), m.bladeCore, -0.06, 1.02, 0.0);
+      wb.addM(bladeGeo, m.blade, new THREE.Matrix4().compose(new THREE.Vector3(0.085, 0.32, 0.012), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.17)), new THREE.Vector3(0.8, 0.64, 0.8)));
+      wb.addM(rbox(0.018, 0.72, 0.055, 0.008), m.bladeCore, new THREE.Matrix4().compose(new THREE.Vector3(0.1, 0.86, 0.03), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -0.17)), new THREE.Vector3(1, 1, 1)));
+      break;
+    }
+    case 'sunblade': {
+      // Sovereign Sunblade: tall straight blade, sun-disc guard with twelve rays and two swept wing quillons.
+      if (trim) wb.add(cyl(0.032, 0.036, 0.44, 14), m.leather, 0, 0.08, 0); else wb.k(cyl(0.032, 0.036, 0.44, 14), 0, 0.08, 0);
+      for (let i = 0; i < 6; i++) wb.b(tor(0.034, 0.0055, 12, 5), 0, -0.08 + i * 0.062, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(16, 12), 0, -0.17, 0, 0, 0, 0, 0.062, 0.066, 0.062);
+      wb.b(tor(0.054, 0.012, 18, 8), 0, -0.17, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.gem, 0, -0.173, 0.056, 0, 0, 0, 0.03, 0.036, 0.026);
+      if (trim) addGemGlow(wgroup, 0, -0.173, 0.078, 0.22);
+      wb.g(tor(0.205, 0.034, 26, 8), 0, 0.39, 0);
+      wb.b(tor(0.205, 0.013, 26, 6), 0, 0.39, 0.03);
+      wb.g(cyl(0.17, 0.17, 0.05, 22), 0, 0.39, 0, Math.PI / 2, 0, 0);
+      wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, 0.39, 0.032, 0, 0, Math.PI / 4);
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; wb.g(cone(0.034, i % 2 ? 0.13 : 0.2, 6), Math.cos(a) * 0.275, 0.39 + Math.sin(a) * 0.275, 0, 0, 0, a - Math.PI / 2); }
+      for (const sx of [-1, 1]) {
+        wb.g(rbox(0.06, 0.32, 0.07, 0.022), sx * 0.26, 0.55, 0, 0, 0, sx * -0.45);
+        wb.b(cone(0.034, 0.16, 7), sx * 0.36, 0.72, 0, 0, 0, sx * -0.45);
+        wb.g(rbox(0.05, 0.22, 0.06, 0.02), sx * 0.25, 0.21, 0, 0, 0, sx * 0.6);
+      }
+      wb.add(makeSunBladeGeo(), m.blade, 0, 0.36, 0);
+      wb.add(rbox(0.026, 1.5, 0.062, 0.008), m.bladeCore, 0, 1.22, 0);
+      break;
+    }
+    case 'crook': {
+      // Ember Crook: dark staff, crescent hook cradling a big ember gem.
+      const len = 1.9, top = len * 0.3 + len / 2;
+      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.3, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
+      wb.b(tor(0.062, 0.016, 16, 6), 0, top - 0.05, 0, Math.PI / 2, 0, 0);
+      wb.g(torArc(0.2, 0.034, 22, 8, Math.PI * 1.35, -Math.PI * 0.3), 0, top + 0.16, 0);
+      wb.g(cone(0.04, 0.16, 7), 0.16, top + 0.4, 0, 0, 0, -0.5);
+      wb.add(octGeo, m.gem, 0, top + 0.14, 0.02, 0, 0, 0, 0.12, 0.16, 0.12);
+      wb.add(sph(10, 8), m.bladeCore, 0, top + 0.14, 0.02, 0, 0, 0, 0.05);
+      if (trim) addGemGlow(wgroup, 0, top + 0.14, 0.16, 0.46);
+      break;
+    }
+    case 'fork': {
+      // Stormfork polearm: long shaft, crossbar, long centre blade and two swept side prongs.
+      const len = 2.0, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.012, 16, 6), 0, -0.1 + i * 0.36, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.44, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.16, 7), 0, -0.58, 0, Math.PI, 0, 0);
+      wb.g(rbox(0.34, 0.075, 0.09, 0.022), 0, top + 0.03, 0);
+      wb.add(octGeo, m.gem, 0, top + 0.03, 0.058, 0, 0, 0, 0.05, 0.06, 0.04);
+      if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.1, 0.3);
+      for (const sx of [-1, 1]) {
+        wb.add(rbox(0.055, 0.36, 0.05, 0.02), m.blade, sx * 0.24, top + 0.34, 0, 0, 0, sx * -0.32);
+        wb.b(cone(0.036, 0.18, 7), sx * 0.31, top + 0.57, 0, 0, 0, sx * -0.32);
+        wb.g(rbox(0.07, 0.05, 0.07, 0.02), sx * 0.16, top + 0.03, 0);
+      }
+      wb.add(rbox(0.085, 0.72, 0.055, 0.022), m.blade, 0, top + 0.42, 0);
+      wb.add(cone(0.06, 0.26, 6), m.blade, 0, top + 0.9, 0);
+      wb.add(rbox(0.02, 0.64, 0.062, 0.006), m.bladeCore, 0, top + 0.44, 0);
+      break;
+    }
+    case 'sunstaff': {
+      // Sun-bloom staff: tall staff, golden sun disc with ten leaf rays.
+      const len = 2.1, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * 0.3, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.34, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.15, 7), 0, -0.48, 0, Math.PI, 0, 0);
+      wb.g(tor(0.21, 0.035, 24, 8), 0, top + 0.24, 0);
+      wb.g(sph(16, 12), 0, top + 0.24, 0, 0, 0, 0, 0.115);
+      wb.b(tor(0.1, 0.016, 16, 6), 0, top + 0.24, 0.03);
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; wb.g(rbox(0.065, i % 2 ? 0.17 : 0.22, 0.03, 0.012), Math.cos(a) * 0.36, top + 0.24 + Math.sin(a) * 0.36, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, top + 0.24, 0.1, 0, 0, 0, 0.07, 0.085, 0.055);
+      if (trim) addGemGlow(wgroup, 0, top + 0.24, 0.16, 0.44);
+      break;
+    }
+    case 'longbow': {
+      // Bronze longbow (the house bow shape).
+      const arc = Math.PI * 1.15, R = 0.72, cx = -0.55;
+      wb.g(torArc(R, 0.045, 30, 8, arc, -arc / 2), cx, 0, 0);
+      for (let i = 0; i < 5; i++) { const a = -arc / 2 + (i + 1) * arc / 6; wb.b(tor(0.05, 0.012, 14, 6), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, a); }
+      wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, cx, 0, 0);
+      wb.add(sph(12, 8), m.gem, cx, 0, 0.04, 0, 0, 0, 0.055);
+      addGemGlow(wgroup, cx, 0, 0.08, 0.24);
+      const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
+      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      break;
+    }
+    case 'eaglebow': {
+      // Eagle-wing bow: heavier recurve, feathered limb fins and bladed tips.
+      const arc = Math.PI * 1.05, R = 0.86, cx = -0.62;
+      wb.g(torArc(R, 0.042, 28, 8, arc, -arc / 2), cx, 0, 0);
+      for (let i = 0; i < 5; i++) { const a = -arc / 2 + (i + 1) * arc / 6; wb.b(tor(0.05, 0.012, 14, 6), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, a); }
+      for (const sy of [-1, 1]) {
+        for (let i = 0; i < 3; i++) wb.g(rbox(0.055, 0.3 - i * 0.03, 0.03, 0.012), cx - 0.06 - i * 0.03, sy * (0.5 + i * 0.12), 0, 0, 0, sy * (0.95 + i * 0.22));
+        wb.add(cone(0.04, 0.2, 7), m.blade, cx + Math.cos(arc / 2) * R, sy * (Math.sin(arc / 2) * R + 0.06), 0, 0, 0, sy * 0.2);
+      }
+      wb.add(cyl(0.034, 0.038, 0.24, 10), m.leather, cx, 0, 0);
+      wb.add(sph(12, 8), m.gem, cx, 0, 0.042, 0, 0, 0, 0.06);
+      addGemGlow(wgroup, cx, 0, 0.085, 0.26);
+      const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
+      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX - 0.02, 0, 0);
+      break;
+    }
+    case 'grovebow': {
+      // Living-wood bow: thick branch limbs with knots, leaf blades and a glowing wooden heart.
+      const arc = Math.PI * 1.1, R = 0.82, cx = -0.6;
+      wb.b(torArc(R, 0.058, 26, 8, arc, -arc / 2), cx, 0, 0);
+      for (let i = 0; i < 4; i++) { const a = -arc / 2 + (i + 0.5) * arc / 4.6; wb.b(sph(10, 8), cx + Math.cos(a) * R, Math.sin(a) * R, 0, 0, 0, 0, 0.075); }
+      for (let i = 0; i < 6; i++) { const a = -arc / 2 + (i + 0.5) * arc / 6.4; wb.add(rbox(0.085, i % 2 ? 0.2 : 0.26, 0.03, 0.012), m.blade, cx + Math.cos(a) * (R + 0.12), Math.sin(a) * (R + 0.12), 0, 0, 0, a - Math.PI / 2); }
+      wb.g(sph(12, 10), cx, 0, 0, 0, 0, 0, 0.075, 0.1, 0.07);
+      wb.add(sph(12, 9), m.gem, cx, 0, 0.05, 0, 0, 0, 0.065);
+      addGemGlow(wgroup, cx, 0, 0.1, 0.3);
+      const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
+      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      break;
+    }
+    case 'cross': {
+      // Light-cross scepter: short staff topped by a gold sun cross with a blue gem.
+      const len = 1.5, top = len * 0.78;
+      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * (len * 0.17), 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.25, 0, 0, 0, 0, 0.075);
+      wb.add(octGeo, m.gem, 0, -0.33, 0, 0, 0, 0, 0.03, 0.04, 0.03);
+      wb.b(tor(0.062, 0.016, 16, 6), 0, top + 0.02, 0, Math.PI / 2, 0, 0);
+      wb.g(rbox(0.075, 0.56, 0.065, 0.022), 0, top + 0.34, 0);
+      wb.g(rbox(0.4, 0.075, 0.065, 0.022), 0, top + 0.38, 0);
+      wb.g(tor(0.135, 0.03, 22, 8), 0, top + 0.38, 0);
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; wb.b(cone(0.03, 0.12, 6), Math.cos(a) * 0.24, top + 0.38 + Math.sin(a) * 0.24, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, top + 0.38, 0.05, 0, 0, 0, 0.065, 0.08, 0.05);
+      if (trim) addGemGlow(wgroup, 0, top + 0.38, 0.1, 0.34);
+      break;
+    }
+    case 'glaive': {
+      // Winged glaive: tall shaft, long spear blade with two swept wing blades, blue gem at the collar.
+      const len = 2.0, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.012, 16, 6), 0, -0.1 + i * 0.36, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.44, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.16, 7), 0, -0.58, 0, Math.PI, 0, 0);
+      wb.g(tor(0.095, 0.024, 20, 8), 0, top + 0.06, 0);
+      wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, top + 0.06, 0.035, 0, 0, Math.PI / 4);
+      wb.add(octGeo, m.gem, 0, top + 0.06, 0.06, 0, 0, 0, 0.045, 0.055, 0.035);
+      if (trim) addGemGlow(wgroup, 0, top + 0.06, 0.1, 0.3);
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 2; i++) { wb.add(rbox(0.04, 0.42 - i * 0.08, 0.05, 0.02), m.blade, sx * (0.15 + i * 0.08), top + 0.26 + i * 0.04, 0, 0, 0, sx * (0.52 + i * 0.3)); wb.b(cone(0.03, 0.12, 6), sx * (0.28 + i * 0.14), top + 0.47 + i * 0.02, 0, 0, 0, sx * (0.52 + i * 0.3)); }
+      }
+      wb.add(rbox(0.09, 0.86, 0.05, 0.02), m.blade, 0, top + 0.5, 0);
+      wb.add(cone(0.065, 0.3, 6), m.blade, 0, top + 1.06, 0);
+      wb.add(rbox(0.02, 0.84, 0.058, 0.006), m.bladeCore, 0, top + 0.54, 0);
+      break;
+    }
+    case 'scythe': {
+      // Moon scythe: tall shaft, huge crescent blade with a rune arc and a counterweight spike.
+      const len = 2.2, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.012, 16, 6), 0, -0.2 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.56, 0, 0, 0, 0, 0.075);
+      wb.add(octGeo, m.gem, 0, -0.66, 0, 0, 0, 0, 0.035, 0.045, 0.03);
+      wb.g(rbox(0.3, 0.09, 0.09, 0.025), 0, top + 0.02, 0);
+      wb.b(cone(0.04, 0.2, 7), -0.24, top + 0.03, 0, 0, 0, Math.PI / 2);
+      wb.b(tor(0.06, 0.016, 16, 6), 0, top - 0.06, 0, Math.PI / 2, 0, 0);
+      const arc = Math.PI * 0.7;
+      wb.add(torArc(0.62, 0.05, 20, 6, arc, 0.362), m.blade, 0.45, top - 0.3, 0);
+      wb.add(torArc(0.62, 0.016, 16, 5, arc * 0.86, 0.362 + 0.08), m.bladeCore, 0.45, top - 0.3, 0.03);
+      wb.b(cone(0.05, 0.24, 6), 0.9, top - 0.03, 0, 0, 0, -0.85);
+      wb.add(octGeo, m.gem, 0, top + 0.02, 0.06, 0, 0, 0, 0.045, 0.055, 0.035);
+      if (trim) addGemGlow(wgroup, 0, top + 0.02, 0.1, 0.3);
+      break;
+    }
+    case 'lantern': {
+      // Soul lantern: dark staff with a ring crook and a caged violet orb.
+      const len = 1.9, top = len * 0.3 + len / 2;
+      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.3, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
+      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.06, 0, Math.PI / 2, 0, 0);
+      wb.g(tor(0.18, 0.032, 22, 8), 0, top + 0.16, 0);
+      for (const [bx, bz] of [[0.11, 0.09], [-0.11, 0.09], [0.11, -0.09], [-0.11, -0.09]]) wb.g(cyl(0.014, 0.014, 0.36, 5), bx, top + 0.16, bz);
+      wb.g(sph(10, 8), 0, top + 0.36, 0, 0, 0, 0, 0.05, 0.035, 0.05);
+      wb.add(octGeo, m.blade, 0, top + 0.16, 0, 0, 0, 0, 0.15, 0.18, 0.15);
+      wb.add(octGeo, m.gem, 0, top + 0.16, 0.03, 0, 0, 0, 0.085, 0.1, 0.07);
+      if (trim) addGemGlow(wgroup, 0, top + 0.16, 0.14, 0.5);
+      break;
+    }
+    case 'fang': {
+      // Beast-fang totem: wrapped shaft, bronze paw plate and three long curved fangs.
+      const len = 2.0, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.014, 16, 6), 0, -0.1 + i * 0.36, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.44, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.16, 7), 0, -0.58, 0, Math.PI, 0, 0);
+      wb.g(rbox(0.34, 0.13, 0.13, 0.035), 0, top + 0.03, 0);
+      wb.g(sph(10, 8), 0, top + 0.1, 0, 0, 0, 0, 0.06, 0.05, 0.06);
+      wb.add(octGeo, m.gem, 0, top + 0.03, 0.075, 0, 0, 0, 0.045, 0.055, 0.035);
+      if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.11, 0.3);
+      for (const [sx, lean, lenF] of [[0, 0, 0.78], [-1, -0.42, 0.58], [1, 0.42, 0.58]] as [number, number, number][]) {
+        wb.add(rbox(0.085, lenF * 0.62, 0.075, 0.03), m.blade, sx * 0.17, top + 0.12 + lenF * 0.26, 0, 0, 0, lean);
+        wb.add(cone(0.05, lenF * 0.52, 6), m.blade, sx * (0.17 + Math.sin(-lean) * lenF * 0.62), top + 0.16 + lenF * 0.68, 0, 0, 0, lean + 0.15 * (sx === 0 ? 1 : sx));
+        wb.add(rbox(0.022, lenF * 0.5, 0.08, 0.006), m.bladeCore, sx * 0.17, top + 0.14 + lenF * 0.28, 0, 0, 0, lean);
+      }
+      break;
+    }
+    case 'armillary': {
+      // Armillary staff: tall staff carrying three tilted star rings around a bright star.
+      const len = 2.2, top = len * 0.28 + len / 2;
+      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.2 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.56, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.16, 7), 0, -0.7, 0, Math.PI, 0, 0);
+      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.02, 0, Math.PI / 2, 0, 0);
+      const cy = top + 0.24;
+      wb.g(tor(0.25, 0.022, 26, 7), 0, cy, 0, 0.35, 0, 0);
+      wb.g(tor(0.2, 0.017, 22, 6), 0, cy, 0, 1.05, 0.9, 0);
+      wb.b(tor(0.15, 0.014, 20, 6), 0, cy, 0, 0.2, 0.5, 0.9);
+      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; wb.g(octGeo, Math.cos(a) * 0.25, cy + Math.sin(a) * 0.25 * 0.94, Math.sin(a) * 0.09, 0, 0.4, 0, 0.036, 0.05, 0.036); }
+      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0.4, 0, 0.1, 0.13, 0.1);
+      wb.add(octGeo, m.gem, 0, cy, 0, 0, 0.4, 0, 0.055, 0.07, 0.055);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.46);
+      break;
+    }
+  }
+}
+
 export interface RigAnim {
   state: 'idle' | 'walk' | 'run' | 'attack' | 'cast' | 'dead';
   move: number; // 0..1 blend weight (speed / run speed)
@@ -641,7 +1083,10 @@ export class HeroRig {
   shinR = new THREE.Group();
   cape = new THREE.Group();
   contactShadow!: THREE.Mesh;
-  halo: THREE.Mesh | null = null;
+  halo: THREE.Object3D | null = null;
+  /** Class look of this rig (line x tier): silhouette kit, colours, weapon and halo. */
+  look!: ClassLook;
+  weaponKind: WeaponKind = 'vow';
   aura = new THREE.Group();
   auraRing!: THREE.Mesh;
   auraGlow!: THREE.Sprite;
@@ -698,14 +1143,19 @@ export class HeroRig {
     const trim = this.detail !== 'low';
     const rivet = (bin: Bin, x: number, y: number, z: number, r = 0.011): void => { if (cfg.rivets) bin.b(sphereGeo(6, 4), x, y, z, 0, 0, 0, r); };
 
-    const weapon = (this.lineId ? (lineId === 'archer' ? 'bow' : lineId === 'magician' ? 'staff' : lineId === 'priest' ? 'scepter' : lineId === 'summoner' ? 'orb' : 'greatsword') : 'greatsword');
-    this.ranged = weapon !== 'greatsword';
-    // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option, so the
-    // shield can be equipped later as an item (greatsword and scepter lines).
-    const wantsShield = !!opts.shield && (weapon === 'greatsword' || weapon === 'scepter');
+    // Class look: line x tier picks the silhouette kit, colours, halo and the signature weapon.
+    const look = classLookFor(this.lineId, this.tier);
+    this.look = look;
+    this.weaponKind = look.weapon;
+    // Gameplay split stays by line: the Mercenary line swings in melee, the other four lines use the ranged attack.
+    this.ranged = !(this.lineId === null || this.lineId === 'mercenary');
+    // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option (mercenary and
+    // priest lines), so the shield can be equipped later as an item.
+    const wantsShield = !!opts.shield && look.shield;
+    const kit: KitCtx = { m, pal, trim, rivet };
     this.baseBladeEmissive = 0.42 + tier * 0.12;
     const tClamped = Math.max(0, Math.min(2, tier));
-    this.gemBase = 2.5 + tClamped * 0.35 + (fashion ? fashion.glowStrength * 0.5 : 0);
+    this.gemBase = 2.8 + tClamped * 0.25 + (fashion ? fashion.glowStrength * 0.5 : 0);
     this.root.add(this.body, this.aura);
     this.body.add(this.torso, this.legL, this.legR, this.cape);
 
@@ -789,10 +1239,21 @@ export class HeroRig {
     t.g(rbox(0.034, 0.17, 0.2, 0.016), 0, 0.83, -0.135, -0.3, 0, 0);
     t.b(rbox(0.022, 0.09, 0.16, 0.01), 0, 0.885, -0.16, -0.36, 0, 0);
     t.add(cyl(0.066, 0.086, 0.24, 18), m.skin, 0, 0.80, -0.002);
-    // Fur mantle across the shoulders (kept low so it never reads as a beard).
-    t.add(tor(0.23, 0.05, 30, 8), m.fur, 0, 0.675, -0.075, Math.PI / 2, 0, 0.04, 1.28, 0.72, 0.95);
-    t.add(tor(0.2, 0.038, 26, 7), m.fur, 0, 0.7, -0.12, Math.PI / 2, 0, -0.05, 1.3, 0.7, 0.9);
-    // Layered pauldrons: dome, second plate, three lames, crest fin with a swept tip, front gem and rivets.
+    // Class mantle: fur (Mercenary, Beastmaster), the cloth half-mantle, or the collar / leaf / cowl kit.
+    if (look.mantle === 'fur') {
+      // Fur mantle across the shoulders (kept low so it never reads as a beard).
+      t.add(tor(0.23, 0.05, 30, 8), m.fur, 0, 0.675, -0.075, Math.PI / 2, 0, 0.04, 1.28, 0.72, 0.95);
+      t.add(tor(0.2, 0.038, 26, 7), m.fur, 0, 0.7, -0.12, Math.PI / 2, 0, -0.05, 1.3, 0.7, 0.9);
+    }
+    if (look.mantle === 'fur' || look.mantle === 'cloth' || look.mantle === 'leaf') {
+      // Cloth half-mantle with baked folds pinned by two gold clasps, over the fur (merged into the torso bins).
+      t.add(makeMantleGeo(), m.cloth, 0, 0.6, -0.012);
+      for (const sx of [-1, 1]) { t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.192, 0.2, 0, Math.PI / 4); t.b(sphereGeo(6, 4), sx * 0.085, 0.555, 0.208, 0, 0, 0, 0.013); }
+      t.b(tor(0.175, 0.011, 20, 6), 0, 0.435, -0.012, Math.PI / 2 + 0.1, 0, 0, 1, 1, 0.9);
+    } else kitMantle(t, look, kit);
+    if (look.mantle === 'hood') kitHood(t, m, trim);
+    // Pauldrons: the house layered pauldron for 'large', the class kit for slim / spiked / winged, none for bare robes.
+    if (look.pauldron === 'large') {
     for (const sx of [-1, 1]) {
       const px = sx * 0.35, py = 0.63;
       t.k(sph(16, 12), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.15, 0.14, 0.14);
@@ -811,10 +1272,16 @@ export class HeroRig {
         for (let i = 0; i < 3; i++) rivet(t, px + sx * (0.13 + i * 0.06), py + 0.05 - i * 0.02, -0.155 + i * 0.01);
       }
     }
-    // Cloth half-mantle with baked folds pinned by two gold clasps, over the fur (merged into the torso bins).
-    t.add(makeMantleGeo(), m.cloth, 0, 0.6, -0.012);
-    for (const sx of [-1, 1]) { t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.192, 0.2, 0, Math.PI / 4); t.b(sphereGeo(6, 4), sx * 0.085, 0.555, 0.208, 0, 0, 0, 0.013); }
-    t.b(tor(0.175, 0.011, 20, 6), 0, 0.435, -0.012, Math.PI / 2 + 0.1, 0, 0, 1, 1, 0.9);
+    } else if (look.pauldron !== 'none') {
+      for (const sx of [-1, 1]) kitPauldron(t, look, sx, kit);
+    }
+    // Long robe skirt: an open-front cloth skirt from the waist to the ankles.
+    if (look.robe) {
+      const rg = new THREE.CylinderGeometry(0.215, 0.43, 1.16, 18, 2, true, 0.36, Math.PI * 2 - 0.72);
+      t.add(rg, m.cape, 0, -0.44, 0.005, 0, 0, 0, 1, 1, 0.86);
+      t.b(tor(0.218, 0.014, 22, 6), 0, 0.13, 0.005, Math.PI / 2, 0, 0, 1, 0.86, 1);
+      t.g(tor(0.43, 0.014, 26, 6), 0, -1.005, 0.005, Math.PI / 2, 0, 0.36, 1, 0.86, 1);
+    }
     t.build(this.torso);
     addGemGlow(this.torso, 0, 0.52, 0.262, 0.3);
 
@@ -1170,7 +1637,7 @@ export class HeroRig {
     }
 
     // Fitted gold circlet that follows the skull surface, with the diamond brow ornament and the brow gem.
-    if (trim) {
+    if (trim && look.head === 'circlet') {
       const hc = mk();
       const cs = this.detail === 'low' ? 16 : this.detail === 'medium' ? 40 : 56, ringN = 6;
       const cpos: number[] = [], cidx: number[] = [];
@@ -1201,12 +1668,12 @@ export class HeroRig {
       hc.add(octGeo, m.gem, fx, fy + 0.002, fz + 0.023, 0, 0, 0, 0.018, 0.022, 0.014);
       hc.build(headCore, false);
     }
-    if (tier >= 1) {
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.33, 0.022, 8, 36), m.emblem);
-      halo.position.set(0, 0.58, -0.08);
-      halo.rotation.x = Math.PI / 2;
-      this.head.add(halo);
-      this.halo = halo;
+    // Class halo (one emissive mesh in the class glow colour) and the class headgear (crown, tiara or antlers).
+    this.halo = kitHalo(this.head, look, kit);
+    if (trim && look.head !== 'circlet' && look.head !== 'none') {
+      const hk = mk();
+      kitHeadgear(hk, look, kit);
+      hk.build(this.head, false);
     }
 
 
@@ -1218,40 +1685,54 @@ export class HeroRig {
       const ab = mk();
       ab.k(sph(10, 8), sx * 0.015, -0.01, 0, 0, 0, 0, 0.105, 0.105, 0.105);
       ab.k(cyl(0.098, 0.08, 0.34, 10), 0, -0.21, 0, 0, 0, 0, 1, 1, 0.95);
-      // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
-      ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
-      ab.g(rbox(0.148, 0.16, 0.142, 0.04), 0, -0.22, 0.008);
-      ab.b(tor(0.094, 0.012, 18, 6), 0, -0.3, 0, Math.PI / 2, 0, 0);
-      ab.b(tor(0.104, 0.012, 18, 6), 0, -0.14, 0, Math.PI / 2, 0, 0);
-      if (cfg.rivets) for (let i = 0; i < 3; i++) ab.b(sph(8, 6), sx * (0.02 + i * 0.03), -0.16 - (i % 2) * 0.06, 0.08, 0, 0, 0, 0.011);
+      if (!look.robe) {
+        // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
+        ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
+        ab.g(rbox(0.148, 0.16, 0.142, 0.04), 0, -0.22, 0.008);
+        ab.b(tor(0.094, 0.012, 18, 6), 0, -0.3, 0, Math.PI / 2, 0, 0);
+        ab.b(tor(0.104, 0.012, 18, 6), 0, -0.14, 0, Math.PI / 2, 0, 0);
+        if (cfg.rivets) for (let i = 0; i < 3; i++) ab.b(sph(8, 6), sx * (0.02 + i * 0.03), -0.16 - (i % 2) * 0.06, 0.08, 0, 0, 0, 0.011);
+      } else {
+        // Robe sleeve: dark upper arm under a wide cloth sleeve with a bronze shoulder cord.
+        ab.add(cyl(0.105, 0.14, 0.4, 12, true), m.cape, 0, -0.22, 0);
+        ab.b(tor(0.102, 0.012, 18, 6), 0, -0.04, 0, Math.PI / 2, 0, 0);
+      }
       ab.build(arm);
 
       fore.position.set(0, -0.44, 0);
       arm.add(fore);
       const fb = mk();
-      // Couter (elbow cop) with a small wing and stud.
-      fb.g(sph(16, 12), 0, 0.005, 0.005, 0, 0, sx * 0.1, 0.097, 0.096, 0.101);
-      fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
-      fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
-      // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
       // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
       if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
-      fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
-      fb.b(tor(0.075, 0.012, 18, 6), 0, -0.305, 0, Math.PI / 2, 0, 0);
-      fb.b(tor(0.088, 0.011, 18, 6), 0, -0.045, 0, Math.PI / 2, 0, 0);
-      fb.g(rbox(0.034, 0.24, 0.03, 0.012), 0, -0.17, 0.076, 0.02, 0, 0);
-      fb.b(rbox(0.045, 0.07, 0.02, 0.008), 0, -0.17, 0.088);
-      rivet(fb, 0, -0.17, 0.1, 0.013);
-      // Gauntlet cuff: flared dark sleeve from the vambrace end to the bent wrist, with a bronze band and a gold rim.
-      const cuffTop = new THREE.Vector3(0, -0.292, 0.010), cuffBot = new THREE.Vector3(0, -0.400, 0.098);
-      const cuffAxis = cuffTop.clone().sub(cuffBot); const cuffLen = cuffAxis.length(); cuffAxis.normalize();
-      const cuffMid = cuffTop.clone().add(cuffBot).multiplyScalar(0.5);
-      const cuffRot = Math.atan2(cuffAxis.z, cuffAxis.y);
-      fb.k(cyl(0.072, 0.056, cuffLen, 14), cuffMid.x, cuffMid.y, cuffMid.z, cuffRot, 0, 0);
-      for (const [t, r, band, tube] of [[0.86, 0.071, 0, 0.010], [0.05, 0.059, 1, 0.009]] as [number, number, number, number][]) {
-        const p = cuffBot.clone().addScaledVector(cuffAxis, cuffLen * t);
-        if (band === 0) fb.b(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
-        else fb.g(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
+      if (!look.robe) {
+        fb.g(sph(16, 12), 0, 0.005, 0.005, 0, 0, sx * 0.1, 0.097, 0.096, 0.101);
+        fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
+        fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
+        // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
+        // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
+        if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
+        fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
+        fb.b(tor(0.075, 0.012, 18, 6), 0, -0.305, 0, Math.PI / 2, 0, 0);
+        fb.b(tor(0.088, 0.011, 18, 6), 0, -0.045, 0, Math.PI / 2, 0, 0);
+        fb.g(rbox(0.034, 0.24, 0.03, 0.012), 0, -0.17, 0.076, 0.02, 0, 0);
+        fb.b(rbox(0.045, 0.07, 0.02, 0.008), 0, -0.17, 0.088);
+        rivet(fb, 0, -0.17, 0.1, 0.013);
+        // Gauntlet cuff: flared dark sleeve from the vambrace end to the bent wrist, with a bronze band and a gold rim.
+        const cuffTop = new THREE.Vector3(0, -0.292, 0.010), cuffBot = new THREE.Vector3(0, -0.400, 0.098);
+        const cuffAxis = cuffTop.clone().sub(cuffBot); const cuffLen = cuffAxis.length(); cuffAxis.normalize();
+        const cuffMid = cuffTop.clone().add(cuffBot).multiplyScalar(0.5);
+        const cuffRot = Math.atan2(cuffAxis.z, cuffAxis.y);
+        fb.k(cyl(0.072, 0.056, cuffLen, 14), cuffMid.x, cuffMid.y, cuffMid.z, cuffRot, 0, 0);
+        for (const [t, r, band, tube] of [[0.86, 0.071, 0, 0.010], [0.05, 0.059, 1, 0.009]] as [number, number, number, number][]) {
+          const p = cuffBot.clone().addScaledVector(cuffAxis, cuffLen * t);
+          if (band === 0) fb.b(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
+          else fb.g(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
+        }
+      } else {
+        // Robe sleeve: wide cloth bell sleeve with a gold cuff ring and a bronze hem band.
+        fb.add(cyl(0.082, 0.15, 0.44, 12, true), m.cape, 0, -0.12, 0.02);
+        fb.g(tor(0.083, 0.012, 18, 6), 0, -0.035, 0.01, Math.PI / 2, 0, 0);
+        fb.b(tor(0.15, 0.01, 20, 6), 0, -0.33, 0.02, Math.PI / 2, 0, 0);
       }
       // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
       const hf = sx > 0 ? HAND_FRAME.R : HAND_FRAME.L;
@@ -1276,29 +1757,38 @@ export class HeroRig {
       const lb = mk();
       lb.k(sph(10, 8), 0, -0.02, 0, 0, 0, 0, 0.118, 0.118, 0.115);
       lb.k(cyl(0.118, 0.098, 0.38, 12), 0, -0.24, 0, 0, 0, 0, 1, 1, 0.95);
-      // Cuisse: shaped thigh plate, raised centre, bronze bands and rivets.
-      lb.g(sph(22, 16), sx * 0.004, -0.16, 0.05, 0.06, 0, sx * -0.03, 0.128, 0.16, 0.12);
-      lb.g(rbox(0.19, 0.2, 0.045, 0.035), 0, -0.27, 0.088, 0.08, 0, 0);
-      lb.b(rbox(0.195, 0.038, 0.05, 0.012), 0, -0.365, 0.096, 0.08, 0, 0);
-      lb.b(tor(0.106, 0.014, 18, 8), 0, -0.09, 0, Math.PI / 2, 0, 0);
-      if (cfg.rivets) { rivet(lb, sx * 0.06, -0.36, 0.125, 0.012); rivet(lb, sx * -0.06, -0.36, 0.125, 0.012); }
+      if (!look.robe) {
+        // Cuisse: shaped thigh plate, raised centre, bronze bands and rivets.
+        lb.g(sph(22, 16), sx * 0.004, -0.16, 0.05, 0.06, 0, sx * -0.03, 0.128, 0.16, 0.12);
+        lb.g(rbox(0.19, 0.2, 0.045, 0.035), 0, -0.27, 0.088, 0.08, 0, 0);
+        lb.b(rbox(0.195, 0.038, 0.05, 0.012), 0, -0.365, 0.096, 0.08, 0, 0);
+        lb.b(tor(0.106, 0.014, 18, 8), 0, -0.09, 0, Math.PI / 2, 0, 0);
+        if (cfg.rivets) { rivet(lb, sx * 0.06, -0.36, 0.125, 0.012); rivet(lb, sx * -0.06, -0.36, 0.125, 0.012); }
+      }
       lb.build(leg);
 
       shin.position.set(0, -0.5, 0);
       leg.add(shin);
       const sb = mk();
-      // Poleyn (knee cop) with side fan and stud.
-      sb.g(sph(20, 14), 0, 0.0, 0.05, 0, 0, 0, 0.104, 0.102, 0.102);
-      sb.b(rbox(0.135, 0.048, 0.045, 0.014), 0, -0.04, 0.098);
-      sb.g(cone(0.045, 0.1, 10), sx * 0.108, -0.01, 0.02, 0, 0, sx * 1.9);
-      // Greave: shaped shin plate with a centre ridge, two bronze bands and rivets.
-      sb.k(cyl(0.09, 0.07, 0.40, 12), 0, -0.26, 0);
-      sb.g(rbox(0.142, 0.38, 0.056, 0.035), 0, -0.26, 0.06);
-      sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.09, 0.064);
-      sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.43, 0.06);
-      sb.g(rbox(0.03, 0.3, 0.034, 0.012), 0, -0.26, 0.09);
-      sb.b(tor(0.076, 0.012, 18, 8), 0, -0.455, 0, Math.PI / 2, 0, 0);
-      if (cfg.rivets) { rivet(sb, 0, -0.09, 0.098, 0.012); rivet(sb, 0, -0.43, 0.094, 0.012); }
+      if (!look.robe) {
+        // Poleyn (knee cop) with side fan and stud.
+        sb.g(sph(20, 14), 0, 0.0, 0.05, 0, 0, 0, 0.104, 0.102, 0.102);
+        sb.b(rbox(0.135, 0.048, 0.045, 0.014), 0, -0.04, 0.098);
+        sb.g(cone(0.045, 0.1, 10), sx * 0.108, -0.01, 0.02, 0, 0, sx * 1.9);
+        // Greave: shaped shin plate with a centre ridge, two bronze bands and rivets.
+        sb.k(cyl(0.09, 0.07, 0.40, 12), 0, -0.26, 0);
+        sb.g(rbox(0.142, 0.38, 0.056, 0.035), 0, -0.26, 0.06);
+        sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.09, 0.064);
+        sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.43, 0.06);
+        sb.g(rbox(0.03, 0.3, 0.034, 0.012), 0, -0.26, 0.09);
+        sb.b(tor(0.076, 0.012, 18, 8), 0, -0.455, 0, Math.PI / 2, 0, 0);
+        if (cfg.rivets) { rivet(sb, 0, -0.09, 0.098, 0.012); rivet(sb, 0, -0.43, 0.094, 0.012); }
+      } else {
+        // Robe boots: dark shin under a gold ankle ring (the sabaton below stays).
+        sb.k(cyl(0.088, 0.07, 0.34, 10), 0, -0.19, 0);
+        sb.b(tor(0.08, 0.013, 18, 6), 0, -0.06, 0, Math.PI / 2, 0, 0);
+        sb.g(tor(0.076, 0.012, 18, 6), 0, -0.36, 0, Math.PI / 2, 0, 0);
+      }
       // Sabaton: heel, instep, two overlapping toe lames and a dark sole. The sole sits on y = 0 in world space.
       sb.g(rbox(0.12, 0.15, 0.15, 0.032), 0, -0.545, -0.028);
       sb.g(rbox(0.125, 0.11, 0.18, 0.032), 0, -0.566, 0.068, 0.1, 0, 0);
@@ -1313,8 +1803,9 @@ export class HeroRig {
     // ============================================================ CAPE (split cloak with folds that move)
     this.cape.position.set(0, 0.6, -0.195);
     this.torso.add(this.cape);
-    {
-      const cg = makeCapeGeo(cfg.capeW, cfg.capeH);
+    if (look.cape !== 'none') {
+      const shortCape = look.cape === 'short';
+      const cg = shortCape ? makeCapeGeo(cfg.capeW, Math.max(6, Math.round(cfg.capeH * 0.5)), 0.62, 0.68) : makeCapeGeo(cfg.capeW, cfg.capeH);
       const cm = new THREE.Mesh(cg, m.cape);
       cm.castShadow = true; cm.receiveShadow = true;
       this.cape.add(cm);
@@ -1323,7 +1814,7 @@ export class HeroRig {
       if (trim) {
         const cb = mk();
         // Bronze clasp bar across the shoulders. No separate hem bars: the tail hems are cloth only.
-        cb.b(rbox(0.8, 0.055, 0.035, 0.014), 0, -0.01, -0.03);
+        cb.b(rbox(shortCape ? 0.62 : 0.8, 0.055, 0.035, 0.014), 0, -0.01, -0.03);
         cb.build(this.cape, false);
       }
     }
@@ -1350,7 +1841,7 @@ export class HeroRig {
     // ============================================================ WEAPON SOCKETS AND WEAPONS
     // Sword socket: seated from the hand pose so the grip passes through the closed fist (melee lines); ranged lines keep their old carry.
     const handR = new THREE.Group(); handR.name = 'socket_hand_r';
-    if (this.ranged) { handR.position.set(0, -0.46, 0.055); handR.rotation.set(-1.05, 0, 0.3); }
+    if (look.grip === 'carry') { handR.position.set(0, -0.46, 0.055); handR.rotation.set(-1.05, 0, 0.3); }
     else { handR.position.copy(HAND_FRAME.R.socket); handR.rotation.copy(HAND_FRAME.R.euler); }
     this.foreR.add(handR);
     // Shield socket (used only when the shield is equipped): the grip bar on the shield back lies along the left
@@ -1369,55 +1860,7 @@ export class HeroRig {
 
     const wgroup = new THREE.Group(); wgroup.name = 'weapon';
     const wb = mk();
-    if (weapon === 'greatsword') {
-      // Sunward Vow greatsword: wrapped grip, gem pommel, ring crossguard with two short quillons, single-edged rune blade.
-      if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
-      wb.g(sph(16, 12), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
-      wb.b(tor(0.05, 0.012, 18, 8), 0, -0.125, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
-      if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
-      // Ring crossguard (the house shape): a gold ring with a bronze inner band and two short down-swept quillons.
-      wb.g(tor(0.155, 0.03, 24, 8), 0, 0.33, 0);
-      wb.b(tor(0.155, 0.012, 24, 6), 0, 0.33, 0.028);
-      for (const sx of [-1, 1]) {
-        wb.g(rbox(0.07, 0.06, 0.08, 0.022), sx * 0.155, 0.31, 0, 0, 0, sx * 0.5);
-        wb.b(cone(0.032, 0.13, 8), sx * 0.22, 0.22, 0, 0, 0, sx * 0.25 + Math.PI);
-        wb.b(sph(8, 6), sx * 0.095, 0.33, 0.036, 0, 0, 0, 0.014);
-      }
-      // Guard block, diamond collar at the blade root and the blade with a glowing rune spine.
-      wb.g(rbox(0.12, 0.075, 0.085, 0.024), 0, 0.245, 0);
-      wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, 0.245, 0.046, 0, 0, Math.PI / 4);
-      if (!bladeGeo) bladeGeo = makeBladeGeo();
-      wb.add(bladeGeo, m.blade, 0.03, 0.26, 0);
-      wb.add(rbox(0.018, 1.22, 0.064, 0.008), m.bladeCore, 0.04, 0.98, 0);
-      wb.g(rbox(0.1, 0.09, 0.076, 0.02), 0.025, 0.33, 0);
-    } else if (weapon === 'bow') {
-      const arc = Math.PI * 1.15;
-      const bowGeo = new THREE.TorusGeometry(0.72, 0.045, 8, 30, arc);
-      bowGeo.rotateZ(-arc / 2);
-      wb.g(bowGeo, -0.55, 0, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.05, 0.012, 14, 6), -0.55 + Math.cos(-arc / 2 + (i + 1) * arc / 6) * 0.72, Math.sin(-arc / 2 + (i + 1) * arc / 6) * 0.72, 0, 0, 0, -arc / 2 + (i + 1) * arc / 6);
-      wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, -0.55, 0, 0);
-      wb.add(sph(12, 8), m.gem, -0.55, 0, 0.04, 0, 0, 0, 0.055);
-      addGemGlow(wgroup, -0.55, 0, 0.08, 0.24);
-      const tipY = Math.sin(arc / 2) * 0.72, tipX = -0.55 + Math.cos(arc / 2) * 0.72;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
-    } else {
-      const isOrb = weapon === 'orb';
-      const isScepter = weapon === 'scepter';
-      const len = isScepter ? 1.5 : 2.2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * (len * 0.17), 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.25, 0, 0, 0, 0, 0.075);
-      wb.add(octGeo, m.gem, 0, -0.33, 0, 0, 0, 0, 0.03, 0.04, 0.03);
-      const top = len * 0.78;
-      wb.g(tor(0.23, 0.032, 24, 8), 0, top + 0.22, 0);
-      for (let i = 0; i < 4; i++) { const a = (i / 4) * Math.PI * 2; wb.g(cone(0.055, 0.4, 8), Math.cos(a) * 0.21, top + 0.36, Math.sin(a) * 0.21, 0.25 * Math.sin(a), 0, -0.25 * Math.cos(a)); }
-      wb.add(octGeo, m.blade, 0, top + 0.24, 0, 0, 0, 0, isOrb ? 0.25 : 0.2, isOrb ? 0.25 : 0.2, isOrb ? 0.25 : 0.2);
-      wb.add(sph(12, 8), m.bladeCore, 0, top + 0.24, 0.16, 0, 0, 0, 0.07);
-      addGemGlow(wgroup, 0, top + 0.24, 0.22, 0.42);
-    }
+    buildClassWeapon(look.weapon, wb, kit, m, addGemGlow, wgroup);
     wb.build(wgroup);
     this.weapon = wgroup;
     handR.add(wgroup);
@@ -1425,7 +1868,7 @@ export class HeroRig {
     // ============================================================ SHIELD (round, domed, rays + diamond boss gem)
     if (wantsShield) {
       const sh = new THREE.Group(); sh.name = 'shield';
-      const radius = weapon === 'scepter' ? 0.44 : 0.52;
+      const radius = look.lineId === 'priest' ? 0.44 : 0.52;
       const ss = cfg.shieldSeg, st = cfg.shieldTube;
       const sbin = mk();
       sbin.k(sph(ss, Math.max(10, Math.round(ss * 0.62))), 0, 0, -0.035, 0, 0, 0, radius * 0.95, radius * 0.95, 0.11);

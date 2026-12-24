@@ -139,7 +139,7 @@ export class HeroStage {
       } catch { /* env is optional */ }
     }, undefined, () => { /* keep lights only */ });
 
-    this.rig = new HeroRig('mercenary', 1, null, { detail: detailOf(this.quality) });
+    this.rig = new HeroRig('mercenary', 0, null, { detail: detailOf(this.quality) });
     this.rig.root.position.y = 0.0;
     this.scene.add(this.rig.root);
 
@@ -188,7 +188,7 @@ export class HeroStage {
 
   private swapHero(): void {
     const old = this.rig;
-    const next = new HeroRig('mercenary', 1, null, { detail: detailOf(this.quality) });
+    const next = new HeroRig('mercenary', 0, null, { detail: detailOf(this.quality) });
     next.root.position.copy(old.root.position);
     next.root.rotation.copy(old.root.rotation);
     next.auraRing.visible = false; next.auraGlow.visible = false;

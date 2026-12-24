@@ -273,8 +273,15 @@ function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadConten
   void t0;
 }
 
+// ?classes=1 opens the class gallery: all 15 classes as cards (colour background, class on a small stage, name and tier).
+if (new URLSearchParams(window.location.search).has('classes')) {
+  void import('./core/gallery').then((m) => {
+    const page = new m.ClassGalleryPage();
+    (window as any).__aetherfall.classes = page;
+    void page.start();
+  }).catch((e) => fatal(e));
 // ?showcase=1 opens the hero showcase stage (turn, front, back, face views with live stats) instead of the game.
-if (new URLSearchParams(window.location.search).has('showcase')) {
+} else if (new URLSearchParams(window.location.search).has('showcase')) {
   void import('./core/showcase').then((m) => {
     const page = new m.ShowcasePage();
     (window as any).__aetherfall.showcase = page;
