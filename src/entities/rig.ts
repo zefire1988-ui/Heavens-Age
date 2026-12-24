@@ -394,7 +394,25 @@ const HAND_FINGERS: { x: number; l: [number, number, number]; r: [number, number
 ];
 // Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the grip pole; the -X
 // fist is the mirror image. Every class weapon is seated from this pose, and the shield grip bar from the left one.
-export const HAND_FRAME = (() => {
+export interface HandFrame {
+  O: THREE.Vector3; ex: THREE.Vector3; ey: THREE.Vector3; ez: THREE.Vector3; A: THREE.Vector3;
+  pole: THREE.Vector3; socket: THREE.Vector3; euler: THREE.Euler; quat: THREE.Quaternion;
+}
+const mirrorFrame = (f: HandFrame): HandFrame => {
+  const mir = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(-v.x, v.y, v.z);
+  const m = new THREE.Matrix4().makeScale(-1, 1, 1);
+  const mirQ = (q: THREE.Quaternion): THREE.Quaternion => new THREE.Quaternion().setFromRotationMatrix(
+    m.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(m));
+  return { O: mir(f.O), ex: mir(f.ex), ey: mir(f.ey), ez: mir(f.ez), A: mir(f.A), pole: mir(f.pole), socket: mir(f.socket), euler: f.euler, quat: mirQ(f.quat) };
+};
+/** Turns a hand frame about the wrist point O (forearm space) by a wrist quaternion q. */
+const cockFrame = (f: HandFrame, q: THREE.Quaternion): HandFrame => {
+  const rotV = (v: THREE.Vector3): THREE.Vector3 => v.clone().applyQuaternion(q);
+  const pole = f.O.clone().add(f.pole.clone().sub(f.O).applyQuaternion(q));
+  const A = rotV(f.A);
+  return { O: f.O, ex: rotV(f.ex), ey: rotV(f.ey), ez: rotV(f.ez), A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: f.euler, quat: q.clone().multiply(f.quat) };
+};
+const baseFrame = (() => {
   const euler = new THREE.Euler(2.92, 0, 0.3);
   const A = new THREE.Vector3(0, 1, 0).applyEuler(euler);      // grip axis, toward the guard (blade down)
   const quat = new THREE.Quaternion().setFromEuler(euler);    // fist frame: +Y runs down the grip axis
@@ -403,13 +421,31 @@ export const HAND_FRAME = (() => {
   const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
   const O = new THREE.Vector3(0.01, -0.40, 0.10);
   const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
-  const mir = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(-v.x, v.y, v.z);
-  const mirQ = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeScale(-1, 1, 1)
-    .multiply(new THREE.Matrix4().makeRotationFromQuaternion(quat)).multiply(new THREE.Matrix4().makeScale(-1, 1, 1)));
-  const R = { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: euler.clone(), quat };
-  const L = { O: mir(O), ex: mir(ex), ey: mir(ey), ez: mir(ez), A: mir(A), pole: mir(pole), quat: mirQ };
-  return { R, L };
+  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler, quat } as HandFrame;
 })();
+export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: baseFrame, L: mirrorFrame(baseFrame) };
+// Blade weapons (vow, twin, sunblade): the wrist is cocked back and inward so the handle runs across the palm at an
+// angle to the forearm. The pommel then sits forward of the wrist and clears the bracer, and the blade hangs down,
+// forward and out to the weapon side, clear of the legs and the body. Staffs, polearms and bows keep the straight set.
+const BLADE_WRIST = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45, -0.2, 0.6, 'YXZ'));
+const BLADE_R = cockFrame(baseFrame, BLADE_WRIST);
+const BLADE_L = mirrorFrame(BLADE_R);
+const BLADE_KINDS: readonly WeaponKind[] = ['vow', 'twin', 'sunblade'];
+/** Hand frame for a weapon kind and arm side: the cocked blade frame for swords, the base carry frame otherwise. */
+export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame {
+  if (!BLADE_KINDS.includes(kind)) return side === 'L' ? HAND_FRAME.L : HAND_FRAME.R;
+  return side === 'L' ? BLADE_L : BLADE_R;
+}
+// Rest arm pose of the weapon arm: the sword arm rests forward and a little out, the staff and bow arm hangs straighter.
+const BLADE_REST = { ax: -0.35, az: 0.25, fx: -0.66 };
+// Sunblade: mounted higher on the handle, so the arm rests a little higher and further out to keep the long tip clear.
+const SUNBLADE_REST = { ax: -0.35, az: 0.30, fx: -0.74 };
+const RANGED_REST = { ax: -0.06, az: 0.16, fx: -0.12 };
+/** Rest arm pose of the weapon arm for a weapon kind. */
+export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
+  if (ranged) return RANGED_REST;
+  return kind === 'sunblade' ? SUNBLADE_REST : BLADE_REST;
+}
 // Ring tube along +Y with caps; UVs run round the finger tile (u around, v along).
 function handTube(prof: { y: number; r: number; v: number }[], radial: number): THREE.BufferGeometry {
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -754,9 +790,10 @@ function makeSunBladeGeo(): THREE.ExtrudeGeometry {
 
 // Carry turn of each weapon in the fist frame (+Y = down the fist grip axis, +X = out to the right, +Z = back).
 // Blades keep +Y down the fist axis. Staffs and polearms turn head-up with their side parts out to the right.
-// Bows turn limbs-up and belly turned forward-right so the bow reads from the front.
+// Bows turn limbs-up with the belly turned forward-right and the limb tips curving forward-out, clear of the body.
 const FLIP_MOUNT = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI, 0, 0));
-const BOW_BELLY_YAW = 0.35;
+// Belly yaw: the bow limbs curve forward and out from the hero, so the tips never swing back into the legs or cape.
+const BOW_BELLY_YAW = 0.35 + Math.PI;
 const BOW_MOUNT = (() => {
   const belly = new THREE.Vector3(Math.sin(BOW_BELLY_YAW), 0, -Math.cos(BOW_BELLY_YAW)).normalize();
   const limb = new THREE.Vector3(0, -1, 0);
@@ -1086,6 +1123,8 @@ export class HeroRig {
   lineId: string | null;
   tier: number;
   ranged: boolean;
+  /** Rest pose of the weapon arm (idle, attack start and end, walk and run base). */
+  readonly rest: { ax: number; az: number; fx: number };
   detail: HeroDetail;
   stats!: HeroStats;
   baseBladeEmissive: number;
@@ -1141,9 +1180,12 @@ export class HeroRig {
     this.weaponKind = look.weapon;
     // Gameplay split stays by line: the Mercenary line swings in melee, the other four lines use the ranged attack.
     this.ranged = !(this.lineId === null || this.lineId === 'mercenary');
+    this.rest = restPoseFor(look.weapon, this.ranged);
     // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option (mercenary and
     // priest lines), so the shield can be equipped later as an item.
     const wantsShield = !!opts.shield && look.shield;
+    // Second blade in the left fist (BladeMaster, Master Swordsman) unless a shield fills that fist.
+    const dualBlade = (look.weapon === 'twin' || look.weapon === 'sunblade') && !wantsShield;
     const kit: KitCtx = { m, pal, trim, rivet };
     this.baseBladeEmissive = 0.42 + tier * 0.12;
     const tClamped = Math.max(0, Math.min(2, tier));
@@ -1710,7 +1752,9 @@ export class HeroRig {
         fb.b(tor(0.15, 0.01, 20, 6), 0, -0.33, 0.02, Math.PI / 2, 0, 0);
       }
       // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
-      const hf = sx > 0 ? HAND_FRAME.R : HAND_FRAME.L;
+      // The weapon arm uses its weapon's hand frame (cocked wrist for swords); the left arm uses the off-hand blade's
+      // frame when it carries one, otherwise the base frame that holds a shield or hangs empty.
+      const hf = sx > 0 ? handFrameFor(look.weapon, 'R') : (dualBlade ? handFrameFor(look.weapon, 'L') : HAND_FRAME.L);
       const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
       fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo()), m.hand, M);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
@@ -1817,7 +1861,7 @@ export class HeroRig {
     // Every weapon sits in the right fist: the socket is seated from the fist's grip pole and the weapon's grip point,
     // so the palm wraps the handle and the handle runs along the grip axis (melee blades, staffs, polearms and bows).
     const mount = weaponMount(look.weapon);
-    const handR = weaponSocket(this.foreR, HAND_FRAME.R, mount.q, mount.gripY); handR.name = 'socket_hand_r';
+    const handR = weaponSocket(this.foreR, handFrameFor(look.weapon, 'R'), mount.q, mount.gripY); handR.name = 'socket_hand_r';
     // Shield socket (used only when the shield is equipped): the grip bar on the shield back lies along the left
     // fist's grip axis (shield local Y), and the dome faces out to the left and slightly forward, carried at the side.
     const handL = new THREE.Group(); handL.name = 'socket_hand_l';
@@ -1841,7 +1885,7 @@ export class HeroRig {
     // Off-hand blade: BladeMaster and Master Swordsman carry a second blade in the left fist (a shield fills that fist
     // when one is equipped). Same socket rule: the left fist wraps the handle of its own blade.
     if ((look.weapon === 'twin' || look.weapon === 'sunblade') && !wantsShield) {
-      const sockL = weaponSocket(this.foreL, HAND_FRAME.L, mount.q, mount.gripY); sockL.name = 'socket_weapon_l';
+      const sockL = weaponSocket(this.foreL, handFrameFor(look.weapon, 'L'), mount.q, mount.gripY); sockL.name = 'socket_weapon_l';
       const wo = new THREE.Group(); wo.name = 'weapon_off';
       const wb2 = mk();
       buildClassWeapon(look.weapon, wb2, kit, m, addGemGlow, wo, true);
@@ -1904,10 +1948,11 @@ export class HeroRig {
 
     // Base pose. The sword arm hangs forward of the body; the staff and bow arm hangs straighter so the weapon
     // stands upright in the fist (the fist's grip axis runs near the forearm).
+    const rest0 = this.rest;
     this.armL.rotation.set(0.02, 0.1, -0.07);
     this.foreL.rotation.set(-0.12, 0, 0.02);
-    this.armR.rotation.set(this.ranged ? -0.06 : -0.3, 0, this.ranged ? 0.04 : 0.15);
-    this.foreR.rotation.set(this.ranged ? -0.12 : -0.5, 0, 0);
+    this.armR.rotation.set(rest0.ax, 0, rest0.az);
+    this.foreR.rotation.set(rest0.fx, 0, 0);
     this.root.scale.setScalar(1.0);
 
     // Budget report (walk the finished graph once).
@@ -1969,44 +2014,54 @@ export class HeroRig {
     // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side). A dual-wield class
     // carries its left blade in the same ready pose as the right arm, mirrored, so both blades hang clear of the legs.
     const dual = this.offhand !== null;
-    this.armL.rotation.x = dual
-      ? -0.3 - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15
-      : 0.02 + Math.sin(walkPh) * 0.14 * walkK + Math.sin(runPh) * 0.2 * runK;
-    this.armL.rotation.z = dual ? -0.15 : -0.07;
-    this.foreL.rotation.x = (dual ? -0.5 - runK * 0.35 : -0.12) + walkK * 0.08;
-    // Right arm carries the weapon: the sword arm rests forward (-0.3), the staff and bow arm hangs straighter (-0.06).
-    const restX = this.ranged ? -0.06 : -0.3, restZ = this.ranged ? 0.04 : 0.15, restFore = this.ranged ? -0.12 : -0.5;
-    let rx = restX - Math.sin(walkPh) * 0.26 * walkK - Math.sin(runPh) * 0.34 * runK - runK * 0.15;
+    const rest = this.rest;
+    const restX = rest.ax, restZ = rest.az, restFore = rest.fx;
+    // Weapon arm swing per gait: the elbow folds as the arm swings back so the blade keeps its idle angle and the tip
+    // stays above the ground through the whole stride.
+    const gW = Math.sin(walkPh) * walkK, gR = Math.sin(runPh) * runK;
+    const swingComp = this.ranged ? 0 : -(gW * 0.24 + gR * 0.30);
+    let rx = restX - gW * 0.26 - gR * 0.34 - runK * 0.15;
     let rz = restZ;
+    let fx = restFore - runK * 0.35 - swingComp - walkK * 0.08;
     let sy = 0;
+    this.armL.rotation.x = dual ? rx : 0.02 + gW * 0.14 + gR * 0.2;
+    this.armL.rotation.z = dual ? -restZ : -0.07;
+    this.foreL.rotation.x = dual ? fx : -0.12 + walkK * 0.08;
 
     if (anim.attack >= 0) {
       const p = anim.attack;
       if (!this.ranged) {
-        if (p < 0.3) { const k = p / 0.3; rx = -0.3 + (-2.45 + 0.3) * k; }
-        else if (p < 0.62) { const k = (p - 0.3) / 0.32; rx = -2.45 + (0.85 + 2.45) * k; }
-        else { const k = (p - 0.62) / 0.38; rx = 0.85 + (-0.3 - 0.85) * k; }
-        rz = 0.15 - Math.sin(p * Math.PI) * 0.45;
-        sy = Math.sin(p * Math.PI) * 0.5 * (p < 0.62 ? -1 : 1);
+        // Melee chop: the arm lifts back and overhead while the elbow folds, then swings down to the guard in front
+        // with the elbow opening out. The arc ends at the guard (not behind the hip), so the blade clears the floor,
+        // and the arm stays out to the weapon side so the blade never crosses the torso or the legs.
+        const sm = (k: number): number => k * k * (3 - 2 * k);
+        // Guard at the end of the strike: arm forward, elbow folded, so rx + fx keeps the blade at its idle pitch.
+        const gx = -0.2, gf = -0.82;
+        if (p < 0.32) { const e = sm(p / 0.32); rx = restX + (-2.35 - restX) * e; rz = restZ + 0.22 * e; fx = restFore + (-1.0 - restFore) * e; }
+        else if (p < 0.62) { const e = sm((p - 0.32) / 0.3); rx = -2.35 + (gx + 2.35) * e; rz = restZ + 0.22 - 0.22 * e; fx = -1.0 + (gf + 1.0) * e; }
+        else { const e = sm((p - 0.62) / 0.38); rx = gx + (restX - gx) * e; rz = restZ; fx = gf + (restFore - gf) * e; }
+        sy = Math.sin(p * Math.PI) * 0.45 * (p < 0.62 ? -1 : 1);
       } else {
         rx = -1.15 + Math.sin(p * Math.PI) * 0.35;
         rz = -0.1;
         sy = Math.sin(p * Math.PI) * 0.25;
+        fx = restFore - Math.sin(p * Math.PI) * 0.35;
       }
-      this.foreR.rotation.x = -0.5 - Math.sin(p * Math.PI) * 0.35;
     } else if (anim.cast >= 0) {
       const p = anim.cast;
-      rx = -1.3 - Math.sin(p * Math.PI) * 0.95;
-      rz = -0.3 - Math.sin(p * Math.PI) * 0.25;
-      this.armL.rotation.x = -0.45 - Math.sin(p * Math.PI) * 0.6;
-      this.foreR.rotation.x = -0.2;
-    } else {
-      this.foreR.rotation.x = restFore - runK * 0.35;
+      // Cast: the weapon arm lifts the weapon overhead. Ranged arms sweep inward across the body; sword arms lift
+      // out to the weapon side so the blade stands beside the head, not through it.
+      const sp = Math.sin(p * Math.PI);
+      rx = -1.3 - sp * 0.95;
+      rz = this.ranged ? -0.3 - sp * 0.25 : restZ + 0.1 + sp * 0.15;
+      this.armL.rotation.x = -0.45 - sp * 0.6;
+      fx = this.ranged ? -0.2 : restFore - sp * 0.35;
     }
+    this.foreR.rotation.x = fx;
     // Twin blades swing together: the left arm mirrors the right arm through the melee slash.
     if (dual && anim.attack >= 0 && !this.ranged) {
       this.armL.rotation.x = rx; this.armL.rotation.z = -rz;
-      this.foreL.rotation.x = this.foreR.rotation.x;
+      this.foreL.rotation.x = fx;
     }
     this.armR.rotation.x = rx;
     this.armR.rotation.z = rz;

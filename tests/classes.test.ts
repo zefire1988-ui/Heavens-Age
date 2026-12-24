@@ -25,7 +25,7 @@ const ctx2d: any = new Proxy({}, {
 (globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
 
 import * as THREE from 'three';
-import { HeroRig, HAND_FRAME } from '../src/entities/rig';
+import { HeroRig, handFrameFor } from '../src/entities/rig';
 import { CLASS_LOOKS, ADVENTURER_LOOK, classLookFor, cardBackground, lookById } from '../src/entities/classLook';
 import { JOB_LINES } from '../shared/constants';
 
@@ -143,8 +143,8 @@ test('every class weapon sits in its fist: the handle runs through the closed ha
         w.traverse((o: any) => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); minY = Math.min(minY, v.y); } });
         assert.ok(minY > 0.02, `${look.id} ${tag}: weapon dips under the pedestal (${minY.toFixed(3)})`);
       };
-      check(rig.weapon, HAND_FRAME.R, rig.foreR, 'right');
-      if (rig.offhand) check(rig.offhand, HAND_FRAME.L, rig.foreL, 'left');
+      check(rig.weapon, handFrameFor(look.weapon, 'R'), rig.foreR, 'right');
+      if (rig.offhand) check(rig.offhand, handFrameFor(look.weapon, 'L'), rig.foreL, 'left');
     } finally { rig.dispose(); }
   }
   // A shield fills the left fist: a dual-wield class then carries only its right-hand blade.

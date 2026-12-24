@@ -30,7 +30,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import {
-  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME, headSculpt,
+  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME, handFrameFor, headSculpt,
   heroDetailForQuality, setHeroDetail, getHeroDetail
 } from '../src/entities/rig';
 import { QUALITY_PRESETS } from '../shared/constants';
@@ -293,7 +293,10 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
       assert.equal(hands.length, 2, `${d}/${line}: expected two hand meshes`);
       const hr = hands.find((o) => o.parent === rig.foreR), hl = hands.find((o) => o.parent === rig.foreL);
       assert.ok(hr && hl, `${d}/${line}: hands must be parented to the forearms`);
-      for (const [h, hf, mir] of [[hr, HAND_FRAME.R, 1], [hl, HAND_FRAME.L, -1]] as [any, any, number][]) {
+      // The weapon arm uses its weapon's hand frame (cocked wrist for swords); the left arm uses the off-hand blade's
+      // frame when it carries one, otherwise the base frame.
+      const hfR = handFrameFor(rig.weaponKind, 'R'), hfL = rig.offhand ? handFrameFor(rig.weaponKind, 'L') : HAND_FRAME.L;
+      for (const [h, hf, mir] of [[hr, hfR, 1], [hl, hfL, -1]] as [any, any, number][]) {
         // The mesh geometry sits in forearm space; bring it back into the hand's own frame for the shape checks.
         const g = h.geometry.clone(); const pos = g.attributes.position, uv = g.attributes.uv;
         assert.ok(pos.count >= 2400, `${d}/${line}: hand mesh too coarse (${pos.count} verts)`);
@@ -316,8 +319,8 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
       }
       // Sword hand: the fist's grip pole lies on the weapon's handle axis at the handle middle, and the pole runs
       // parallel to the handle, so the fingers close around the grip.
-      const poleW = HAND_FRAME.R.pole.clone().applyMatrix4(hr.parent.matrixWorld);
-      const poleDir = HAND_FRAME.R.ex.clone().transformDirection(hr.parent.matrixWorld);
+      const poleW = hfR.pole.clone().applyMatrix4(hr.parent.matrixWorld);
+      const poleDir = hfR.ex.clone().transformDirection(hr.parent.matrixWorld);
       const wInv = rig.weapon.matrixWorld.clone().invert();
       const inW = poleW.clone().applyMatrix4(wInv);
       const wDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld);
@@ -540,7 +543,8 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     assert.equal(rig.shield, null, `${d}: shield is not built by default`);
     assert.equal(rig.gemGlow.length, d === 'low' ? 1 : 2, `${d}: gem glows without the shield = chest (+ sword pommel on medium/high)`);
     // 2. Sword hand: the right fist bbox centre sits on the handle, and the blade is in front of the legs and above the floor.
-    const poleR = HAND_FRAME.R.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
+    const hfR = handFrameFor(rig.weaponKind, 'R');
+    const poleR = hfR.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
     const inW = poleR.clone().applyMatrix4(rig.weapon.matrixWorld.clone().invert());
     assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - 0.062) < 0.004, `${d}: right fist centre on the sword handle (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
     const handR = box(rig.foreR, m.hand), handL = box(rig.foreL, m.hand);
