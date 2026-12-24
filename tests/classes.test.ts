@@ -1,7 +1,7 @@
 // Class look tests: all 15 Heavens Age classes (5 lines x 3 tiers), each with its own look, weapon and glow.
 // 1. Data: 15 looks that match JOB_LINES (ids, names, line, tier, colour), unique silhouette, weapon, glow and background.
 // 2. Tier mapping: classLookFor(line, tier) gives the class of that line and tier, clamped; no line gives the adventurer.
-// 3. Rig: every class builds on the shared body rig with its look, its weapon kind and its halo; budgets hold per class.
+// 3. Rig: every class builds on the shared body rig with its look and its weapon kind, with no halo; budgets hold per class.
 // 4. Gallery: ?classes=1 page source shows all 15 classes as cards with a colour background, name and tier.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,9 +53,9 @@ test('every class has its own silhouette, armour and robe mix, weapon, glow colo
   uniq(CLASS_LOOKS.map((l) => l.blurb), 'blurb');
   uniq(CLASS_LOOKS.map((l) => l.weapon), 'weapon');
   uniq(CLASS_LOOKS.map((l) => cardBackground(l)), 'card background');
-  // Glow (halo / gem) colours differ between all classes except the one class that carries its glow on the weapon only.
-  const glows = CLASS_LOOKS.filter((l) => l.halo !== 'none').map((l) => l.colors.glow);
-  assert.equal(new Set(glows).size, glows.length, 'glow colour must be unique per halo');
+  // Glow (trim / gem) colours differ between all 15 classes.
+  const glows = CLASS_LOOKS.map((l) => l.colors.glow);
+  assert.equal(new Set(glows).size, glows.length, 'glow colour must be unique per class');
   for (const l of CLASS_LOOKS) {
     assert.ok(l.blurb.length > 12 && l.blurb.length < 70, `${l.id} blurb length`);
     assert.ok(l.bg[0] !== l.bg[1] && /^#[0-9a-f]{6}$/i.test(l.bg[0]) && /^#[0-9a-f]{6}$/i.test(l.bg[1]), `${l.id} card colours`);
@@ -72,10 +72,8 @@ test('every class has its own silhouette, armour and robe mix, weapon, glow colo
     if (line.id === 'summoner') assert.ok(looks.some((l) => l.robe) && looks.some((l) => !l.robe), 'summoner line mixes robe and plate');
     assert.equal(new Set(looks.map((l) => l.weapon)).size, 3, `${line.id} line weapons`);
     assert.equal(new Set(looks.map((l) => l.colors.glow)).size, 3, `${line.id} line glow colours`);
-    assert.equal(new Set(looks.map((l) => `${l.pauldron}/${l.mantle}/${l.head}/${l.halo}/${l.cape}`)).size, 3, `${line.id} line silhouettes`);
+    assert.equal(new Set(looks.map((l) => `${l.pauldron}/${l.mantle}/${l.head}/${l.cape}`)).size, 3, `${line.id} line silhouettes`);
   }
-  // Halo shapes vary across the gallery, and one class keeps its shoulders bare of a halo.
-  assert.ok(new Set(CLASS_LOOKS.map((l) => l.halo)).size >= 10, 'halo shapes');
 });
 
 test('classLookFor maps line and tier to the right class and clamps bad input to the adventurer look', () => {
@@ -92,7 +90,7 @@ test('classLookFor maps line and tier to the right class and clamps bad input to
   assert.equal(lookById('nobody'), ADVENTURER_LOOK);
 });
 
-test('every class builds on the shared body rig with its own look, weapon and halo', () => {
+test('every class builds on the shared body rig with its own look and weapon, and no class has a halo', () => {
   const weapons = new Set<number>();
   const tris: number[] = [];
   for (const look of CLASS_LOOKS) {
@@ -101,13 +99,10 @@ test('every class builds on the shared body rig with its own look, weapon and ha
       rig.update(1 / 60, 0.4, { state: 'idle', move: 0, attack: -1, cast: -1 });
       assert.equal(rig.look.id, look.id, `${look.id}: rig look`);
       assert.equal(rig.weaponKind, look.weapon, `${look.id}: weapon kind`);
-      // The halo is on the head for every class that has one, and the rig has no halo when the look has none.
-      assert.equal(rig.halo !== null, look.halo !== 'none', `${look.id}: halo presence`);
-      if (rig.halo) {
-        const world = new (rig.halo.position.constructor as any)();
-        rig.halo.getWorldPosition(world);
-        assert.ok(world.y > 1.6, `${look.id}: halo sits around the head`);
-      }
+      // No halo: no halo group, no halo handle and nothing glowing above the head.
+      let halos = 0; rig.root.traverse((o: any) => { if (/halo/i.test(o.name || '')) halos++; });
+      assert.equal(halos, 0, `${look.id}: no halo object`);
+      assert.equal((rig as any).halo, undefined, `${look.id}: no halo handle`);
       assert.ok(rig.stats.triangles < 28000, `${look.id}: low triangle budget (${rig.stats.triangles})`);
       assert.ok(rig.stats.meshDraws <= 46, `${look.id}: low draw budget (${rig.stats.meshDraws})`);
       tris.push(rig.stats.triangles);

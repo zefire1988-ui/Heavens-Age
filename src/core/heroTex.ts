@@ -29,7 +29,7 @@ export function handUV(tile: 'finger' | 'back' | 'palm' | 'nail', u: number, v: 
 export const FACE_UV = { hw: 0.20, hh: 0.25 };
 /** Face landmark constants shared with the head sculpt. */
 export const FACE = {
-  eyeX: 0.066, eyeY: 0.044, eyeZ: 0.127, eyeR: 0.029,
+  eyeX: 0.058, eyeY: 0.043, eyeZ: 0.124, eyeR: 0.027,
   lipHalf: 0.045, lipLine: -0.1075
 };
 

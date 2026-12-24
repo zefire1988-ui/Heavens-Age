@@ -34,7 +34,6 @@ export interface ArmorMats {
   hairShell: THREE.MeshPhysicalMaterial;
   gemGlow: THREE.SpriteMaterial;
   shadow: THREE.MeshBasicMaterial;
-  emblem: THREE.MeshStandardMaterial;
   cape: THREE.MeshStandardMaterial;
   energy: THREE.MeshStandardMaterial;
   glowHex: number;
@@ -219,7 +218,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
 
   // Painted face atlas: pore and crease normal map, glossy lips and oily T-zone in the roughness map, no plastic look.
   const face = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, map: proc.faceMap, normalMap: proc.faceNormal, normalScale: new THREE.Vector2(0.20, 0.20),
+    color: 0xffffff, map: proc.faceMap, normalMap: proc.faceNormal, normalScale: new THREE.Vector2(0.16, 0.16),
     roughness: 1.0, roughnessMap: proc.faceRough, metalness: 0.0,
     sheen: 0.28, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffd2bc),
     clearcoat: 0.035, clearcoatRoughness: 0.5, emissive: 0x3a1a12, emissiveIntensity: 0.07, envMapIntensity: 0.55
@@ -273,8 +272,9 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         }`);
   };
   eyeWhite.customProgramCacheKey = () => 'hero_eyeWhite2';
-  // Eye shader: procedural iris (fibres, collarette, limbal ring band, live pupil) with refracted parallax under the
-  // cornea (ior 1.376, iris about 2 mm below the surface), lid shadow that follows the blink weight and a cornea catchlight.
+  // Eye shader: procedural iris (fibres, collarette, limbal ring band, live pupil) with a centred iris disc sampled straight
+  // from the cap UV, so both eyes show the same round iris and pupil (no view-dependent slide), lid shadow that follows
+  // the blink weight and one fixed upper-left cornea catchlight that sits in the same spot on both eyes.
   const eyeCol = new THREE.Color(0x4c6a7c).lerp(new THREE.Color(c.glow), 0.07);
   const iris = new THREE.ShaderMaterial({
     uniforms: {
@@ -282,28 +282,23 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
       uInner: { value: eyeCol }, uRim: { value: new THREE.Color(0x0b1a33) }, uSclera: { value: new THREE.Color(0xf4efe8) },
       uDepth: { value: 0.06 }, uCornea: { value: 1.376 }, uMap: { value: proc.iris }
     },
-    // vViewObj: camera direction in the eye's own (gaze) space, so the iris can slide under the cornea by refraction.
-    vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vViewObj;
-      void main(){ vUv = uv; vN = normalize(normalMatrix * normal); vec4 mv = modelViewMatrix * vec4(position, 1.0); vV = normalize(-mv.xyz);
-        vViewObj = normalize(inverse(mat3(modelViewMatrix)) * (-mv.xyz)); gl_Position = projectionMatrix * mv; }`,
+    vertexShader: `varying vec2 vUv;
+      void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
       uniform float uTime; uniform float uPupil; uniform float uLid; uniform vec3 uLight; uniform vec3 uInner; uniform vec3 uRim;
-      uniform float uDepth; uniform float uCornea; uniform sampler2D uMap;
-      varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vViewObj;
+      uniform sampler2D uMap;
+      varying vec2 vUv;
       float hash(float n){ return fract(sin(n) * 43758.5453); }
       void main(){
         vec2 p0 = vUv * 2.0 - 1.0; if (length(p0) > 1.0) discard;
-        // Refracted iris parallax: the iris disc sits uDepth (in iris radii) under the corneal surface, so it appears to
-        // shift toward the viewing direction (Snell at the cornea, ior 1.376).
-        vec2 vd = clamp(vViewObj.xy / max(0.40, abs(vViewObj.z)), vec2(-0.4), vec2(0.4));
-        vec2 p = p0 + vd * (uDepth / uCornea) * (0.55 + 0.45 * length(p0));
+        // Centred iris: the pattern comes straight from the cap UV, so the iris and pupil are round and the same on both eyes.
+        vec2 p = p0;
         float r = length(p0);
         float a = atan(p.y, p.x);
         float fib = 0.5 + 0.5 * sin(a * 46.0 + sin(r * 9.0 + uTime * 0.25) * 1.4 + hash(floor(a * 23.0)) * 3.0);
         float fib2 = 0.5 + 0.5 * sin(a * 92.0 - r * 14.0 + 1.7);
-        // Iris map: radial fibres from the pupil outward, a darker collarette ring and a ragged limbal ring, sampled with
-        // the refracted p so the pattern sits under the cornea and slides with the view.
-        vec3 mapc = texture2D(uMap, vec2(0.5 + 0.5 * p.x, 0.5 - 0.5 * p.y)).rgb;
+        // Iris map: radial fibres from the pupil outward, a darker collarette ring and a ragged limbal ring.
+        vec3 mapc = texture2D(uMap, vec2(0.5 + 0.5 * p.x, 0.5 + 0.5 * p.y)).rgb;
         vec3 col = mix(mix(uRim, uInner, smoothstep(0.98, 0.42, r)) * (0.70 + 0.30 * fib + 0.10 * fib2 * smoothstep(0.35, 0.7, r)), mapc, 0.65) * 0.92;
         // Collarette: a darker scalloped ring around the pupil.
         col *= 1.0 - 0.32 * smoothstep(0.30, 0.37, r) * smoothstep(0.52, 0.42, r);
@@ -311,30 +306,25 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         float limb = smoothstep(0.82, 0.93, r) * smoothstep(1.0, 0.94, r);
         col = mix(col, uRim * 0.4, limb * 0.6);
         col *= mix(0.58, 1.0, smoothstep(1.0, 0.86, r));
-        // Pupil (breathes a little).
+        // Pupil (breathes a little), always at the centre of the iris.
         float pr = uPupil * (1.0 + 0.055 * sin(uTime * 0.7) + 0.02 * sin(uTime * 1.9 + 1.0));
         col = mix(col, vec3(0.008, 0.012, 0.022), smoothstep(pr + 0.025, pr - 0.015, r));
         // Upper lid shadow: a soft constant shade under the lid plus the blink shade.
         col *= (0.80 + 0.20 * smoothstep(0.9, 0.15, p0.y)) * (0.86 + 0.14 * smoothstep(0.72, 0.30, r)) * (1.0 - uLid * smoothstep(-0.1, 0.95, p0.y));
-        // Cornea highlight: reflection of the key light (sharp catchlight and a soft sheen).
-        vec3 n = normalize(vN); vec3 v = normalize(vV);
-        vec3 rfl = reflect(-v, n);
-        float spec = pow(max(dot(rfl, normalize(uLight)), 0.0), 180.0);
-        float soft = pow(max(dot(rfl, normalize(uLight)), 0.0), 18.0);
-        col += vec3(1.0, 0.98, 0.94) * (spec * 0.75 + soft * 0.03);
+        // Cornea highlight: one soft catchlight at the upper left of the iris, the same spot on both eyes.
+        col += vec3(1.0, 0.98, 0.94) * smoothstep(0.30, 0.10, length(p0 - vec2(-0.30, 0.32))) * 0.50;
         gl_FragColor = vec4(col, 1.0);
       }`,
     side: THREE.DoubleSide
   });
   const eye = eyeWhite;
-  const emblem = metal(c.accent, 0.22, c.glow, 1.1 + t * 0.3, 0.8);
   const energy = new THREE.MeshBasicMaterial({ color: c.glow }) as unknown as THREE.MeshStandardMaterial;
   const gemGlow = new THREE.SpriteMaterial({
     map: tex.glow, color: new THREE.Color(c.gem).multiplyScalar(2.0), transparent: true, opacity: 0.6,
     blending: THREE.AdditiveBlending, depthWrite: false
   });
   const shadow = new THREE.MeshBasicMaterial({ map: tex.blob, transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, emblem, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
+  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;
 }

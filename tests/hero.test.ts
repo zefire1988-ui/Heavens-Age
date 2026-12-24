@@ -1,7 +1,7 @@
 // Regression tests for the cinematic hero pass.
 // 1. Hero triangle and draw budget per detail preset, and the lower-detail copy used for distance.
 // 2. The material set is complete and actually used on every graphics preset (armour, cloth, cape, fur, hair cap/shell/
-//    cards, skin, lips, eye shader, cornea, gem, glow, blade, emblem, contact shadow, plate tints).
+//    cards, skin, lips, eye shader, cornea, gem, glow, blade, contact shadow, plate tints).
 // 3. Eye and blink state: lid mesh, lid shadow in the iris shader, natural blink and a manual blink.
 // 4. Weapon sockets: sword in the right hand socket, shield in the left hand socket, back socket on the torso.
 // 5. Gem glow pulses above the bloom threshold.
@@ -72,8 +72,8 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 });
 
 test('hero material set is complete and used on every preset', () => {
-  const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow'] as const;
+  const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
+  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -96,7 +96,6 @@ test('hero material set is complete and used on every preset', () => {
     assert.ok(m.hair.map && m.hairCard.map && m.hairShell.map, 'hair cap, cards and volume shell maps');
     assert.ok(m.hairCard.alphaTest > 0 && m.hairShell.alphaTest > 0, 'hair cards and shell are alpha-tested');
     assert.ok(m.blade.emissiveMap && m.blade.metalness === 1, 'rune blade map');
-    assert.ok(m.emblem.emissiveIntensity > 0.2, 'emblem glows');
     assert.ok(m.iris.isShaderMaterial && m.iris.uniforms.uTime && m.iris.uniforms.uPupil && m.iris.uniforms.uLid && m.iris.uniforms.uLight, 'eye shader uniforms');
     assert.ok(m.cornea.transparent && m.cornea.clearcoat > 0.5, 'cornea dome is clear and glossy');
     assert.equal(m.shadow.transparent, true); assert.equal(m.shadow.depthWrite, false); assert.ok(m.shadow.map, 'soft contact shadow material');
@@ -233,9 +232,9 @@ test('face and hair parts: painted head, wrapping lids, card brows and layered h
     assert.equal(rig.lidMesh.material, m.face, `${d}: upper lids share the face material`);
     rig.lidMesh.geometry.computeBoundingBox();
     const lb = rig.lidMesh.geometry.boundingBox!;
-    assert.ok(lb.min.x < -0.09 && lb.max.x > 0.09 && lb.min.y > 0.03 && lb.max.y < 0.09, `${d}: upper lids cover both eyes`);
+    assert.ok(lb.min.x < -0.08 && lb.max.x > 0.08 && lb.min.y > 0.03 && lb.max.y < 0.09, `${d}: upper lids cover both eyes`);
     assert.ok(lidChild && lidChild.geometry.attributes.position.count >= 30, `${d}: upper lash cards ride the lid mesh`);
-    // Brows: alpha hair-card strips on the brow ridge plus short lower lashes in the same mesh.
+    // Brows: alpha hair-card strips on the brow ridge (no lower lash cards).
     assert.ok(browVerts >= 60, `${d}: brow card mesh too small (${browVerts} verts)`);
     // Wet line, tear ducts and eye-corner shade.
     assert.ok(lipMesh && lipMesh.geometry.attributes.position.count >= 120, `${d}: wet line mesh missing`);
@@ -368,7 +367,7 @@ test('face realism pass: 1024 atlas, sculpted planes, skin scatter, eye refracti
     // 3. Eye shading: refracted iris parallax under the cornea, limbal ring band, sclera veins and blink-weighted lid shade.
     const iu = m.iris.uniforms;
     assert.ok(iu.uDepth && iu.uCornea && Math.abs(iu.uCornea.value - 1.376) < 1e-6, `${d}: iris depth and cornea ior`);
-    assert.ok(/vViewObj/.test(m.iris.vertexShader) && /parallax/i.test(m.iris.fragmentShader), `${d}: iris parallax from the cornea refraction`);
+    assert.ok(!/vViewObj|parallax/.test(m.iris.vertexShader + m.iris.fragmentShader) && /vec2 p = p0;/.test(m.iris.fragmentShader), `${d}: iris pattern is centred on the cap UV (same on both eyes)`);
     assert.ok(/Limbal ring/.test(m.iris.fragmentShader) && /Pupil/.test(m.iris.fragmentShader), `${d}: limbal band and live pupil`);
     const ew = hook(m.eyeWhite);
     assert.ok(/vEyeP/.test(ew.v) && /_vein/.test(ew.f) && /uLid/.test(ew.f), `${d}: sclera veins and lid occlusion`);

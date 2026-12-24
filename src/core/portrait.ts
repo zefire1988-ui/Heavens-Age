@@ -96,8 +96,8 @@ export class PortraitStage {
       rig.update(1 / 60, 0.5, IDLE);
       scene.add(rig.root);
       rig.root.updateMatrixWorld(true);
-      // The halo and gems glow brighter on the card (no bloom pass on the portrait stage).
-      rig.mats.emblem.emissiveIntensity = 2.6;
+      // The gems glow brighter on the card (no bloom pass on the portrait stage).
+      rig.mats.gem.emissiveIntensity = 2.6;
       const bb = new THREE.Box3().setFromObject(rig.root);
       bb.min.y = Math.min(bb.min.y, -0.12);
       const ctr = bb.getCenter(new THREE.Vector3()); ctr.y += 0.02;
