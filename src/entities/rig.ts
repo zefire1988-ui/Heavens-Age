@@ -150,9 +150,10 @@ export function headSculpt(nx: number, ny: number, nz: number): [number, number,
   dz -= 0.0016 * g(0, 0.088, 0.004, 0.011);
   // Nose: root, bridge, tip, wings, nostril dents and the tucked-under base.
   dz += 0.004 * g(0, 0.050, 0.011, 0.016);
-  dz += 0.005 * g(0, -0.004, 0.014, 0.028) + 0.011 * g(0, -0.026, 0.014, 0.022);
-  dz += 0.019 * g(0, -0.041, 0.018, 0.017);
-  dz += 0.011 * (g(0.0195, -0.054, 0.010, 0.011) + g(-0.0195, -0.054, 0.010, 0.011));
+  // Nose bridge: broader and lower than a knife ridge; the tip is a rounded ball, the wings are fuller and forward.
+  dz += 0.004 * g(0, -0.004, 0.016, 0.030) + 0.0085 * g(0, -0.026, 0.016, 0.024);
+  dz += 0.0155 * g(0, -0.040, 0.022, 0.019);
+  dz += 0.0135 * (g(0.0205, -0.0525, 0.0115, 0.012) + g(-0.0205, -0.0525, 0.0115, 0.012));
   // Alar groove behind each nose wing and a sharper wing dome with a defined nostril rim.
   dz -= 0.0045 * (g(0.0255, -0.0505, 0.0034, 0.0060) + g(-0.0255, -0.0505, 0.0034, 0.0060));
   dz += 0.0038 * (g(0.0220, -0.0555, 0.0050, 0.0058) + g(-0.0220, -0.0555, 0.0050, 0.0058));
@@ -298,7 +299,7 @@ function makeScalpGeo(segsA: number, rings: number, lift: number, uRep: number, 
   return g;
 }
 // Hair flow card: starts on the skull, sweeps along it and drapes toward gravity. Tapered, cupped, root at v = 1.
-function flowCard(p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs: number, seed: number): THREE.BufferGeometry {
+function flowCard(p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs: number, seed: number, cols = 3): THREE.BufferGeometry {
   const radial = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(v.x / HR.x, v.y / HR.y, v.z / HR.z);
   const outN = (v: THREE.Vector3): THREE.Vector3 => radial(v).normalize();
   const n0 = new THREE.Vector3(p0[0], p0[1], p0[2]).normalize();
@@ -336,14 +337,15 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
     b.crossVectors(nrm, dir).normalize();
     const w = w0 + (Math.max(w1, w0 * 0.46) - w0) * Math.pow(s, 1.1);
     const wave = Math.sin(s * len * 34 + seed * 2.3) * 0.006 * s;
-    for (let c = 0; c < 3; c++) {
-      const off = (c - 1) * w / 2;
-      pos.push(p.x + b.x * off + nrm.x * (wave + (c === 1 ? 0.0045 : 0)), p.y + b.y * off + nrm.y * (wave + (c === 1 ? 0.0045 : 0)), p.z + b.z * off + nrm.z * (wave + (c === 1 ? 0.0045 : 0)));
-      uv.push(c / 2, 1 - s);
+    for (let c = 0; c < cols; c++) {
+      const off = (c / (cols - 1) - 0.5) * w;
+      const cup = cols > 2 && c === 1 ? 0.0045 : 0;
+      pos.push(p.x + b.x * off + nrm.x * (wave + cup), p.y + b.y * off + nrm.y * (wave + cup), p.z + b.z * off + nrm.z * (wave + cup));
+      uv.push(c / (cols - 1), 1 - s);
     }
   }
-  for (let j = 0; j < segs; j++) for (let c = 0; c < 2; c++) {
-    const a = j * 3 + c, bb = a + 3;
+  for (let j = 0; j < segs; j++) for (let c = 0; c < cols - 1; c++) {
+    const a = j * cols + c, bb = a + cols;
     idx.push(a, bb, a + 1, bb, bb + 1, a + 1);
   }
   const g = new THREE.BufferGeometry();
@@ -658,6 +660,8 @@ export class HeroRig {
   sockets!: HeroSockets;
   /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
   lidMesh!: THREE.Mesh;
+  /** Number of thin strand cards kept for the current preset (high > medium > low). */
+  hairCardCount = 0;
   /** Brow cards and lower lashes; they shift a fraction of a millimetre with the idle brow micro-motion. */
   browMesh!: THREE.Mesh;
   /** Iris and cornea meshes pivoting on the eyeball centres for the living gaze. */
@@ -826,13 +830,22 @@ export class HeroRig {
       fm.castShadow = true; fm.receiveShadow = true;
       headCore.add(fm);
     }
-    // Skin bin: sculpted ears (helix rim, concha bowl, lobe and tragus).
+    // Skin bin: sculpted ears. Each ear is an ear-plane plate, a rolled helix rim with the gap at the front-bottom,
+    // an antihelix ridge inside it, a recessed concha bowl (reads as the dark inner shadow), a tragus and a lobe.
     const h = mk();
+    const eT = Math.max(3, Math.round(4 * Math.max(0.6, cfg.seg))); // torus tube segments
+    const eR = Math.max(7, Math.round(11 * Math.max(0.6, cfg.seg))); // torus ring segments along the arc
     for (const sx of [-1, 1]) {
-      h.add(new THREE.TorusGeometry(0.019, 0.0046, Math.max(4, Math.round(6 * cfg.seg)), Math.max(8, Math.round(16 * cfg.seg)), Math.PI * 1.6), m.skin, sx * 0.164, 0.021, -0.014, 0.12, sx * (Math.PI / 2 + 0.22), sx * (0.35 + Math.PI * 0.45), 1, 1.22, 0.92);
-      h.add(sph(10, 8), m.skin, sx * 0.162, 0.021, -0.014, 0.1, sx * 0.45, 0, 0.006, 0.019, 0.013);
-      h.add(sph(8, 6), m.skin, sx * 0.160, -0.003, -0.008, 0, 0, 0, 0.006, 0.010, 0.008);
-      h.add(sph(8, 6), m.skin, sx * 0.160, 0.014, 0.005, 0, 0, 0, 0.005, 0.007, 0.005);
+      h.add(sph(Math.max(6, Math.round(9 * Math.max(0.6, cfg.seg))), Math.max(4, Math.round(6 * Math.max(0.6, cfg.seg)))), m.skin, sx * 0.1510, 0.021, -0.010, 0, 0, sx * 0.08, 0.0100, 0.0195, 0.0130);
+      // Helix: ear plane faces sideways (rotation about Y), local Y is stretched for the tall ear shape.
+      h.add(new THREE.TorusGeometry(0.0170, 0.0040, eT, eR, Math.PI * 1.45), m.skin, sx * 0.1595, 0.0225, -0.0105, 0, sx * Math.PI / 2, 0, 1, 1.28, 1);
+      // Antihelix: a smaller inner ridge, set slightly deeper toward the head.
+      h.add(new THREE.TorusGeometry(0.0102, 0.0026, Math.max(3, eT - 1), Math.max(6, Math.round(eR * 0.72)), Math.PI * 1.15), m.skin, sx * 0.1580, 0.0215, -0.0125, 0, sx * Math.PI / 2, 0, 1, 1.34, 1);
+      // Concha bowl: recessed dark hollow between the antihelix and the tragus.
+      h.add(sph(Math.max(5, Math.round(7 * Math.max(0.6, cfg.seg))), 4), m.skin, sx * 0.1545, 0.0175, -0.0080, 0, 0, 0, 0.0026, 0.0082, 0.0060);
+      // Tragus: small bump in front of the bowl, and the lobe below.
+      h.add(sph(Math.max(5, Math.round(6 * Math.max(0.6, cfg.seg))), 4), m.skin, sx * 0.1585, 0.0195, 0.0055, 0, 0, 0, 0.0036, 0.0054, 0.0038);
+      h.add(sph(Math.max(5, Math.round(6 * Math.max(0.6, cfg.seg))), 4), m.skin, sx * 0.1550, -0.0025, -0.0105, 0, 0, 0, 0.0042, 0.0074, 0.0056);
     }
     h.build(headCore);
 
@@ -870,26 +883,41 @@ export class HeroRig {
       this.lidMesh.castShadow = false; this.lidMesh.receiveShadow = true;
       headCore.add(this.lidMesh);
     }
-    // Upper lashes: curved cards rooted at the upper lid margin; children of the lid mesh so they blink with it.
+    // Upper lashes: one to three rows of thin tapered cards rooted along the upper lid margin; children of the lid mesh
+    // so they blink with it. Length, lean and curl vary per lash from a seeded hash. UVs map into the lash quarter of the
+    // brow texture (right 25%): dark root, fine tip.
     {
       const lpos: number[] = [], luv: number[] = [], lidx: number[] = [];
-      const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.035, 0.035); return i; };
+      const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.9, 0.5); return i; };
+      const LV0 = 0.754, LV1 = 0.996;
+      const hv = (a: number, b: number): number => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+      const rows = this.detail === 'low' ? 1 : this.detail === 'medium' ? 2 : 3;
+      const nPerRow = this.detail === 'low' ? 6 : this.detail === 'medium' ? 9 : 11;
       for (const sx of [-1, 1]) {
-        const nL = this.detail === 'low' ? 5 : 9;
-        for (let i = 0; i < nL; i++) {
-          const u = (i + 0.5) / nL, ap = -0.86 + 1.78 * u, a = ap * sx;
-          const b = lidMargin(ap, true) + 0.035;
-          const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
-          const rr = LID_R * 1.02;
-          const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
-          // outward lid normal and the tangent along the margin (lash width direction)
-          let nx2 = ct * sa, ny2 = st, nz2 = LID_Z * ct * ca; const nl = Math.hypot(nx2, ny2, nz2) || 1; nx2 /= nl; ny2 /= nl; nz2 /= nl;
-          let tx = ct * ca, ty2 = 0, tz = -ct * sa; const tl = Math.hypot(tx, ty2, tz) || 1; tx /= tl; tz /= tl;
-          const len = 0.0065 + 0.0042 * u * (0.7 + 0.3 * (i % 2));
-          const dx = nx2 * 0.42 + 0.26 * u * sx, dy = ny2 * 0.42 + 0.34 + 0.18 * u, dz = nz2 * 0.42;
-          const i0 = push(bx - tx * 0.0011, by, bz - tz * 0.0011), i1 = push(bx + tx * 0.0011, by, bz + tz * 0.0011);
-          const tip = push(bx + dx * len, by + dy * len, bz + dz * len);
-          lidx.push(i0, i1, tip);
+        for (let r = 0; r < rows; r++) {
+          for (let i = 0; i < nPerRow; i++) {
+            const sd = i + r * 19 + (sx > 0 ? 7 : 0);
+            const h1 = hv(sd, 1), h2 = hv(sd, 2), h3 = hv(sd, 3), h4 = hv(sd, 4);
+            const u = (i + 0.5 + (h1 - 0.5) * 0.7) / nPerRow, ap = -0.86 + 1.78 * u, a = ap * sx;
+            const rowB = 0.005 + r * 0.009 + h2 * 0.004;
+            const b = lidMargin(ap, true) + rowB;
+            const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
+            const rr = LID_R * 1.02;
+            const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
+            let nx2 = ct * sa, ny2 = st, nz2 = LID_Z * ct * ca; const nl = Math.hypot(nx2, ny2, nz2) || 1; nx2 /= nl; ny2 /= nl; nz2 /= nl;
+            let tx = ct * ca, ty2 = 0, tz = -ct * sa; const tl = Math.hypot(tx, ty2, tz) || 1; tx /= tl; tz /= tl;
+            const lift = 0.34 + 0.20 * (r / Math.max(1, rows - 1));      // outer rows lean further outward
+            const len = (0.0062 + 0.0046 * u + 0.0014 * (r / Math.max(1, rows - 1))) * (0.78 + 0.44 * h3);
+            const dx = nx2 * lift * 0.7 + (0.22 + 0.30 * u) * sx + (h4 - 0.5) * 0.12, dy = ny2 * lift * 0.7 + 0.44 * (1 - 0.3 * r / Math.max(1, rows)) + 0.18 * u, dz = nz2 * lift * 0.7 + 0.10;
+            const wHalf = 0.00095 + 0.00035 * h2;
+            const txp = bx + dx * len, typ = by + dy * len, tzp = bz + dz * len;
+            const i0 = push(bx - tx * wHalf, by, bz - tz * wHalf); const i1 = push(bx + tx * wHalf, by, bz + tz * wHalf);
+            // A tapered quad: the two root corners and two tip corners, the tip narrower than the root.
+            const tp = push(txp - tx * wHalf * 0.3, typ, tzp - tz * wHalf * 0.3); const tpp = push(txp + tx * wHalf * 0.3, typ, tzp + tz * wHalf * 0.3);
+            luv[i0 * 2] = LV0; luv[i0 * 2 + 1] = 0.02; luv[i1 * 2] = LV1; luv[i1 * 2 + 1] = 0.02;
+            luv[tp * 2] = LV0; luv[tp * 2 + 1] = 0.98; luv[tpp * 2] = LV1; luv[tpp * 2 + 1] = 0.98;
+            lidx.push(i0, i1, tpp, i0, tpp, tp);
+          }
         }
       }
       const lg = new THREE.BufferGeometry();
@@ -938,20 +966,24 @@ export class HeroRig {
         g.setIndex(idx); g.computeVertexNormals();
         parts.push(g);
         // lower lashes (static, short, angled down and out)
-        const nLo = this.detail === 'low' ? 4 : 6;
+        const nLo = this.detail === 'low' ? 3 : this.detail === 'medium' ? 4 : 6;
         const lpos: number[] = [], luv: number[] = [], lidx: number[] = [];
-        const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.035, 0.035); return i; };
+        const push = (x: number, y: number, z: number): number => { const i = lpos.length / 3; lpos.push(x, y, z); luv.push(0.88, 0.5); return i; };
         for (let i = 0; i < nLo; i++) {
-          const u2 = (i + 0.6) / (nLo + 0.4), ap = -0.7 + 1.4 * u2, a = ap * sx;
-          const b = lidMargin(ap, false) - 0.02;
+          const hh = Math.abs(Math.sin(i * 3.7 + sx * 1.9)) ;
+          const u2 = (i + 0.6 + (hh - 0.5) * 0.4) / (nLo + 0.4), ap = -0.66 + 1.32 * u2, a = ap * sx;
+          const b = lidMargin(ap, false) - 0.024;
           const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
           const rr = ER + 0.0022;
           const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
-          const len = 0.0042 + 0.0016 * u2;
-          const dx = 0.22 * u2 * sx, dy = -0.55, dz = 0.3;
-          const i0 = push(bx - 0.0009, by, bz), i1 = push(bx + 0.0009, by, bz);
-          const tip = push(bx + dx * len, by + dy * len, bz + dz * len);
-          lidx.push(i0, i1, tip);
+          const len = (0.0030 + 0.0013 * u2) * (0.75 + 0.5 * hh);
+          const dx = (0.18 + 0.12 * hh) * u2 * sx, dy = -0.62, dz = 0.26;
+          const txp = bx + dx * len, typ = by + dy * len, tzp = bz + dz * len;
+          const i0 = push(bx - 0.00085, by, bz), i1 = push(bx + 0.00085, by, bz);
+          const tp = push(txp - 0.00030, typ, tzp), tpp = push(txp + 0.00030, typ, tzp);
+          luv[i0 * 2] = 0.754; luv[i0 * 2 + 1] = 0.02; luv[i1 * 2] = 0.996; luv[i1 * 2 + 1] = 0.02;
+          luv[tp * 2] = 0.754; luv[tp * 2 + 1] = 0.98; luv[tpp * 2] = 0.996; luv[tpp * 2 + 1] = 0.98;
+          lidx.push(i0, i1, tpp, i0, tpp, tp);
         }
         const lg = new THREE.BufferGeometry();
         lg.setAttribute('position', new THREE.Float32BufferAttribute(lpos, 3));
@@ -988,8 +1020,10 @@ export class HeroRig {
       };
       for (const sx of [-1, 1]) {
         parts.push(band(sx, true), band(sx, false));
-        parts.push(place(new THREE.SphereGeometry(1, 8, 6), sx * (EX - 0.0245), EY - 0.003, EZ + 0.0152, 0, 0, sx * 0.35, 0.0052, 0.0042, 0.0048));
-        parts.push(place(new THREE.SphereGeometry(1, 8, 6), sx * (EX + 0.0255), EY + 0.002, EZ + 0.0125, 0, 0, 0, 0.0038, 0.0068, 0.004));
+        // Caruncle (pink inner corner), outer corner shade, and a small tear meniscus resting on the lower lid edge.
+        parts.push(place(new THREE.SphereGeometry(1, 7, 5), sx * (EX - 0.0245), EY - 0.003, EZ + 0.0152, 0, 0, sx * 0.35, 0.0054, 0.0044, 0.0050));
+        parts.push(place(new THREE.SphereGeometry(1, 6, 4), sx * (EX + 0.0255), EY + 0.002, EZ + 0.0125, 0, 0, 0, 0.0038, 0.0068, 0.004));
+        parts.push(place(new THREE.SphereGeometry(1, 6, 4), sx * (EX - 0.0155), EY - 0.0085, EZ + 0.0215, 0, 0, sx * 0.3, 0.0058, 0.0015, 0.0026));
       }
       const lipMesh = new THREE.Mesh(mergeGeometries(parts, false)!, m.lip);
       lipMesh.castShadow = false; lipMesh.receiveShadow = true;
@@ -1013,78 +1047,123 @@ export class HeroRig {
     this.hairBack.position.copy(backPivot);
     this.hairFront.position.copy(frontPivot);
     hairRoot.add(this.hairBack, this.hairFront);
-    const backCards: THREE.BufferGeometry[] = [], frontCards: THREE.BufferGeometry[] = [];
-    const C = (arr: THREE.BufferGeometry[], pivot: THREE.Vector3, p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs = 5, seed = 1): void => {
-      const g = flowCard(p0, d0, len, w0, w1, lift0, lift1, grav, curl, segs, seed);
+    // Strand-card system. Layers: crown swept from a side part, a second top layer that closes the gaps, a hairline
+    // layer, side locks that frame the face, long back locks and a few flyaways. Each anchor card is a three-column
+    // card; thin two-column cards are added between them so the silhouette breaks into strands instead of flat ribbons.
+    const backCards: { g: THREE.BufferGeometry; prio: number }[] = [], frontCards: { g: THREE.BufferGeometry; prio: number }[] = [];
+    // Deterministic random (mulberry32) so every preset and every test builds the same hair.
+    let _sd = 0x1a2b3c4d;
+    const rnd = (): number => { _sd = (_sd + 0x6D2B79F5) | 0; let t = Math.imul(_sd ^ (_sd >>> 15), 1 | _sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const C = (front: boolean, p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs: number, seed: number, prio: number, cols: number): void => {
+      const arr = front ? frontCards : backCards; const pivot = front ? frontPivot : backPivot;
+      const g = flowCard(p0, d0, len, w0, w1, lift0, lift1, grav, curl, segs, seed, cols);
       g.translate(-pivot.x, -pivot.y, -pivot.z);
-      arr.push(g);
+      arr.push({ g, prio });
+    };
+    // Thin card that breaks up an anchor: same flow, jittered root, weaker width, one column pair.
+    const T = (front: boolean, p0: [number, number, number], d0: [number, number, number], len: number, w0: number, w1: number, lift0: number, lift1: number, grav: number, curl: number, segs: number, seed: number, prio = 1): void => {
+      const p: [number, number, number] = [p0[0] + (rnd() - 0.5) * 0.16, p0[1] + (rnd() - 0.5) * 0.10, p0[2] + (rnd() - 0.5) * 0.14];
+      const dd: [number, number, number] = [d0[0] + (rnd() - 0.5) * 0.30, d0[1] + (rnd() - 0.5) * 0.16, d0[2] + (rnd() - 0.5) * 0.24];
+      C(front, p, dd, len * (0.86 + rnd() * 0.30), w0 * (0.72 + rnd() * 0.30), w1 * (0.6 + rnd() * 0.3), lift0 + (rnd() - 0.3) * 0.012, lift1 + (rnd() - 0.2) * 0.016, grav + (rnd() - 0.5) * 0.12, curl + (rnd() - 0.5) * 0.10, segs, seed + 300, prio, 3);
     };
     // Crown: swept from a side part on his right across the top and back, lying close to the skull (two layers).
-    C(backCards, backPivot, [-0.30, 0.70, 0.62], [0.58, 0.30, -0.72], 0.30, 0.135, 0.045, 0.010, 0.042, 0.42, 0.04, 5, 1);
-    C(backCards, backPivot, [-0.34, 0.86, 0.36], [0.58, 0.10, -0.80], 0.34, 0.14, 0.048, 0.010, 0.046, 0.44, 0.03, 5, 2);
-    C(backCards, backPivot, [-0.36, 0.90, 0.02], [0.52, -0.22, -0.82], 0.36, 0.145, 0.05, 0.010, 0.048, 0.48, 0.02, 6, 3);
-    C(backCards, backPivot, [-0.34, 0.80, -0.38], [0.40, -0.55, -0.72], 0.36, 0.14, 0.05, 0.010, 0.046, 0.56, 0.0, 6, 4);
-    C(backCards, backPivot, [0.02, 0.86, 0.50], [0.58, 0.26, -0.78], 0.30, 0.135, 0.045, 0.010, 0.042, 0.40, 0.04, 5, 5);
-    C(backCards, backPivot, [0.30, 0.82, 0.42], [0.44, 0.10, -0.88], 0.32, 0.14, 0.046, 0.010, 0.042, 0.44, 0.03, 5, 6);
-    C(backCards, backPivot, [0.52, 0.72, 0.20], [0.25, -0.25, -0.90], 0.34, 0.135, 0.045, 0.010, 0.044, 0.50, 0.0, 5, 7);
-    C(backCards, backPivot, [0.42, 0.84, -0.22], [0.20, -0.45, -0.85], 0.36, 0.135, 0.048, 0.010, 0.046, 0.54, -0.03, 6, 8);
-    C(backCards, backPivot, [-0.62, 0.62, 0.36], [-0.24, 0.10, -0.95], 0.32, 0.12, 0.04, 0.010, 0.040, 0.44, 0.04, 5, 9);
-    C(backCards, backPivot, [-0.66, 0.52, -0.20], [-0.20, -0.40, -0.88], 0.34, 0.12, 0.04, 0.010, 0.042, 0.52, -0.03, 5, 10);
+    C(false, [-0.30, 0.70, 0.62], [0.58, 0.30, -0.72], 0.30, 0.135, 0.045, 0.010, 0.042, 0.42, 0.04, 5, 1, 0, 3);
+    C(false, [-0.34, 0.86, 0.36], [0.58, 0.10, -0.80], 0.34, 0.14, 0.048, 0.010, 0.046, 0.44, 0.03, 5, 2, 0, 3);
+    C(false, [-0.36, 0.90, 0.02], [0.52, -0.22, -0.82], 0.36, 0.145, 0.05, 0.010, 0.048, 0.48, 0.02, 6, 3, 0, 3);
+    C(false, [-0.34, 0.80, -0.38], [0.40, -0.55, -0.72], 0.36, 0.14, 0.05, 0.010, 0.046, 0.56, 0.0, 6, 4, 0, 3);
+    C(false, [0.02, 0.86, 0.50], [0.58, 0.26, -0.78], 0.30, 0.135, 0.045, 0.010, 0.042, 0.40, 0.04, 5, 5, 0, 3);
+    C(false, [0.30, 0.82, 0.42], [0.44, 0.10, -0.88], 0.32, 0.14, 0.046, 0.010, 0.042, 0.44, 0.03, 5, 6, 0, 3);
+    C(false, [0.52, 0.72, 0.20], [0.25, -0.25, -0.90], 0.34, 0.135, 0.045, 0.010, 0.044, 0.50, 0.0, 5, 7, 0, 3);
+    C(false, [0.42, 0.84, -0.22], [0.20, -0.45, -0.85], 0.36, 0.135, 0.048, 0.010, 0.046, 0.54, -0.03, 6, 8, 0, 3);
+    C(false, [-0.62, 0.62, 0.36], [-0.24, 0.10, -0.95], 0.32, 0.12, 0.04, 0.010, 0.040, 0.44, 0.04, 5, 9, 0, 3);
+    C(false, [-0.66, 0.52, -0.20], [-0.20, -0.40, -0.88], 0.34, 0.12, 0.04, 0.010, 0.042, 0.52, -0.03, 5, 10, 0, 3);
     // Second top layer: a little shorter, offset between the first, to close every gap on the crown.
-    C(backCards, backPivot, [-0.16, 0.74, 0.62], [0.62, 0.18, -0.76], 0.28, 0.13, 0.042, 0.016, 0.040, 0.42, 0.04, 5, 51);
-    C(backCards, backPivot, [-0.14, 0.88, 0.32], [0.60, -0.04, -0.80], 0.30, 0.135, 0.045, 0.016, 0.040, 0.45, 0.03, 5, 52);
-    C(backCards, backPivot, [-0.12, 0.88, -0.08], [0.52, -0.32, -0.80], 0.32, 0.135, 0.045, 0.016, 0.041, 0.50, 0.02, 6, 53);
-    C(backCards, backPivot, [0.18, 0.88, 0.36], [0.46, -0.06, -0.86], 0.30, 0.135, 0.042, 0.015, 0.040, 0.44, 0.03, 5, 54);
-    C(backCards, backPivot, [0.46, 0.80, 0.02], [0.26, -0.36, -0.88], 0.32, 0.13, 0.042, 0.015, 0.040, 0.50, 0.0, 5, 55);
-    C(backCards, backPivot, [-0.48, 0.74, 0.40], [0.20, 0.08, -0.94], 0.30, 0.125, 0.04, 0.015, 0.038, 0.44, 0.04, 5, 56);
-    C(backCards, backPivot, [0.66, 0.64, 0.02], [-0.06, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 57);
-    C(backCards, backPivot, [-0.70, 0.66, 0.0], [0.04, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 58);
+    C(false, [-0.16, 0.74, 0.62], [0.62, 0.18, -0.76], 0.28, 0.13, 0.042, 0.016, 0.040, 0.42, 0.04, 5, 51, 2, 3);
+    C(false, [-0.14, 0.88, 0.32], [0.60, -0.04, -0.80], 0.30, 0.135, 0.045, 0.016, 0.040, 0.45, 0.03, 5, 52, 2, 3);
+    C(false, [-0.12, 0.88, -0.08], [0.52, -0.32, -0.80], 0.32, 0.135, 0.045, 0.016, 0.041, 0.50, 0.02, 6, 53, 2, 3);
+    C(false, [0.18, 0.88, 0.36], [0.46, -0.06, -0.86], 0.30, 0.135, 0.042, 0.015, 0.040, 0.44, 0.03, 5, 54, 2, 3);
+    C(false, [0.46, 0.80, 0.02], [0.26, -0.36, -0.88], 0.32, 0.13, 0.042, 0.015, 0.040, 0.50, 0.0, 5, 55, 2, 3);
+    C(false, [-0.48, 0.74, 0.40], [0.20, 0.08, -0.94], 0.30, 0.125, 0.04, 0.015, 0.038, 0.44, 0.04, 5, 56, 2, 3);
+    C(false, [0.66, 0.64, 0.02], [-0.06, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 57, 2, 3);
+    C(false, [-0.70, 0.66, 0.0], [0.04, -0.10, -0.96], 0.30, 0.12, 0.04, 0.014, 0.038, 0.48, 0.02, 5, 58, 2, 3);
+    // Thin strands that ride on the crown and break the ribbons into locks.
+    T(false, [-0.30, 0.74, 0.60], [0.60, 0.26, -0.74], 0.30, 0.10, 0.03, 0.016, 0.050, 0.42, 0.05, 5, 101);
+    T(false, [-0.34, 0.88, 0.34], [0.60, 0.08, -0.80], 0.35, 0.10, 0.03, 0.018, 0.052, 0.44, 0.03, 5, 102);
+    T(false, [-0.12, 0.86, -0.10], [0.52, -0.34, -0.80], 0.33, 0.10, 0.03, 0.018, 0.048, 0.50, 0.02, 6, 103);
+    T(false, [0.04, 0.88, 0.48], [0.58, 0.26, -0.78], 0.31, 0.10, 0.03, 0.016, 0.046, 0.40, 0.05, 5, 104);
+    T(false, [0.30, 0.84, 0.40], [0.44, 0.10, -0.88], 0.33, 0.10, 0.03, 0.016, 0.046, 0.44, 0.04, 5, 105);
+    T(false, [0.48, 0.74, 0.18], [0.25, -0.25, -0.90], 0.35, 0.10, 0.03, 0.016, 0.048, 0.50, 0.0, 5, 106);
+    T(false, [0.44, 0.84, -0.24], [0.20, -0.45, -0.85], 0.37, 0.10, 0.03, 0.016, 0.050, 0.54, -0.04, 6, 107);
+    T(false, [-0.64, 0.60, 0.34], [-0.24, 0.10, -0.95], 0.33, 0.095, 0.03, 0.016, 0.046, 0.44, 0.05, 5, 108);
+    T(false, [-0.66, 0.54, -0.18], [-0.20, -0.40, -0.88], 0.35, 0.095, 0.03, 0.016, 0.046, 0.52, -0.03, 5, 109);
+    T(false, [0.68, 0.62, 0.02], [-0.06, -0.10, -0.96], 0.31, 0.095, 0.03, 0.016, 0.042, 0.48, 0.02, 5, 110);
+    T(false, [-0.70, 0.64, -0.02], [0.04, -0.10, -0.96], 0.31, 0.095, 0.03, 0.016, 0.042, 0.48, 0.02, 5, 111);
     // Hairline layer: cards rooted on the front hairline sweeping across and back over the forehead, plus two lifted quiff cards.
-    C(frontCards, frontPivot, [-0.34, 0.60, 0.72], [0.72, 0.20, -0.60], 0.20, 0.12, 0.04, 0.010, 0.034, 0.22, 0.05, 5, 11);
-    C(frontCards, frontPivot, [-0.08, 0.62, 0.76], [0.76, 0.16, -0.58], 0.22, 0.105, 0.036, 0.010, 0.036, 0.22, 0.05, 5, 12);
-    C(frontCards, frontPivot, [0.18, 0.62, 0.74], [0.68, 0.08, -0.68], 0.24, 0.105, 0.036, 0.010, 0.036, 0.26, 0.04, 5, 13);
-    C(frontCards, frontPivot, [0.42, 0.58, 0.66], [0.52, -0.10, -0.80], 0.26, 0.095, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 14);
-    C(frontCards, frontPivot, [-0.52, 0.58, 0.60], [-0.40, 0.12, -0.88], 0.24, 0.09, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 15);
-    C(frontCards, frontPivot, [-0.10, 0.66, 0.74], [0.55, 0.48, -0.58], 0.24, 0.095, 0.036, 0.020, 0.066, 0.12, 0.06, 5, 16);
-    C(frontCards, frontPivot, [0.16, 0.66, 0.72], [0.60, 0.42, -0.64], 0.26, 0.095, 0.036, 0.020, 0.062, 0.13, 0.06, 5, 17);
+    C(true, [-0.34, 0.60, 0.72], [0.72, 0.20, -0.60], 0.20, 0.12, 0.04, 0.010, 0.034, 0.22, 0.05, 5, 11, 0, 3);
+    C(true, [-0.08, 0.62, 0.76], [0.76, 0.16, -0.58], 0.22, 0.105, 0.036, 0.010, 0.036, 0.22, 0.05, 5, 12, 0, 3);
+    C(true, [0.18, 0.62, 0.74], [0.68, 0.08, -0.68], 0.24, 0.105, 0.036, 0.010, 0.036, 0.26, 0.04, 5, 13, 0, 3);
+    C(true, [0.42, 0.58, 0.66], [0.52, -0.10, -0.80], 0.26, 0.095, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 14, 0, 3);
+    C(true, [-0.52, 0.58, 0.60], [-0.40, 0.12, -0.88], 0.24, 0.09, 0.034, 0.010, 0.034, 0.34, 0.02, 5, 15, 0, 3);
+    C(true, [-0.10, 0.66, 0.74], [0.55, 0.48, -0.58], 0.24, 0.095, 0.036, 0.020, 0.066, 0.12, 0.06, 5, 16, 2, 3);
+    C(true, [0.16, 0.66, 0.72], [0.60, 0.42, -0.64], 0.26, 0.095, 0.036, 0.020, 0.062, 0.13, 0.06, 5, 17, 2, 3);
+    // Thin fringe strands from the hairline: they cross the brow line and the temple.
+    T(true, [-0.26, 0.62, 0.74], [0.80, -0.02, -0.30], 0.17, 0.07, 0.028, 0.014, 0.030, 0.50, 0.07, 4, 121);
+    T(true, [-0.04, 0.63, 0.77], [0.80, -0.06, -0.30], 0.18, 0.07, 0.028, 0.014, 0.030, 0.52, 0.06, 4, 122);
+    T(true, [0.20, 0.62, 0.74], [0.70, -0.16, -0.40], 0.19, 0.07, 0.028, 0.014, 0.030, 0.54, 0.05, 4, 123);
+    T(true, [0.40, 0.58, 0.68], [0.46, -0.30, -0.62], 0.19, 0.07, 0.028, 0.014, 0.030, 0.58, 0.04, 4, 124);
+    T(true, [-0.46, 0.58, 0.62], [-0.36, -0.10, -0.76], 0.18, 0.07, 0.028, 0.014, 0.030, 0.52, 0.03, 4, 125);
     // Sides: both sides flow down and back over the temples and behind the ears; wisps frame the face.
     for (const s of [-1, 1]) {
       const k = s > 0 ? 20 : 0;
-      C(frontCards, frontPivot, [s * 0.72, 0.44, 0.50], [s * 0.26, -0.28, -0.90], 0.30, 0.10, 0.036, 0.010, 0.032, 0.45, 0.03, 5, k + 1);
-      C(frontCards, frontPivot, [s * 0.82, 0.30, 0.36], [s * 0.12, -0.46, -0.86], 0.30, 0.09, 0.036, 0.010, 0.030, 0.55, 0.02, 6, k + 2);
-      C(frontCards, frontPivot, [s * 0.66, 0.50, 0.56], [s * 0.22, -0.86, 0.04], 0.23, 0.05, 0.022, 0.010, 0.024, 0.82, s * 0.04, 5, k + 3);
-      C(frontCards, frontPivot, [s * 0.60, 0.54, 0.64], [s * 0.55, -0.16, -0.80], 0.24, 0.09, 0.032, 0.010, 0.030, 0.42, 0.03, 5, k + 8);
-      C(frontCards, frontPivot, [s * 0.78, 0.68, 0.10], [0, -0.35, -0.94], 0.30, 0.125, 0.04, 0.009, 0.022, 0.5, 0.02, 5, k + 9);
-      C(backCards, backPivot, [s * 0.96, 0.34, -0.05], [0, -0.75, -0.65], 0.30, 0.115, 0.04, 0.009, 0.024, 0.6, 0.02, 5, k + 10);
-      C(backCards, backPivot, [s * 0.86, 0.55, 0.05], [0, -0.45, -0.85], 0.30, 0.09, 0.03, 0.012, 0.034, 0.5, 0.03, 5, k + 4);
-      C(backCards, backPivot, [s * 0.82, 0.60, -0.36], [-s * 0.05, -0.5, -0.85], 0.32, 0.095, 0.03, 0.012, 0.034, 0.5, 0.0, 5, k + 5);
-      C(backCards, backPivot, [s * 0.70, 0.36, 0.25], [s * 0.15, -0.80, -0.45], 0.34, 0.09, 0.03, 0.011, 0.034, 0.6, 0.03, 6, k + 6);
+      C(true, [s * 0.72, 0.44, 0.50], [s * 0.26, -0.28, -0.90], 0.30, 0.10, 0.036, 0.010, 0.032, 0.45, 0.03, 5, k + 1, 0, 3);
+      C(true, [s * 0.82, 0.30, 0.36], [s * 0.12, -0.46, -0.86], 0.30, 0.09, 0.036, 0.010, 0.030, 0.55, 0.02, 6, k + 2, 0, 3);
+      C(true, [s * 0.66, 0.50, 0.56], [s * 0.22, -0.86, 0.04], 0.23, 0.05, 0.022, 0.010, 0.024, 0.82, s * 0.04, 5, k + 3, 0, 3);
+      C(true, [s * 0.60, 0.54, 0.64], [s * 0.55, -0.16, -0.80], 0.24, 0.09, 0.032, 0.010, 0.030, 0.42, 0.03, 5, k + 8, 0, 3);
+      C(true, [s * 0.78, 0.68, 0.10], [0, -0.35, -0.94], 0.30, 0.125, 0.04, 0.009, 0.022, 0.5, 0.02, 5, k + 9, 0, 3);
+      C(false, [s * 0.96, 0.34, -0.05], [0, -0.75, -0.65], 0.30, 0.115, 0.04, 0.009, 0.024, 0.6, 0.02, 5, k + 10, 0, 3);
+      C(false, [s * 0.86, 0.55, 0.05], [0, -0.45, -0.85], 0.30, 0.09, 0.03, 0.012, 0.034, 0.5, 0.03, 5, k + 4, 0, 3);
+      C(false, [s * 0.82, 0.60, -0.36], [-s * 0.05, -0.5, -0.85], 0.32, 0.095, 0.03, 0.012, 0.034, 0.5, 0.0, 5, k + 5, 0, 3);
+      C(false, [s * 0.70, 0.36, 0.25], [s * 0.15, -0.80, -0.45], 0.34, 0.09, 0.03, 0.011, 0.034, 0.6, 0.03, 6, k + 6, 0, 3);
       // long shoulder-front lock falling from behind the ear onto the chest
-      C(frontCards, frontPivot, [s * 0.86, 0.18, 0.30], [s * 0.04, -0.85, 0.22], 0.50, 0.072, 0.028, 0.03, 0.05, 0.95, -s * 0.08, 7, k + 7);
+      C(true, [s * 0.86, 0.18, 0.30], [s * 0.04, -0.85, 0.22], 0.50, 0.060, 0.026, 0.030, 0.044, 0.95, -s * 0.08, 7, k + 7, 0, 3);
+      // thin companion strands on the sides and the temple
+      T(true, [s * 0.74, 0.44, 0.50], [s * 0.26, -0.28, -0.90], 0.30, 0.08, 0.028, 0.012, 0.034, 0.45, 0.04, 5, k + 101);
+      T(true, [s * 0.82, 0.30, 0.36], [s * 0.12, -0.46, -0.86], 0.31, 0.075, 0.028, 0.012, 0.032, 0.55, 0.02, 6, k + 102);
+      T(true, [s * 0.80, 0.66, 0.12], [0, -0.36, -0.94], 0.31, 0.085, 0.028, 0.012, 0.028, 0.52, 0.02, 5, k + 104);
+      T(true, [s * 0.86, 0.20, 0.30], [s * 0.04, -0.85, 0.22], 0.50, 0.055, 0.022, 0.032, 0.056, 0.95, -s * 0.08, 7, k + 106);
     }
     // Back: long shoulder-length locks, outer layer then inner layer.
     {
       const br = (a: number, ny: number): [number, number, number] => { const c = Math.sqrt(1 - ny * ny); return [c * Math.sin(a), ny, c * Math.cos(a)]; };
       for (let i = 0; i < 7; i++) {
         const u = (i + 0.5) / 7, a = Math.PI * 0.62 + u * Math.PI * 0.76;
-        C(backCards, backPivot, br(a, 0.36 - 0.16 * Math.sin(u * Math.PI)), [Math.sin(a) * 0.35, -0.75, Math.cos(a) * 0.35], 0.56 + 0.09 * Math.sin(i * 2.1), 0.11, 0.05, 0.035, 0.075, 0.85, i % 2 ? 0.1 : -0.08, 7, 30 + i);
+        const p0: [number, number, number] = br(a, 0.36 - 0.16 * Math.sin(u * Math.PI)); const d0: [number, number, number] = [Math.sin(a) * 0.35, -0.75, Math.cos(a) * 0.35];
+        C(false, p0, d0, 0.56 + 0.09 * Math.sin(i * 2.1), 0.11, 0.05, 0.035, 0.075, 0.85, i % 2 ? 0.1 : -0.08, 7, 30 + i, 0, 3);
       }
       for (let i = 0; i < 5; i++) {
         const u = (i + 0.5) / 5, a = Math.PI * 0.72 + u * Math.PI * 0.56;
-        C(backCards, backPivot, br(a, 0.12), [Math.sin(a) * 0.3, -0.9, Math.cos(a) * 0.3], 0.42 + 0.06 * Math.sin(i * 1.7), 0.105, 0.046, 0.022, 0.046, 0.9, i % 2 ? -0.08 : 0.08, 6, 40 + i);
+        C(false, br(a, 0.12), [Math.sin(a) * 0.3, -0.9, Math.cos(a) * 0.3], 0.42 + 0.06 * Math.sin(i * 1.7), 0.105, 0.046, 0.022, 0.05, 0.9, i % 2 ? -0.08 : 0.08, 6, 40 + i, 2, 3);
       }
     }
-    // Preset thinning: medium drops every third card, low keeps every other card.
-    const keepCards = (list: THREE.BufferGeometry[]): THREE.BufferGeometry[] => list.filter((_, i) => cfg.hair >= 0.99 || (cfg.hair >= 0.6 ? i % 3 !== 2 : i % 2 === 0));
+    // Flyaways: a few very thin short cards lifted off the crown to break the silhouette.
+    // Preset thinning: high keeps every strand card; medium keeps prio 0 all, every other prio 1 and every second prio 2;
+    // low keeps prio 0 and every fifth prio 1 (no second top layer, no flyaways).
+    const keepCard = (list: { g: THREE.BufferGeometry; prio: number }[], i: number): boolean => {
+      const p = list[i].prio;
+      if (cfg.hair >= 0.99) return true;
+      if (cfg.hair >= 0.6) return p === 0 ? true : p === 1 ? i % 2 === 0 : i % 2 === 0;
+      return p === 0 ? i % 4 !== 3 : false;
+    };
     {
-      const bk = keepCards(backCards);
+      const bk = backCards.filter((_, i) => keepCard(backCards, i)).map((c) => c.g);
       const backMesh = new THREE.Mesh(mergeGeometries(bk, false)!, m.hairCard);
       backMesh.castShadow = false; backMesh.receiveShadow = true;
       this.hairBack.add(backMesh);
-      const fr = keepCards(frontCards);
+      const fr = frontCards.filter((_, i) => keepCard(frontCards, i)).map((c) => c.g);
       const frontMesh = new THREE.Mesh(mergeGeometries(fr, false)!, m.hairCard);
       frontMesh.castShadow = false; frontMesh.receiveShadow = true;
       this.hairFront.add(frontMesh);
+      this.hairCardCount = bk.length + fr.length;
     }
 
     // Fitted gold circlet that follows the skull surface, with the diamond brow ornament and the brow gem.

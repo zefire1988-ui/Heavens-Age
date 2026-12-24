@@ -131,7 +131,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     sheen: 0.55, sheenRoughness: 0.35, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.5
   });
   const hairCard = new THREE.MeshPhysicalMaterial({
-    color: 0xbcc5d4, map: proc.hair, alphaTest: 0.3, transparent: false, side: THREE.DoubleSide, roughness: 0.46, metalness: 0.0,
+    color: 0xc6cedc, map: proc.hair, alphaTest: 0.32, transparent: false, side: THREE.DoubleSide, roughness: 0.46, metalness: 0.0,
     normalMap: proc.hairNormal, normalScale: new THREE.Vector2(0.9, 0.9),
     emissive: 0x1c263c, emissiveIntensity: 0.2, sheen: 0.55, sheenRoughness: 0.3, sheenColor: new THREE.Color(0xe8f0ff), envMapIntensity: 0.5
   });
@@ -180,8 +180,8 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
 
   // Cornea dome: clear, glossy shell over the iris that catches the environment and the key highlight.
   const cornea = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, roughness: 0.02, metalness: 0.0, transparent: true, opacity: 0.04, depthWrite: false,
-    clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 0.6, ior: 1.376
+    color: 0xffffff, roughness: 0.02, metalness: 0.0, transparent: true, opacity: 0.05, depthWrite: false,
+    clearcoat: 1.0, clearcoatRoughness: 0.04, envMapIntensity: 0.7, ior: 1.376
   });
   // Eyebrows and upper lashes: alpha-tested hair cards (dark ash-brown strands with soft edges).
   const brow = new THREE.MeshStandardMaterial({ map: proc.brow, alphaTest: 0.28, side: THREE.DoubleSide, roughness: 0.7, metalness: 0.0, color: 0xffffff });
@@ -251,7 +251,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   // Sclera: warm off-white with fine veins only on the bare sclera (away from the iris) and a lid shadow that follows
   // the blink weight (uLid is the same uniform object as the iris shader's).
   const eyePreset = { uLid: { value: 0 } };
-  const eyeWhite = new THREE.MeshPhysicalMaterial({ color: 0xd8d0c6, roughness: 0.42, metalness: 0.0, clearcoat: 0.08, clearcoatRoughness: 0.2, envMapIntensity: 0.18 });
+  const eyeWhite = new THREE.MeshPhysicalMaterial({ color: 0xffffff, map: proc.sclera, roughness: 0.44, metalness: 0.0, clearcoat: 0.06, clearcoatRoughness: 0.25, envMapIntensity: 0.16 });
   eyeWhite.onBeforeCompile = (shader) => {
     shader.uniforms.uLid = eyePreset.uLid;
     shader.uniforms.uEye = { value: new THREE.Vector4(FACE.eyeX, FACE.eyeY, FACE.eyeZ, FACE.eyeR) };
@@ -262,15 +262,11 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         {
           float _sx = vEyeP.x > 0.0 ? 1.0 : -1.0;
           vec3 _d = normalize((vEyeP - vec3(_sx * uEye.x, uEye.y, uEye.z)) / uEye.w);
-          float _ang = acos(clamp(_d.z, -1.0, 1.0));
-          float _bare = smoothstep(0.80, 0.92, _ang) * smoothstep(2.0, 1.55, _ang);
-          // Branching capillary veins, only on the bare sclera; stronger toward the corners.
-          float _vn = sin(_d.x * 21.0 + sin(_d.y * 37.0) * 2.2) * sin(_d.y * 29.0 - _d.z * 11.0 + 0.7);
-          float _vein = smoothstep(0.80, 0.99, abs(_vn)) * _bare * (0.35 + 0.65 * smoothstep(0.80, 1.15, _ang));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.26, 0.20), _vein * 0.45);
-          // Lid occlusion: the upper lid shades the top of the eyeball, and the shade deepens with the blink weight.
-          float _top = smoothstep(-0.15, 0.75, _d.y);
-          diffuseColor.rgb *= 1.0 - (0.15 * _top + 0.5 * uLid * smoothstep(-0.25, 0.5, _d.y));
+          // Soft shade where the eyeball tucks under the lids and into the corners (veins come from the sclera map).
+          float _top = smoothstep(-0.10, 0.80, _d.y);
+          float _corner = smoothstep(-0.55, -0.95, _d.y);
+          float _vein = _top * 0.16 + _corner * 0.22;
+          diffuseColor.rgb *= 1.0 - _vein - 0.5 * uLid * smoothstep(-0.25, 0.5, _d.y);
         }`);
   };
   eyeWhite.customProgramCacheKey = () => 'hero_eyeWhite2';
@@ -281,7 +277,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     uniforms: {
       uTime: { value: 0 }, uPupil: { value: 0.17 }, uLid: eyePreset.uLid, uLight: { value: new THREE.Vector3(0.34, 0.40, 0.82).normalize() },
       uInner: { value: eyeCol }, uRim: { value: new THREE.Color(0x0b1a33) }, uSclera: { value: new THREE.Color(0xf4efe8) },
-      uDepth: { value: 0.06 }, uCornea: { value: 1.376 }
+      uDepth: { value: 0.06 }, uCornea: { value: 1.376 }, uMap: { value: proc.iris }
     },
     // vViewObj: camera direction in the eye's own (gaze) space, so the iris can slide under the cornea by refraction.
     vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vViewObj;
@@ -289,7 +285,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         vViewObj = normalize(inverse(mat3(modelViewMatrix)) * (-mv.xyz)); gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `
       uniform float uTime; uniform float uPupil; uniform float uLid; uniform vec3 uLight; uniform vec3 uInner; uniform vec3 uRim;
-      uniform float uDepth; uniform float uCornea;
+      uniform float uDepth; uniform float uCornea; uniform sampler2D uMap;
       varying vec2 vUv; varying vec3 vN; varying vec3 vV; varying vec3 vViewObj;
       float hash(float n){ return fract(sin(n) * 43758.5453); }
       void main(){
@@ -302,14 +298,16 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
         float a = atan(p.y, p.x);
         float fib = 0.5 + 0.5 * sin(a * 46.0 + sin(r * 9.0 + uTime * 0.25) * 1.4 + hash(floor(a * 23.0)) * 3.0);
         float fib2 = 0.5 + 0.5 * sin(a * 92.0 - r * 14.0 + 1.7);
-        vec3 col = mix(uRim, uInner, smoothstep(0.98, 0.42, r));
-        col *= (0.70 + 0.30 * fib + 0.10 * fib2 * smoothstep(0.35, 0.7, r)) * 0.82;
-        // Collarette (warm lighter ring around the pupil).
-        col += uInner * 0.35 * smoothstep(0.14, 0.42, r) * smoothstep(0.55, 0.36, r);
-        // Limbal ring: a defined dark band at the iris edge.
-        float limb = smoothstep(0.80, 0.90, r) * smoothstep(1.0, 0.92, r);
-        col = mix(col, uRim * 0.45, limb * 0.75);
-        col *= mix(0.55, 1.0, smoothstep(1.0, 0.80, r));
+        // Iris map: radial fibres from the pupil outward, a darker collarette ring and a ragged limbal ring, sampled with
+        // the refracted p so the pattern sits under the cornea and slides with the view.
+        vec3 mapc = texture2D(uMap, vec2(0.5 + 0.5 * p.x, 0.5 - 0.5 * p.y)).rgb;
+        vec3 col = mix(mix(uRim, uInner, smoothstep(0.98, 0.42, r)) * (0.70 + 0.30 * fib + 0.10 * fib2 * smoothstep(0.35, 0.7, r)), mapc, 0.65) * 0.92;
+        // Collarette: a darker scalloped ring around the pupil.
+        col *= 1.0 - 0.32 * smoothstep(0.30, 0.37, r) * smoothstep(0.52, 0.42, r);
+        // Limbal ring: a soft, slightly ragged dark edge (the map carries the ragged inner boundary).
+        float limb = smoothstep(0.82, 0.93, r) * smoothstep(1.0, 0.94, r);
+        col = mix(col, uRim * 0.4, limb * 0.6);
+        col *= mix(0.58, 1.0, smoothstep(1.0, 0.86, r));
         // Pupil (breathes a little).
         float pr = uPupil * (1.0 + 0.055 * sin(uTime * 0.7) + 0.02 * sin(uTime * 1.9 + 1.0));
         col = mix(col, vec3(0.008, 0.012, 0.022), smoothstep(pr + 0.025, pr - 0.015, r));

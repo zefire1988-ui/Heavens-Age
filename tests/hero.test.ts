@@ -422,6 +422,98 @@ test('face realism pass: 1024 atlas, sculpted planes, skin scatter, eye refracti
   assert.ok(/const wantFov = this\.auto \? 30 : this\.view === 'face' \? 20 : 30/.test(stage), 'portrait lens for the face view');
 });
 
+test('face polish pass: lash cards, sclera and iris maps, strand texture and layered cards, ear parts, nose shape and budget per preset', () => {
+  const probe = (px: number, py: number): number => {
+    let nx = px / 0.145, ny = py / 0.204; let nz = Math.sqrt(Math.max(0.02, 1 - nx * nx - ny * ny)); let out = 0;
+    for (let i = 0; i < 12; i++) {
+      const l = Math.hypot(nx, ny, nz); const [x, y, z] = headSculpt(nx / l, ny / l, nz / l); out = z;
+      nx += (px - x) / 0.145 * 0.8; ny += (py - y) / 0.204 * 0.8; nz = Math.sqrt(Math.max(0.02, 1 - Math.min(0.97, nx * nx + ny * ny)));
+    }
+    return out;
+  };
+  const seen: Record<string, { lash: number; brow: number; cards: number; cardTris: number; earL: number; earR: number; earY: number; earZ: number; earSplit: number }> = {};
+  for (const d of HERO_DETAILS) {
+    const rig = hero(d);
+    const m = rig.mats as any;
+    // 1. Sclera and iris maps: a warm off-white sclera map on the eye white, and an iris map sampled by the iris shader.
+    assert.ok(m.eyeWhite.map && m.eyeWhite.map.image && m.eyeWhite.map.image.width >= 128, `${d}: sclera map`);
+    const iu = m.iris.uniforms;
+    assert.ok(iu.uMap && iu.uMap.value && iu.uMap.value.image && iu.uMap.value.image.width >= 128, `${d}: iris map uniform`);
+    assert.ok(/uniform sampler2D uMap/.test(m.iris.fragmentShader) && /texture2D\(uMap/.test(m.iris.fragmentShader), `${d}: iris shader samples the iris map`);
+    assert.ok(/Collarette/.test(m.iris.fragmentShader) && /Limbal ring/.test(m.iris.fragmentShader), `${d}: collarette and limbal ring in the iris shader`);
+    // 2. Brow + lash texture is 256 x 64 with a separate lash region on the right; brow cards stay in the left part.
+    assert.ok(m.brow.map.image.width === 256 && m.brow.map.image.height === 64, `${d}: brow and lash texture`);
+    // 3. Strand texture: 256 x 512 alpha card map with a normal map, alpha-tested, clamped so ragged tips do not tile.
+    assert.ok(m.hairCard.map.image.width === 256 && m.hairCard.map.image.height === 512, `${d}: strand card texture size`);
+    assert.ok(m.hairCard.normalMap && m.hairCard.alphaTest >= 0.25, `${d}: strand card normal map and alpha test`);
+    assert.ok(m.hairShell.map === m.hairCard.map, `${d}: strand shell shares the strand texture`);
+    assert.ok(m.hairCard.map.wrapS === THREE.ClampToEdgeWrapping, `${d}: strand card does not repeat across the card`);
+    // 4. Lash cards: quad cards on the lid mesh, mapped into the lash region of the brow texture (u >= 0.75).
+    let lashTris = 0, lashUmin = 9, lashUmax = -9;
+    rig.lidMesh.children.forEach((c: any) => {
+      if (!c.geometry || !c.geometry.index) return;
+      lashTris += c.geometry.index.count / 3;
+      const uv = c.geometry.attributes.uv;
+      for (let i = 0; i < uv.count; i++) { lashUmin = Math.min(lashUmin, uv.getX(i)); lashUmax = Math.max(lashUmax, uv.getX(i)); }
+    });
+    assert.ok(lashTris >= 20 && lashUmin >= 0.74 && lashUmax <= 1.0, `${d}: upper lash cards (${lashTris} tris, u ${lashUmin.toFixed(3)}..${lashUmax.toFixed(3)})`);
+    // 5. Lower lashes share the brow card mesh; brow cards are present on every preset.
+    let browTris = 0, cardTris = 0;
+    rig.root.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry || !o.geometry.index) return;
+      const t = o.geometry.index.count / 3;
+      if (o.material === m.brow && o.parent !== rig.lidMesh) browTris += t;
+      if (o.material === m.hairCard) cardTris += t;
+    });
+    assert.ok(browTris >= 50, `${d}: brow cards and lower lashes (${browTris} tris)`);
+    // 6. Ear parts: skin vertices out at the ear on both sides span the helix (top) to the lobe (bottom) and the bowl depth.
+    let earL = 0, earR = 0, earY0 = 9, earY1 = -9, earZ0 = 9, earZ1 = -9, earSplit = 0;
+    const ys: number[] = [];
+    rig.root.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry || o.material !== m.skin) return;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        if (Math.abs(x) > 0.142 && y > -0.02 && y < 0.05 && z > -0.045 && z < 0.02) {
+          if (x > 0) earR++; else earL++;
+          earY0 = Math.min(earY0, y); earY1 = Math.max(earY1, y); earZ0 = Math.min(earZ0, z); earZ1 = Math.max(earZ1, z); ys.push(y);
+        }
+      }
+    });
+    // Two separated height clusters in each ear: the concha/tragus bowl and the raised helix above it (a real ear, not a fan).
+    const sorted = ys.slice().sort((a, b) => a - b);
+    let gap = 0;
+    for (let i = 1; i < sorted.length; i++) gap = Math.max(gap, sorted[i] - sorted[i - 1]);
+    earSplit = gap;
+    assert.ok(earL >= 40 && earR >= 40, `${d}: ear geometry on both sides (${earL}/${earR} verts)`);
+    assert.ok(earY1 - earY0 > 0.035, `${d}: ear spans helix to lobe (${(earY1 - earY0).toFixed(3)})`);
+    assert.ok(earZ1 - earZ0 > 0.025, `${d}: ear has front-to-back depth (${(earZ1 - earZ0).toFixed(3)})`);
+    seen[d] = { lash: lashTris, brow: browTris, cards: rig.hairCardCount, cardTris, earL, earR, earY: earY1 - earY0, earZ: earZ1 - earZ0, earSplit };
+  }
+  // 7. Per-preset LOD: lash rows, strand card count and card triangles scale down from high to low.
+  assert.ok(seen.high.cards > seen.medium.cards && seen.medium.cards > seen.low.cards, `strand cards per preset high ${seen.high.cards} > medium ${seen.medium.cards} > low ${seen.low.cards}`);
+  assert.ok(seen.low.cards >= 30 && seen.low.cards <= 55, `low keeps a reduced strand set (${seen.low.cards} cards)`);
+  assert.ok(seen.high.cards >= 70, `high keeps the full strand layers (${seen.high.cards} cards)`);
+  assert.ok(seen.high.lash > seen.medium.lash && seen.medium.lash > seen.low.lash, `lash rows per preset high ${seen.high.lash} > medium ${seen.medium.lash} > low ${seen.low.lash}`);
+  assert.ok(seen.high.brow > seen.low.brow, 'lower lashes scale with the preset');
+  assert.ok(seen.high.cardTris > seen.low.cardTris, 'strand card triangles scale with the preset');
+  for (const d of HERO_DETAILS) {
+    const per = seen[d].cardTris / seen[d].cards;
+    assert.ok(per >= 6 && per <= 26, `${d}: thin cards average ${per.toFixed(1)} tris per card`);
+  }
+  // 8. Budget: unchanged hard limits with the new cards, lashes, ears and meniscus.
+  const hi = hero('high'), lo = hero('low');
+  assert.ok(hi.stats.triangles <= 60000, `high with new face parts is ${hi.stats.triangles} tris`);
+  assert.ok(lo.stats.triangles <= 27000, `low with new face parts is ${lo.stats.triangles} tris`);
+  assert.ok(lo.stats.meshDraws < hi.stats.meshDraws && hi.stats.meshDraws <= 48, `draws high ${hi.stats.meshDraws} / low ${lo.stats.meshDraws}`);
+  // 9. Nose: a rounded tip, fuller wings that stand proud of the side groove, and a softer bridge than before.
+  const tip = probe(0, -0.040), wing = probe(0.0205, -0.0525), groove = probe(0.036, -0.050), bridge = probe(0, -0.006);
+  assert.ok(tip > 0.200 && tip > bridge + 0.008, `rounded nose tip (${tip.toFixed(4)}) over soft bridge (${bridge.toFixed(4)})`);
+  assert.ok(wing > groove + 0.010, `nose wing catches light over the shadowed side groove (${wing.toFixed(4)} vs ${groove.toFixed(4)})`);
+  assert.ok(bridge < 0.202, `nose bridge ridge is softened (${bridge.toFixed(4)})`);
+
+});
+
 test('idle breathing, walk cycle and run cycle are distinct', () => {
   const rig = hero('high');
   // Idle: the chest breathes and the body sways, the legs stay planted.

@@ -10,7 +10,7 @@ export interface HeroMaps {
 }
 export interface ProcTextures {
   skinMap: THREE.Texture; skinNormal: THREE.Texture; skinRough: THREE.Texture;
-  iris: THREE.Texture; hair: THREE.Texture; hairTile: THREE.Texture; brow: THREE.Texture; hairNormal: THREE.Texture;
+  iris: THREE.Texture; sclera: THREE.Texture; hair: THREE.Texture; hairTile: THREE.Texture; brow: THREE.Texture; hairNormal: THREE.Texture;
   leatherNormal: THREE.Texture;
   faceMap: THREE.Texture; faceNormal: THREE.Texture; faceRough: THREE.Texture;
   handMap: THREE.Texture; handNormal: THREE.Texture; handRough: THREE.Texture;
@@ -222,6 +222,11 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
       // Soft bag under the lower lid.
       const bag = g2(x, y, sx * (eyeX - 0.002), eyeY - 0.030, 0.030, 0.008);
       r *= 1 - 0.05 * bag; gr *= 1 - 0.07 * bag; b *= 1 - 0.06 * bag;
+      // Lash root line: a dark soft band along the upper lid margin, under the lash cards.
+      const lt = Math.min(1, (x - sx * eyeX) / 0.036);
+      const rootY = eyeY + 0.0115 - 0.0095 * lt * lt;
+      const rt = Math.exp(-(((y - rootY) / 0.0019) ** 2)) * g2(x, y, sx * eyeX, eyeY + 0.005, 0.026, 0.011);
+      r *= 1 - 0.38 * rt; gr *= 1 - 0.42 * rt; b *= 1 - 0.38 * rt;
     }
     // Sides of the nose, under the nose, nasolabial folds, under the lip, mouth corners.
     const ns = (g1(x, 0.026, 0.009) + g1(x, -0.026, 0.009)) * g1(y, -0.012, 0.036);
@@ -369,7 +374,7 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     const x = (px + 0.5) / R * 2 * hw - hw, y = hh - (py + 0.5) / R * 2 * hh;
     let v = 0.56 + (fbm(x * 22, y * 22, 11, 3) - 0.5) * 0.14 + (vnoise(x * 150, y * 150, 13) - 0.5) * 0.10 + (vnoise(x * 380, y * 380, 15) - 0.5) * 0.07;
     v -= 0.11 * g1(x, 0, 0.075) * g1(y, 0.125, 0.045); // forehead T-zone
-    v -= 0.14 * g1(x, 0, 0.020) * g1(y, -0.022, 0.050); // nose bridge and tip
+    v -= 0.09 * g1(x, 0, 0.022) * g1(y, -0.022, 0.050); // nose bridge and tip (softened so the ridge does not glare)
     v -= 0.06 * g1(x, 0, 0.028) * g1(y, -0.170, 0.020); // chin
     v += 0.06 * (g1(x, 0.088, 0.036) * g1(y, -0.020, 0.030) + g1(x, -0.088, 0.036) * g1(y, -0.020, 0.030)); // matte cheeks
     v += 0.09 * (Math.exp(-((nasoDist(x, y) / 0.008) ** 2)) + Math.exp(-((alarDist(x, y) / 0.004) ** 2))); // creases matte
@@ -556,55 +561,138 @@ function makeHand(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
   return { map, normal, rough };
 }
 
+// Iris map (256 px, circular in a square): fibres radiating from the pupil outward, a darker collarette ring around the
+// pupil, a soft ragged limbal ring at the edge and a cool blue-grey palette. No pupil in the map (the shader draws it).
 function makeIris(): THREE.Texture {
-  const S = 128; const { c, g } = canvas(S, S);
+  const S = 256; const { c, g } = canvas(S, S);
   g.clearRect(0, 0, S, S);
-  const cx = S / 2, cy = S / 2;
-  let gr = g.createRadialGradient(cx, cy, S * 0.36, cx, cy, S * 0.5);
-  gr.addColorStop(0, 'rgba(28,56,98,1)'); gr.addColorStop(0.75, 'rgba(14,26,48,1)'); gr.addColorStop(1, 'rgba(6,10,20,1)');
-  g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, S * 0.5, 0, Math.PI * 2); g.fill();
-  for (let i = 0; i < 150; i++) {
-    const a = (i / 150) * Math.PI * 2 + hashf(i, 3, 9) * 0.08;
-    const r0 = S * (0.16 + hashf(i, 1, 5) * 0.05), r1 = S * (0.36 + hashf(i, 2, 5) * 0.1);
-    const lite = hashf(i, 4, 5) > 0.45;
-    g.strokeStyle = lite ? `rgba(120,178,236,${0.25 + hashf(i, 5, 5) * 0.5})` : `rgba(18,34,62,${0.3 + hashf(i, 6, 5) * 0.4})`;
-    g.lineWidth = 1 + hashf(i, 7, 5) * 1.3;
-    g.beginPath(); g.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); g.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); g.stroke();
+  const cx = S / 2, cy = S / 2, R = S / 2;
+  let gr = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+  gr.addColorStop(0, 'rgba(26,38,54,1)'); gr.addColorStop(0.36, 'rgba(64,92,114,1)');
+  gr.addColorStop(0.55, 'rgba(86,118,140,1)'); gr.addColorStop(0.86, 'rgba(52,76,98,1)'); gr.addColorStop(1, 'rgba(16,24,34,1)');
+  g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  // Radial fibres: many thin light and dark strokes that start at the collarette and reach the limbus, with slight curl.
+  for (let i = 0; i < 420; i++) {
+    const a = hashf(i, 3, 9) * Math.PI * 2;
+    const r0 = R * (0.30 + hashf(i, 1, 5) * 0.10), r1 = R * (0.80 + hashf(i, 2, 5) * 0.19);
+    const bend = (hashf(i, 8, 5) - 0.5) * 0.22;
+    const lite = hashf(i, 4, 5) > 0.42;
+    g.strokeStyle = lite ? `rgba(${150 + (hashf(i, 9, 5) * 50 | 0)},${188 + (hashf(i, 10, 5) * 40 | 0)},${218 + (hashf(i, 11, 5) * 30 | 0)},${0.16 + hashf(i, 5, 5) * 0.36})` : `rgba(24,36,52,${0.18 + hashf(i, 6, 7) * 0.30})`;
+    g.lineWidth = 0.7 + hashf(i, 7, 5) * 1.1;
+    g.beginPath();
+    for (let k = 0; k <= 6; k++) {
+      const t = k / 6, r = r0 + (r1 - r0) * t, ang = a + bend * t * t + Math.sin(t * 4 + i) * 0.012;
+      const px = cx + Math.cos(ang) * r, py = cy + Math.sin(ang) * r;
+      if (k === 0) g.moveTo(px, py); else g.lineTo(px, py);
+    }
+    g.stroke();
   }
-  gr = g.createRadialGradient(cx, cy, S * 0.12, cx, cy, S * 0.3);
-  gr.addColorStop(0, 'rgba(150,200,245,0.55)'); gr.addColorStop(1, 'rgba(40,80,130,0)');
-  g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, S * 0.32, 0, Math.PI * 2); g.fill();
-  g.fillStyle = '#020306'; g.beginPath(); g.arc(cx, cy, S * 0.165, 0, Math.PI * 2); g.fill();
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  // Collarette: a darker, slightly scalloped ring around the pupil with a faint cool inner edge.
+  g.save();
+  g.strokeStyle = 'rgba(20,30,44,0.55)'; g.lineWidth = R * 0.085;
+  g.beginPath();
+  for (let i = 0; i <= 48; i++) {
+    const a = (i / 48) * Math.PI * 2, r = R * (0.37 + 0.025 * Math.sin(a * 9) + 0.015 * Math.sin(a * 17 + 1));
+    const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+    if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.closePath(); g.stroke();
+  g.strokeStyle = 'rgba(140,170,190,0.30)'; g.lineWidth = R * 0.022;
+  g.beginPath();
+  for (let i = 0; i <= 40; i++) {
+    const a = (i / 40) * Math.PI * 2, r = R * (0.30 + 0.02 * Math.sin(a * 7 + 0.6));
+    const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+    if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.closePath(); g.stroke();
+  g.restore();
+  // Ragged limbal ring: a dark band whose inner edge wanders in and out (crypts and furrows at the iris rim).
+  g.save();
+  for (let i = 0; i < 160; i++) {
+    const a = (i / 160) * Math.PI * 2;
+    const inner = R * (0.80 + 0.05 * Math.sin(a * 13 + 0.4) + 0.03 * Math.sin(a * 29) + 0.02 * (hashf(i, 2, 13) - 0.5));
+    g.strokeStyle = `rgba(10,16,26,${0.55 + 0.3 * hashf(i, 1, 13)})`;
+    g.lineWidth = R * 0.05 + 2;
+    g.beginPath(); g.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner); g.lineTo(cx + Math.cos(a) * R * 1.02, cy + Math.sin(a) * R * 1.02); g.stroke();
+  }
+  g.restore();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
   return t;
 }
 
-// Hair strand card: soft silver locks with root-to-tip taper, real gaps and wispy tips. Also returns a strand normal map.
+// Sclera map (256 px, equirectangular on the eyeball sphere; the front pole sits at u = 0.25, v = 0.5). Warm off-white
+// with fine branching veins that start at the corners and fade before the iris, a soft grey shadow under the upper lid
+// and a warm tint toward the inner corner.
+function makeSclera(): THREE.Texture {
+  // Warm off-white sclera with faint branching veins that start in the corners (away from the iris) and a very soft
+  // mottling. The lid and corner shading is done in the eye shader with world-space directions, so this map can be
+  // seen from any eye orientation without a hard band.
+  const S = 256; const { c, g } = canvas(S, S);
+  const img = g.createImageData(S, S);
+  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+    const u = (px + 0.5) / S, v = (py + 0.5) / S;
+    let r = 234, gr = 228, b = 215;
+    const n = vnoise(u * 26, v * 26, 61) - 0.5, n2 = vnoise(u * 70, v * 70, 67) - 0.5;
+    r += n * 7 + n2 * 3; gr += n * 6 + n2 * 3; b += n * 5 + n2 * 2;
+    // A barely there warm-grey shade toward the far sides of the map (back of the eyeball).
+    const side = 1 - Math.min(1, Math.abs(Math.sin(u * Math.PI * 4)) * 1.6);
+    r -= side * 10; gr -= side * 11; b -= side * 9;
+    const i = (py * S + px) * 4;
+    img.data[i] = Math.max(0, Math.min(255, r)); img.data[i + 1] = Math.max(0, Math.min(255, gr)); img.data[i + 2] = Math.max(0, Math.min(255, b)); img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  // Veins: faint, soft pinkish-red threads branching from the corners toward the iris; they die out before the limbus.
+  const vein = (u0: number, v0: number, du: number, dv: number, len: number, w: number, seed: number, depth: number): void => {
+    let u = u0, v = v0, ang = Math.atan2(dv, du);
+    g.strokeStyle = `rgba(172,92,84,${0.13 + 0.07 * hashf(seed, 1, 7)})`;
+    g.lineWidth = w; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(u * S, v * S);
+    for (let k = 0; k < 12; k++) {
+      ang += (hashf(seed + k, 2, 7) - 0.5) * 0.55;
+      u += Math.cos(ang) * len / 12; v += Math.sin(ang) * len / 12;
+      g.lineTo(u * S, v * S);
+      if (depth < 2 && k === 4 + (seed % 3)) vein(u, v, Math.cos(ang + 0.6), Math.sin(ang + 0.6), len * 0.5, w * 0.6, seed + 31, depth + 1);
+    }
+    g.stroke();
+  };
+  for (let i = 0; i < 6; i++) {
+    const s1 = hashf(i, 3, 17);
+    vein(0.105 + 0.03 * s1, 0.16 + 0.70 * hashf(i, 4, 17), 1, (hashf(i, 5, 17) - 0.5) * 1.4, 0.07 + 0.04 * hashf(i, 6, 17), 0.9 + hashf(i, 7, 17) * 0.6, 100 + i * 7, 0);
+    vein(0.395 - 0.03 * s1, 0.16 + 0.70 * hashf(i, 9, 17), -1, (hashf(i, 10, 17) - 0.5) * 1.4, 0.065 + 0.04 * hashf(i, 11, 17), 0.9 + hashf(i, 12, 17) * 0.6, 200 + i * 7, 0);
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping;
+  return t;
+}
+
+// Hair strand card: thin silver strands, dark cool roots to pale tips, each strand its own length (ragged tips),
+// gaps between strands and slight per-strand tone variation. Also returns a strand normal map.
 function makeHairCard(w: number, h: number, seed: number): { map: THREE.Texture; normal: THREE.Texture } {
-  const strands = 58;
+  const strands = 62;
   const { c, g } = canvas(w, h);
   const { c: hc, g: hg } = canvas(w, h);
   g.clearRect(0, 0, w, h); hg.fillStyle = '#000'; hg.fillRect(0, 0, w, h);
-  const N = 12;
+  const N = 14;
   for (let i = 0; i < strands; i++) {
+    if (hashf(i, 6, seed) < 0.06) continue; // a few gaps between strands
     const x0 = ((i + 0.5) / strands + (hashf(i, 11, seed) - 0.5) * (1 / strands) * 0.95) * w;
     const edge = Math.min(1, Math.min(x0, w - x0) / (w * 0.07));
-    const drift = (hashf(i, 2, seed) - 0.5) * w * 0.14;
-    const wig = (hashf(i, 8, seed) - 0.5) * w * 0.045;
-    const wRoot = (2.4 + Math.pow(hashf(i, 3, seed), 1.4) * 4.2) * (w / 256);
-    const wTip = wRoot * (0.36 + hashf(i, 12, seed) * 0.3);
+    const drift = (hashf(i, 2, seed) - 0.5) * w * 0.10;
+    const wig = (hashf(i, 8, seed) - 0.5) * w * 0.042;
+    const wRoot = (2.5 + Math.pow(hashf(i, 3, seed), 1.4) * 3.4) * (w / 256);
+    const wTip = wRoot * (0.30 + hashf(i, 12, seed) * 0.32);
     const tone = hashf(i, 4, seed);
-    const dark = tone < 0.3;
-    const cRoot = dark ? [152, 164, 188] : [192, 203, 223];
-    const cMid = dark ? [188, 199, 219] : [228, 234, 244];
-    const cTip = dark ? [212, 222, 238] : [247, 250, 254];
-    const al = edge * (0.85 + hashf(i, 5, seed) * 0.15);
-    const lenF = 0.82 + hashf(i, 13, seed) * 0.18; // ragged tips: each strand ends at its own length
+    const dark = tone < 0.34;
+    const cRoot = dark ? [116, 128, 152] : [148, 160, 182];
+    const cMid = dark ? [192, 202, 220] : [224, 231, 242];
+    const cTip = dark ? [236, 241, 250] : [251, 253, 255];
+    const al = edge * (0.86 + hashf(i, 5, seed) * 0.14);
+    const lenF = 0.70 + hashf(i, 13, seed) * 0.30;
     const L: number[] = [], Rr: number[] = [];
     for (let k = 0; k <= N; k++) {
       const t = k / N;
-      const x = x0 + drift * t * t + Math.sin(t * 3.1 + i * 1.7) * wig * t;
-      const wd = (wRoot + (wTip - wRoot) * Math.pow(t, 0.8)) * 0.5 * (0.5 + 0.5 * Math.min(1, t * 7));
+      const x = x0 + drift * t * t + Math.sin(t * 3.4 + i * 1.7) * wig * t;
+      const wd = (wRoot + (wTip - wRoot) * Math.pow(t, 0.85)) * 0.5 * (0.45 + 0.55 * Math.min(1, t * 6));
       L.push(x - wd); Rr.push(x + wd);
     }
     const ribbon = (ctx: CanvasRenderingContext2D): void => {
@@ -613,39 +701,57 @@ function makeHairCard(w: number, h: number, seed: number): { map: THREE.Texture;
       for (let k = N; k >= 0; k--) { const yy = (k / N) * lenF * h; ctx.lineTo(Rr[k], yy); }
       ctx.closePath();
     };
-    const gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, `rgba(${cRoot[0]},${cRoot[1]},${cRoot[2]},${al * 0.7})`);
-    gr.addColorStop(0.07, `rgba(${cRoot[0]},${cRoot[1]},${cRoot[2]},${al})`);
-    gr.addColorStop(0.45, `rgba(${cMid[0]},${cMid[1]},${cMid[2]},${al})`);
-    gr.addColorStop(0.8, `rgba(${cTip[0]},${cTip[1]},${cTip[2]},${al * 0.9})`);
-    gr.addColorStop(1, `rgba(${cTip[0]},${cTip[1]},${cTip[2]},${al * 0.5})`);
+    const gr = g.createLinearGradient(0, 0, 0, lenF * h);
+    gr.addColorStop(0, `rgba(${cRoot[0]},${cRoot[1]},${cRoot[2]},${al * 0.6})`);
+    gr.addColorStop(0.11, `rgba(${cRoot[0]},${cRoot[1]},${cRoot[2]},${al})`);
+    gr.addColorStop(0.44, `rgba(${cMid[0]},${cMid[1]},${cMid[2]},${al})`);
+    gr.addColorStop(0.82, `rgba(${cTip[0]},${cTip[1]},${cTip[2]},${al * 0.94})`);
+    gr.addColorStop(1, `rgba(${cTip[0]},${cTip[1]},${cTip[2]},${al * 0.45})`);
     ribbon(g); g.fillStyle = gr; g.fill();
-    ribbon(hg); hg.fillStyle = 'rgba(255,255,255,0.85)'; hg.fill();
+    ribbon(hg); hg.fillStyle = 'rgba(255,255,255,0.9)'; hg.fill();
+    g.strokeStyle = 'rgba(40,48,66,0.35)'; g.lineWidth = 0.8; g.stroke();
   }
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
-  map.wrapS = THREE.RepeatWrapping; map.wrapT = THREE.ClampToEdgeWrapping;
+  map.wrapS = THREE.ClampToEdgeWrapping; map.wrapT = THREE.ClampToEdgeWrapping;
+  map.minFilter = THREE.LinearMipmapLinearFilter; map.generateMipmaps = true;
   const d = hg.getImageData(0, 0, w, h).data; const hgt = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) hgt[i] = d[i * 4] / 255;
-  const normal = new THREE.CanvasTexture(normalCanvas(hgt, w, h, 2.4));
-  normal.colorSpace = THREE.NoColorSpace; normal.wrapS = THREE.RepeatWrapping; normal.wrapT = THREE.ClampToEdgeWrapping;
+  const normal = new THREE.CanvasTexture(normalCanvas(hgt, w, h, 2.6));
+  normal.colorSpace = THREE.NoColorSpace; normal.wrapS = THREE.ClampToEdgeWrapping; normal.wrapT = THREE.ClampToEdgeWrapping;
   return { map, normal };
 }
 
-// Brow card: horizontal strands, dense at the inner root and thinning to the tail; a solid dark corner for the lash cards.
+// Brow and lash card (256 x 64): the left 75% holds horizontal brow hairs; the right 25% holds one vertical lash: dark
+// at the root, tapering to a fine curved tip. Brow cards map into the left three quarters; lash cards into the right quarter.
 function makeBrowCard(): THREE.Texture {
-  const w = 128, h = 64;
+  const w = 256, h = 64, bw = 192, lx0 = 192;
   const { c, g } = canvas(w, h);
-  g.fillStyle = 'rgba(56,46,42,1)'; g.fillRect(0, 0, 9, 9);
+  g.fillStyle = 'rgba(56,46,42,1)'; g.fillRect(0, 0, 7, 7);
+  // Lash strand: root at the bottom (v = 0), tip at the top (v = 1), tapering, slight curve.
+  {
+    const cx = lx0 + 32, baseY = h - 2, tipY = 3, cxTip = cx + 2.0;
+    const lash = (t: number): [number, number, number] => {
+      const x = cx + (cxTip - cx) * t + Math.sin(t * 2.4) * 1.6 * t, y = baseY + (tipY - baseY) * t;
+      return [x, y, 2.9 * Math.pow(1 - t, 1.15) + 0.25];
+    };
+    g.beginPath();
+    for (let k = 0; k <= 10; k++) { const [x, y, wd] = lash(k / 10); if (k === 0) g.moveTo(x - wd, y); else g.lineTo(x - wd, y); }
+    for (let k = 10; k >= 0; k--) { const [x, y, wd] = lash(k / 10); g.lineTo(x + wd, y); }
+    g.closePath();
+    const lg = g.createLinearGradient(0, baseY, 0, tipY);
+    lg.addColorStop(0, 'rgba(22,18,17,0.98)'); lg.addColorStop(0.55, 'rgba(38,30,27,0.92)'); lg.addColorStop(1, 'rgba(58,46,40,0.55)');
+    g.fillStyle = lg; g.fill();
+  }
   const strands = 30, N = 8;
   for (let i = 0; i < strands; i++) {
     const y0 = ((i + 0.5) / strands + (hashf(i, 3, 9) - 0.5) * 0.05) * h;
     const edge = Math.min(1, Math.min(y0, h - y0) / (h * 0.14));
     const drift = (hashf(i, 4, 9) - 0.5) * h * 0.42;
     const wig = (hashf(i, 5, 9) - 0.5) * h * 0.1;
-    const wRoot = 1.1 + hashf(i, 6, 9) * 1.1, wTip = wRoot * 0.35;
+    const wRoot = 0.85 + hashf(i, 6, 9) * 0.85, wTip = wRoot * 0.35;
     const dark = hashf(i, 7, 9) < 0.45;
     const c0 = dark ? [104, 92, 86] : [128, 114, 106], c1 = dark ? [140, 126, 116] : [162, 146, 134];
-    const al = edge * (0.7 + hashf(i, 8, 9) * 0.3);
+    const al = edge * (0.48 + hashf(i, 8, 9) * 0.26);
     const L: number[] = [], R: number[] = [];
     for (let k = 0; k <= N; k++) {
       const t = k / N;
@@ -654,10 +760,10 @@ function makeBrowCard(): THREE.Texture {
       L.push(y - wd); R.push(y + wd);
     }
     g.beginPath();
-    for (let k = 0; k <= N; k++) { const xx = (k / N) * w; if (k === 0) g.moveTo(xx, L[k]); else g.lineTo(xx, L[k]); }
-    for (let k = N; k >= 0; k--) { const xx = (k / N) * w; g.lineTo(xx, R[k]); }
+    for (let k = 0; k <= N; k++) { const xx = (k / N) * bw; if (k === 0) g.moveTo(xx, L[k]); else g.lineTo(xx, L[k]); }
+    for (let k = N; k >= 0; k--) { const xx = (k / N) * bw; g.lineTo(xx, R[k]); }
     g.closePath();
-    const gr = g.createLinearGradient(0, 0, w, 0);
+    const gr = g.createLinearGradient(0, 0, bw, 0);
     gr.addColorStop(0, `rgba(${c0[0]},${c0[1]},${c0[2]},${al})`);
     gr.addColorStop(0.55, `rgba(${c0[0]},${c0[1]},${c0[2]},${al * 0.9})`);
     gr.addColorStop(1, `rgba(${c1[0]},${c1[1]},${c1[2]},${al * 0.15})`);
@@ -671,7 +777,7 @@ function makeBrowCard(): THREE.Texture {
 // Opaque combed-strand colour map for the scalp under-layer (no alpha, tiles around the skull).
 function makeHairTile(): THREE.Texture {
   const S = 128; const { c, g } = canvas(S, S);
-  g.fillStyle = '#5d6679'; g.fillRect(0, 0, S, S);
+  g.fillStyle = '#3d4558'; g.fillRect(0, 0, S, S);
   for (let i = 0; i < 90; i++) {
     const x0 = (i + 0.5) / 90 * S + (hashf(i, 1, 55) - 0.5) * 1.4;
     const wig = (hashf(i, 2, 55) - 0.5) * S * 0.1;
@@ -724,7 +830,7 @@ export function getProcTextures(): ProcTextures {
     faceMap: face.map, faceNormal: face.normal, faceRough: face.rough,
     handMap: hand.map, handNormal: hand.normal, handRough: hand.rough,
     iris: makeIris(),
-    hair: card.map, hairNormal: card.normal,
+    hair: card.map, hairNormal: card.normal, sclera: makeSclera(),
     brow: makeBrowCard(),
     hairTile: makeHairTile(),
     leatherNormal: makeLeatherNormal()
