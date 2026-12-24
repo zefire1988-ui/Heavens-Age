@@ -1330,7 +1330,7 @@ export class Panels {
       // Settings / menu
       case 'quality': {
         const q = d.q as 'low' | 'medium' | 'high' | 'ultra';
-        save.settings.quality = q; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
+        save.settings.quality = q; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.applyHeroQuality(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
       }
       case 'hudScale': {
         const v = d.v as HudScaleName;

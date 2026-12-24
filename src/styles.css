@@ -492,3 +492,19 @@ body.touch .touch-layer { display: block; }
 .char-card { padding-bottom: 10px; }
 .char-stage { position: relative; border-radius: 10px; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #16233a 0%, #070b16 70%); border: 1px solid rgba(120,160,220,0.22); }
 .char-stage canvas { display: block; width: 100%; max-width: 380px; height: auto; margin: 0 auto; }
+
+/* ---------- Hero showcase mode (?showcase=1) ---------- */
+body.showcase-mode { overflow: hidden; background: #05070f; }
+body.showcase-mode #ui-layer, body.showcase-mode #hud-layer, body.showcase-mode #game-canvas, body.showcase-mode #fatal { display: none !important; }
+.showcase-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+.showcase-ui { position: fixed; inset: 0; pointer-events: none; font-family: var(--hud-font, Inter, sans-serif); color: #f4efe2; z-index: 5; }
+.sc-title { position: absolute; left: 0; right: 0; top: 12px; text-align: center; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; opacity: 0.92; padding: 0 10px; }
+.sc-title b { font-family: var(--font-display, Cinzel, serif); color: #ffe6a8; letter-spacing: 0.22em; }
+.sc-title span { margin-left: 8px; color: #cfd8ea; }
+.sc-title i { display: block; margin-top: 4px; font-style: normal; font-size: 8.5px; letter-spacing: 0.14em; opacity: 0.6; }
+.sc-row { position: absolute; left: 0; right: 0; display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.sc-views { bottom: 70px; }
+.sc-quality { bottom: 34px; }
+.sc-row button { pointer-events: auto; cursor: pointer; background: rgba(10, 16, 28, 0.74); border: 1px solid rgba(232, 190, 96, 0.35); color: #f0e2c4; padding: 7px 11px; border-radius: 3px; font: inherit; font-size: 9.5px; letter-spacing: 0.15em; text-transform: uppercase; min-height: 32px; }
+.sc-row button.on { background: rgba(232, 190, 96, 0.22); border-color: #e8be60; color: #fff2d0; }
+.sc-stats { position: absolute; left: 8px; right: 8px; bottom: 8px; text-align: center; font-size: 8px; letter-spacing: 0.06em; color: #b9c6dc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

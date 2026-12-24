@@ -3,6 +3,8 @@ import * as THREE from 'three';
 
 export interface TexPack {
   glow: THREE.Texture;
+  /** Soft round contact-shadow blob (black with a radial alpha falloff). */
+  blob: THREE.Texture;
   metalNormal: THREE.Texture;
   metalRough: THREE.Texture;
   rune: THREE.Texture;
@@ -79,6 +81,18 @@ function makeGlow(): THREE.CanvasTexture {
   return tex;
 }
 
+function makeBlob(): THREE.CanvasTexture {
+  const { c, g } = canvas2d(128);
+  const grad = g.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(0,0,0,0.85)');
+  grad.addColorStop(0.45, 'rgba(0,0,0,0.5)');
+  grad.addColorStop(0.8, 'rgba(0,0,0,0.12)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  return tex;
+}
+
 function makeRune(): THREE.CanvasTexture {
   const size = 256;
   const { c, g } = canvas2d(size);
@@ -150,6 +164,6 @@ export function getTextures(): TexPack {
   const terrainNormal = normalFromHeight(th, ts, 4.0);
   const clothNormal = normalFromHeight(th, ts, 1.4);
   terrainNormal.repeat.set(1, 1);
-  pack = { glow: makeGlow(), metalNormal, metalRough, rune: makeRune(), terrainNormal, clothNormal };
+  pack = { glow: makeGlow(), blob: makeBlob(), metalNormal, metalRough, rune: makeRune(), terrainNormal, clothNormal };
   return pack;
 }

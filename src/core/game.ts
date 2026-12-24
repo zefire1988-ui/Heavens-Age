@@ -6,7 +6,7 @@ import type { GameAudio } from './audio';
 import { World } from '../world/world';
 import { createDungeon, type DungeonRuntime } from '../world/dungeon';
 import { Effects } from '../vfx/effects';
-import { HeroRig } from '../entities/rig';
+import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY } from '../entities/rig';
 import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
 import type { Content } from '../data';
 import type { BossDef, DungeonDef, ItemBase, ItemInstance, MonsterDef, PlayerSave, QuestDef, Slot, WorldBossDef } from '../../shared/types';
@@ -82,6 +82,8 @@ const _v3 = new THREE.Vector3();
 
 export class Game {
   ui!: GameUi;
+  private heroRim: THREE.DirectionalLight | null = null;
+  private heroRigSpd = 0; private heroPrevX = 0; private heroPrevZ = 0;
   metrics: PerfMetrics = { frameMs: 16.7, avgFrameMs: 16.7, fps: 60, loadMs: 0, quality: 'high', drawCalls: 0, triangles: 0, chunks: 0 };
   renderer: EngineRenderer;
   scene: THREE.Scene;
@@ -233,11 +235,37 @@ export class Game {
   rebuildRig(): void {
     if (this.rig) this.rig.root.removeFromParent();
     const fashion = this.save.activeFashion && this.hasFashion(this.save.activeFashion) ? findFashion(this.save.activeFashion) ?? null : null;
-    this.rig = new HeroRig(this.save.lineId, this.save.tier, fashion);
+    this.rig = new HeroRig(this.save.lineId, this.save.tier, fashion, { detail: heroDetailForQuality(this.renderer.quality) });
     this.addPlayerRootsToScene();
     this.rig.root.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.rig.root.rotation.y = this.yaw;
+    this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z; this.heroRigSpd = 0;
     this.applyWeaponGlow();
+    this.ensureHeroRim();
+  }
+  /** Rebuilds the hero at the detail level of a graphics preset (quality setting change). */
+  applyHeroQuality(q: string): void {
+    const d = heroDetailForQuality(q);
+    if (this.rig && this.rig.detail !== d) this.rebuildRig();
+    else if (this.heroRim) this.heroRim.intensity = HERO_RIM_INTENSITY[d];
+  }
+  /** Cool rim light behind the hero; its direction follows the camera every frame (see updateHeroLight). */
+  private ensureHeroRim(): void {
+    if (this.heroRim) return;
+    // Half strength in the world: the scene sun is strong, so the rim only adds an edge highlight.
+    const rim = new THREE.DirectionalLight(0x9fc4ff, HERO_RIM_INTENSITY[heroDetailForQuality(this.renderer.quality)] * 0.5);
+    this.scene.add(rim); this.scene.add(rim.target);
+    this.heroRim = rim;
+  }
+  private updateHeroLight(): void {
+    const l = this.heroRim; if (!l) return;
+    l.intensity = HERO_RIM_INTENSITY[heroDetailForQuality(this.renderer.quality)] * 0.5;
+    const cam = this.camera.position;
+    const dx = this.pos.x - cam.x, dz = this.pos.z - cam.z; const len = Math.hypot(dx, dz) || 1;
+    // Behind the hero along the camera-to-hero axis, raised and slightly to the side, so it rims hair and shoulders.
+    l.position.set(this.pos.x + (dx / len) * 5 + (-dz / len) * 1.6, this.pos.y + 3.2, this.pos.z + (dz / len) * 5 + (dx / len) * 1.6);
+    l.target.position.set(this.pos.x, this.pos.y + 1.2, this.pos.z);
+    l.target.updateMatrixWorld();
   }
   private addPlayerRootsToScene(): void {
     this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.effects.parent.removeFromParent(); this.remoteRoot.removeFromParent();
@@ -1336,7 +1364,7 @@ export class Game {
     const foeLine = JOB_LINES[Math.floor(Math.random() * JOB_LINES.length)];
     const botTier = lvl >= 150 ? 2 : lvl >= 60 ? 1 : Math.max(0, this.save.tier);
     const botName = ['Sword Saint Ivar', 'Hexweaver Lyra', 'Hawkeye Soren', 'Dawnkeeper Mirella', 'Beastcaller Oryn', 'Shieldbreaker Halvar', 'Stormcaller Yuki'][Math.floor(Math.random() * 7)];
-    const botRig = new HeroRig(foeLine.id, botTier, null);
+    const botRig = new HeroRig(foeLine.id, botTier, null, { detail: 'low' });
     const botAbilities: MobAbility[] = [
       { name: 'Rune Cleave', kind: 'melee', pct: 1.2, cd: 3.2, range: 4, radius: 0, color: foeLine.colors.glow, vfx: 'slash' },
       { name: 'Golden Whirl', kind: 'ring', pct: 1.5, cd: 8, range: 0, radius: 5.2, color: foeLine.colors.glow, vfx: 'whirl' },
@@ -1421,7 +1449,7 @@ export class Game {
       if (!rp || rp.lineId !== p.lineId || rp.tier !== p.tier || rp.fashion !== p.fashion) {
         if (rp) rp.rig.root.removeFromParent();
         const f = p.fashion ? findFashion(p.fashion) ?? null : null;
-        const rig = new HeroRig(p.lineId, p.tier, f);
+        const rig = new HeroRig(p.lineId, p.tier, f, { detail: 'low' });
         this.remoteRoot.add(rig.root);
         rp = { token: p.token, name: p.name, rig, lineId: p.lineId, tier: p.tier, fashion: p.fashion, x: p.x, y: 0, z: p.z, yaw: p.yaw, tx: p.x, tz: p.z, tyaw: p.yaw };
         this.remotePlayers.set(p.token, rp);
@@ -1545,7 +1573,7 @@ export class Game {
     for (const m of this.party.members) {
       if (!m.ai) continue;
       const job = jobFor(m.lineId, m.tier);
-      const rig = new HeroRig(m.lineId, m.tier, null);
+      const rig = new HeroRig(m.lineId, m.tier, null, { detail: 'low' });
       const off = i === 0 ? 0 : (i === 1 ? -1 : 1);
       const ax = this.pos.x + fx * 3.2 - fz * off * 2.2, az = this.pos.z + fz * 3.2 + fx * off * 2.2;
       rig.root.position.set(ax, 0, az);
@@ -1989,7 +2017,15 @@ export class Game {
     this.rig.root.rotation.y = this.yaw;
     this.rig.root.rotation.z = -this.lean * 0.24;
     this.rig.body.position.y = -rollK * 0.34;
-    this.rig.update(dt, time, { state: moving ? 'run' : (this.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? 1 : 0, attack: this.attackAnim, cast: this.castAnim });
+    // Gait by real speed: walk below 5.5 m/s, run above; the rig blends both cycles and breathes when standing.
+    const mdx = this.pos.x - this.heroPrevX, mdz = this.pos.z - this.heroPrevZ;
+    const jumped = Math.hypot(mdx, mdz) > 2.5;
+    const spd = dt > 0 && !jumped ? Math.hypot(mdx, mdz) / dt : 0;
+    this.heroRigSpd += (Math.min(12, spd) - this.heroRigSpd) * Math.min(1, dt * 14);
+    this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z;
+    const gait: 'walk' | 'run' = this.heroRigSpd < 5.5 ? 'walk' : 'run';
+    this.rig.update(dt, time, { state: moving ? gait : (this.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / 8.6)) : 0, attack: this.attackAnim, cast: this.castAnim });
+    this.updateHeroLight();
     this.rig.body.rotation.x = rollK * Math.PI * 1.7;
     if (this.mountOn && this.mountVisual) {
       const mv = this.mountVisual; const mg = mv.group;

@@ -1,5 +1,7 @@
 # Heavens Age — Asset Credits and Licences
 
+ALL hero character art (armour, weapons, shield, cape, hair, face, eyes, skin, gem and cloth maps) is original and made in code for Heavens Age. Only the CC0 ambientCG and Poly Haven texture files listed below are third-party. No hero, name, logo, emblem or armour design is copied from any other game.
+
 All third-party files used by the hero overhaul are CC0 (public domain dedication) and are stored locally in `public/hero/`.
 Nothing is hotlinked at runtime. Textures were downscaled and converted to WebP to keep the download small.
 

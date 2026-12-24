@@ -273,5 +273,14 @@ function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadConten
   void t0;
 }
 
-// Expose boot so the title screen can be re-entered programmatically (and for diagnostics).
-void boot().catch((e) => fatal(e));
+// ?showcase=1 opens the hero showcase stage (turn, front, back, face views with live stats) instead of the game.
+if (new URLSearchParams(window.location.search).has('showcase')) {
+  void import('./core/showcase').then((m) => {
+    const page = new m.ShowcasePage();
+    (window as any).__aetherfall.showcase = page;
+    page.start();
+  }).catch((e) => fatal(e));
+} else {
+  // Expose boot so the title screen can be re-entered programmatically (and for diagnostics).
+  void boot().catch((e) => fatal(e));
+}
