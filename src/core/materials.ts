@@ -22,6 +22,8 @@ export interface ArmorMats {
   skin: THREE.MeshStandardMaterial;
   /** Painted face atlas material for the head and lids (skin tone, lips, stubble, socket shading, pores). */
   face: THREE.MeshPhysicalMaterial;
+  /** Painted hand atlas material (joint creases, tendons, veins, nail beds, pores) with the same skin tone and scatter. */
+  hand: THREE.MeshPhysicalMaterial;
   lip: THREE.MeshStandardMaterial;
   eye: THREE.MeshStandardMaterial;
   eyeWhite: THREE.MeshStandardMaterial;
@@ -158,6 +160,21 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
       #include <opaque_fragment>`);
   };
   face.customProgramCacheKey = () => 'hero_face_sss';
+  // Hand atlas: same skin tone and warm scatter term, stronger crease normal, matte creases and glossy nails from the map.
+  const hand = new THREE.MeshPhysicalMaterial({
+    color: 0xdcc9bb, map: proc.handMap, normalMap: proc.handNormal, normalScale: new THREE.Vector2(0.42, 0.42),
+    roughness: 1.0, roughnessMap: proc.handRough, metalness: 0.0,
+    sheen: 0.16, sheenRoughness: 0.65, sheenColor: new THREE.Color(0xffd2bc),
+    clearcoat: 0.03, clearcoatRoughness: 0.55, emissive: 0x3a1a12, emissiveIntensity: 0.04, envMapIntensity: 0.38
+  });
+  hand.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      { float _nv = saturate(dot(normalize(normal), normalize(vViewPosition)));
+        float _w = pow(1.0 - _nv, 2.0);
+        outgoingLight += vec3(0.62, 0.20, 0.11) * diffuseColor.rgb * _w * 0.30; }
+      #include <opaque_fragment>`);
+  };
+  hand.customProgramCacheKey = () => 'hero_hand_sss';
 
   // Skin: soft physical material with pore normal, oily roughness variation, sheen and a warm subsurface glow.
   const skin = new THREE.MeshPhysicalMaterial({
@@ -223,7 +240,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     blending: THREE.AdditiveBlending, depthWrite: false
   });
   const shadow = new THREE.MeshBasicMaterial({ map: tex.blob, transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, lip, eye, eyeWhite, iris, cornea, emblem, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
+  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, lip, eye, eyeWhite, iris, cornea, emblem, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;
 }

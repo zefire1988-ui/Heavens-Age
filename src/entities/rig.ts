@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getArmorMats, type ArmorMats } from '../core/materials';
-import { FACE, FACE_UV, lipCurves } from '../core/heroTex';
+import { FACE, FACE_UV, handUV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
 
@@ -64,6 +64,12 @@ class Bin {
   add(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx, tint?: THREE.Color): void {
     const g = geo.index ? geo.toNonIndexed() : geo.clone();
     const mtx = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz));
+    g.applyMatrix4(mtx);
+    this.items.push({ g, m: mat, tint });
+  }
+  /** Add a part through an arbitrary matrix (used by the hands, which are built in their own frame). */
+  addM(geo: THREE.BufferGeometry, mat: THREE.Material, mtx: THREE.Matrix4, tint?: THREE.Color): void {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
     g.applyMatrix4(mtx);
     this.items.push({ g, m: mat, tint });
   }
@@ -323,6 +329,195 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
   return g;
 }
 
+
+// ---------------------------------------------------------------- hands (sculpted, posed around a grip pole)
+// Hand-local frame: +X = thumb side, +Y = fingers, +Z = back of the hand; the palm faces -Z (left-hand chirality,
+// so the -X arm uses the mirrored copy). The fist wraps a pole along X at (y 0.080, z -0.046), radius 0.035.
+const HAND_GRIP = { cy: 0.080, cz: -0.046, y: 0.062 };
+const HAND_FINGERS: { x: number; l: [number, number, number]; r: [number, number, number] }[] = [
+  { x: 0.030, l: [0.040, 0.026, 0.022], r: [0.0104, 0.0096, 0.0086] },
+  { x: 0.010, l: [0.043, 0.028, 0.023], r: [0.0108, 0.0100, 0.0088] },
+  { x: -0.010, l: [0.041, 0.026, 0.022], r: [0.0102, 0.0094, 0.0084] },
+  { x: -0.028, l: [0.034, 0.021, 0.019], r: [0.0092, 0.0084, 0.0074] }
+];
+// Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the vertical sword grip; the -X
+// fist is the mirror image. The sword socket and the shield grip bar are placed from this pose.
+export const HAND_FRAME = (() => {
+  const euler = new THREE.Euler(2.92, 0, 0.3);
+  const A = new THREE.Vector3(0, 1, 0).applyEuler(euler);      // grip axis, toward the guard (blade down)
+  const ex = A.clone().negate();                               // thumb side of the +X hand (up the handle)
+  const ey = new THREE.Vector3(0.26, 0, 0.966); ey.addScaledVector(ex, -ey.dot(ex)).normalize();
+  const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
+  const O = new THREE.Vector3(0.01, -0.40, 0.10);
+  const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
+  const mir = (v: THREE.Vector3): THREE.Vector3 => new THREE.Vector3(-v.x, v.y, v.z);
+  const R = { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler };
+  const L = { O: mir(O), ex: mir(ex), ey: mir(ey), ez: mir(ez), A: mir(A), pole: mir(pole) };
+  return { R, L };
+})();
+// Ring tube along +Y with caps; UVs run round the finger tile (u around, v along).
+function handTube(prof: { y: number; r: number; v: number }[], radial: number): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const n = prof.length;
+  for (let i = 0; i < n; i++) for (let k = 0; k < radial; k++) {
+    const a = (k / radial) * Math.PI * 2;
+    pos.push(Math.cos(a) * prof[i].r, prof[i].y, Math.sin(a) * prof[i].r);
+    const [uu, vv] = handUV('finger', k / radial, prof[i].v);
+    uv.push(uu, vv);
+  }
+  for (let i = 0; i < n - 1; i++) for (let k = 0; k < radial; k++) {
+    const a = i * radial + k, b = i * radial + (k + 1) % radial, c = (i + 1) * radial + k, d = (i + 1) * radial + (k + 1) % radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  const c0 = pos.length / 3; pos.push(0, prof[0].y, 0); uv.push(...handUV('finger', 0.5, prof[0].v));
+  for (let k = 0; k < radial; k++) idx.push(c0, (k + 1) % radial, k);
+  const c1 = pos.length / 3; pos.push(0, prof[n - 1].y, 0); uv.push(...handUV('finger', 0.5, prof[n - 1].v));
+  const base = (n - 1) * radial;
+  for (let k = 0; k < radial; k++) idx.push(c1, base + (k + 1) % radial, base + k);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// One phalanx: tapered, with a knuckle bulge at both joint ends and rounded caps (root at y = 0, tip at y = L).
+function handBone(L: number, r0: number, r1: number, radial: number, rows: number): THREE.BufferGeometry {
+  const prof: { y: number; r: number; v: number }[] = [
+    { y: -r0 * 0.62, r: r0 * 0.30, v: 0.012 }, { y: -r0 * 0.44, r: r0 * 0.74, v: 0.03 }
+  ];
+  for (let i = 0; i <= rows; i++) {
+    const t = i / rows;
+    const kn = Math.exp(-((t / 0.16) ** 2)) + Math.exp(-(((1 - t) / 0.16) ** 2));
+    prof.push({ y: L * t, r: (r0 + (r1 - r0) * t) * (1 + 0.04 * kn), v: t });
+  }
+  prof.push({ y: L + r1 * 0.44, r: r1 * 0.74, v: 0.97 }, { y: L + r1 * 0.62, r: r1 * 0.30, v: 0.988 });
+  return handTube(prof, radial);
+}
+// Fingernail: a small rounded, domed shell on the dorsal side of the fingertip, UV mapped to the nail tile.
+function handNail(centre: THREE.Vector3, dir: THREE.Vector3, out: THREE.Vector3, len: number, wid: number): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const cols = 3, sRows = [-0.5, -0.20, 0.20, 0.5], sWide = [0.58, 0.96, 0.96, 0.62];
+  for (let i = 0; i < sRows.length; i++) for (let j = 0; j < cols; j++) {
+    const s = sRows[i], t = (j / (cols - 1) - 0.5) * sWide[i];
+    const dome = 0.0005 + 0.0009 * (1 - (2 * t) ** 2) + 0.0006 * (1 - (2 * s) ** 2);
+    pos.push(centre.x + dir.x * s * len + t * wid + out.x * dome, centre.y + dir.y * s * len + out.y * dome, centre.z + dir.z * s * len + out.z * dome);
+    const [uu, vv] = handUV('nail', 0.5 + t, 0.08 + (s + 0.5) * 0.84);
+    uv.push(uu, vv);
+  }
+  for (let i = 0; i < sRows.length - 1; i++) for (let j = 0; j < cols - 1; j++) {
+    const a = i * cols + j, b = (i + 1) * cols + j, c = i * cols + j + 1, d = (i + 1) * cols + j + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// Wrist, back of the hand and palm: a superellipse loft with tendons, knuckle ridges, ulnar wrist bump, thenar /
+// hypothenar pads and a shallow palm cup. Planar UVs into the back tile (dorsal) and palm tile (palm side).
+function handHull(radial: number): THREE.BufferGeometry {
+  const rows: [number, number, number, number][] = [
+    [-0.052, 0.0300, 0.0240, 0.000], [-0.026, 0.0310, 0.0240, 0.000], [-0.003, 0.0330, 0.0235, 0.001],
+    [0.020, 0.0390, 0.0215, 0.002], [0.044, 0.0440, 0.0200, 0.000], [0.066, 0.0465, 0.0185, -0.002], [0.086, 0.0460, 0.0170, -0.004]
+  ];
+  const tx = [0.030, 0.010, -0.010, -0.028];
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let ri = 0; ri < rows.length; ri++) {
+    const [y, hw, ht, cz] = rows[ri];
+    for (let k = 0; k < radial; k++) {
+      const a = (k / radial) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      let x = Math.sign(ca) * Math.pow(Math.abs(ca), 0.72) * hw;
+      let z = Math.sign(sa) * Math.pow(Math.abs(sa), 0.72) * ht + cz;
+      const dorsal = sm(-0.10, 0.40, sa), palm = 1 - dorsal;
+      // Palm cup, thenar and hypothenar pads.
+      z += 0.0075 * Math.exp(-(((y - 0.060) / 0.020) ** 2)) * Math.exp(-((x / 0.024) ** 2)) * palm;
+      z -= 0.0060 * Math.exp(-(((x - 0.030) / 0.014) ** 2) - (((y - 0.026) / 0.020) ** 2)) * palm;
+      z -= 0.0045 * Math.exp(-(((x + 0.030) / 0.013) ** 2) - (((y - 0.040) / 0.024) ** 2)) * palm;
+      // Dorsal tendons and knuckle ridges.
+      let td = 0, kn = 0;
+      for (const fxp of tx) { td += Math.exp(-(((x - fxp) / 0.0065) ** 2)); kn += Math.exp(-(((x - fxp) / 0.009) ** 2)); }
+      z += (0.0022 * td * sm(0.005, 0.055, y) + 0.0030 * kn * Math.exp(-(((y - 0.085) / 0.010) ** 2))) * dorsal;
+      // Ulnar bump on the pinky side of the wrist.
+      if (x < -0.018) x -= 0.0032 * Math.exp(-(((y + 0.018) / 0.018) ** 2)) * Math.exp(-(((z - 0.007) / 0.014) ** 2));
+      pos.push(x, y, z);
+      const back = sa >= 0;
+      const [uu, vv] = handUV(back ? 'back' : 'palm', 0.5 + (back ? -1 : 1) * x / 0.135, (y + 0.052) / 0.142);
+      uv.push(uu, vv);
+    }
+  }
+  for (let r = 0; r < rows.length - 1; r++) for (let k = 0; k < radial; k++) {
+    const a = r * radial + k, b = r * radial + (k + 1) % radial, c = (r + 1) * radial + k, d = (r + 1) * radial + (k + 1) % radial;
+    idx.push(a, c, b, b, c, d);
+  }
+  const c0 = pos.length / 3; pos.push(0, -0.056, 0); uv.push(...handUV('back', 0.5, 0.02));
+  for (let k = 0; k < radial; k++) idx.push(c0, (k + 1) % radial, k);
+  const c1 = pos.length / 3; pos.push(0, 0.094, -0.004); uv.push(...handUV('back', 0.5, 0.99));
+  const base = (rows.length - 1) * radial;
+  for (let k = 0; k < radial; k++) idx.push(c1, base + (k + 1) % radial, base + k);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const handCache = new Map<string, THREE.BufferGeometry>();
+/** Full hand skin mesh in hand-local space: wrist, palm, back, four fingers (three phalanges each), thumb and nails. */
+function handGeo(): THREE.BufferGeometry {
+  const radial = D.seg >= 0.9 ? 7 : D.seg >= 0.7 ? 6 : 5, rows = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
+  const hRad = D.seg >= 0.9 ? 12 : D.seg >= 0.7 ? 10 : 8;
+  const key = `${radial}_${rows}_${hRad}`;
+  const hit = handCache.get(key); if (hit) return hit;
+  const V = THREE.Vector3;
+  const parts: THREE.BufferGeometry[] = [handHull(hRad)];
+  const C = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
+  const bend = (g: THREE.BufferGeometry, p: THREE.Vector3, dir: THREE.Vector3): THREE.BufferGeometry => g.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), dir), new V(1, 1, 1)));
+  // Fingers: each phalanx follows the grip circle, so the pads close on the pole and the knuckles bulge at the joints.
+  for (const f of HAND_FINGERS) {
+    const P0 = new V(f.x, 0.086, 0.002);
+    const Rc = Math.hypot(P0.y - C.y, P0.z - C.z);
+    let phi = Math.atan2(P0.y - C.y, P0.z - C.z), J = P0.clone();
+    for (let s = 0; s < 3; s++) {
+      const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
+      const phi2 = phi + 2 * Math.asin(Math.min(0.98, L / (2 * Rc)));
+      const J2 = new V(f.x, C.y + Rc * Math.sin(phi2), C.z + Rc * Math.cos(phi2));
+      const dir = J2.clone().sub(J).normalize();
+      parts.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
+      if (s === 2) {
+        const out = new V(0, Math.sin(phi2), Math.cos(phi2));
+        parts.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+      }
+      J = J2; phi = phi2;
+    }
+  }
+  // Thumb: metacarpal stub from the palm heel, then two phalanges wrapping the pole from the radial side.
+  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.032, -0.022), T1 = new V(0.050, 0.030, -0.051), T2 = new V(0.044, 0.050, -0.081);
+  const chain: [THREE.Vector3, THREE.Vector3, number, number, boolean][] = [
+    [T0, TM, 0.0152, 0.0130, false], [TM, T1, 0.0128, 0.0112, false], [T1, T2, 0.0110, 0.0094, true]
+  ];
+  for (const [p0, p1, r0, r1, tip] of chain) {
+    const dir = p1.clone().sub(p0); const L = dir.length(); dir.normalize();
+    parts.push(bend(handBone(L, r0, r1, radial + 1, rows), p0, dir));
+    if (tip) {
+      const out = new V(0, T2.y - C.y, T2.z - C.z).normalize();
+      parts.push(handNail(p0.clone().addScaledVector(dir, L * 0.72).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.14));
+    }
+  }
+  const geo = mergeGeometries(parts, false)!;
+  handCache.set(key, geo);
+  return geo;
+}
+/** Mirrored copy for the -X arm: x negated and triangle winding reversed, so the faces stay outward. */
+function mirrorXGeo(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = src.clone();
+  const p = g.attributes.position, n = g.attributes.normal, ix = g.index!;
+  for (let i = 0; i < p.count; i++) { p.setX(i, -p.getX(i)); n.setX(i, -n.getX(i)); }
+  const arr = ix.array as Uint16Array | Uint32Array;
+  for (let i = 0; i < arr.length; i += 3) { const t = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = t; }
+  p.needsUpdate = true; n.needsUpdate = true; ix.needsUpdate = true;
+  return g;
+}
 
 // Single-edged rune greatsword blade: straight spine, curved belly and a clipped point (our own shape).
 function makeBladeGeo(): THREE.ExtrudeGeometry {
@@ -930,40 +1125,38 @@ export class HeroRig {
       fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
       fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
       // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
-      fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0);
+      // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
+      if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
       fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
       fb.b(tor(0.075, 0.012, 18, 6), 0, -0.305, 0, Math.PI / 2, 0, 0);
       fb.b(tor(0.088, 0.011, 18, 6), 0, -0.045, 0, Math.PI / 2, 0, 0);
       fb.g(rbox(0.034, 0.24, 0.03, 0.012), 0, -0.17, 0.076, 0.02, 0, 0);
       fb.b(rbox(0.045, 0.07, 0.02, 0.008), 0, -0.17, 0.088);
       rivet(fb, 0, -0.17, 0.1, 0.013);
-      // Gauntlet: palm, back plate, knuckle bar, cuff, articulated fingers (rounded capsules) and thumb.
-      const hy = -0.4;
-      fb.k(rbox(0.09, 0.095, 0.105, 0.026), 0, hy, 0.014);
-      fb.g(rbox(0.096, 0.078, 0.032, 0.014), 0, hy + 0.005, 0.068);
-      fb.b(rbox(0.102, 0.024, 0.108, 0.01), 0, hy - 0.048, 0.022);
-      fb.b(rbox(0.11, 0.03, 0.11, 0.012), 0, hy + 0.045, 0.018);
-      const grip = sx > 0 ? 1 : 0.45;
-      const fx = [-0.034, -0.011, 0.012, 0.035];
-      const segs = cfg.fingerSegs === 3 ? [0.036, 0.028, 0.022] : [0.046, 0.038];
-      const kr = [0.0105, 0.0095, 0.0085];
-      for (let f = 0; f < 4; f++) {
-        const len = f === 0 ? 0.9 : f === 3 ? 0.82 : 1;
-        let py = hy - 0.05, pz = 0.036 + (f === 0 ? 0.004 : 0);
-        let ang = 0;
-        for (let j = 0; j < segs.length; j++) {
-          ang += (j === 0 ? 0.55 : 0.7) * grip * (0.9 + j * 0.08);
-          const L = segs[j] * len;
-          const cy = py - Math.cos(ang) * L * 0.5, cz = pz + Math.sin(ang) * L * 0.5;
-          const r = kr[Math.min(kr.length - 1, j)];
-          const piece = capGeo(r, L - r * 1.3, cfg.fingerSegs === 3 ? 5 : 4, cfg.fingerSegs === 3 ? 2 : 1);
-          if (j === segs.length - 1) fb.b(piece, fx[f], cy, cz, ang, 0, 0); else fb.g(piece, fx[f], cy, cz, ang, 0, 0);
-          py -= Math.cos(ang) * L; pz += Math.sin(ang) * L;
-        }
+      // Gauntlet cuff: flared dark sleeve from the vambrace end to the bent wrist, with a bronze band and a gold rim.
+      const cuffTop = new THREE.Vector3(0, -0.292, 0.010), cuffBot = new THREE.Vector3(0, -0.400, 0.098);
+      const cuffAxis = cuffTop.clone().sub(cuffBot); const cuffLen = cuffAxis.length(); cuffAxis.normalize();
+      const cuffMid = cuffTop.clone().add(cuffBot).multiplyScalar(0.5);
+      const cuffRot = Math.atan2(cuffAxis.z, cuffAxis.y);
+      fb.k(cyl(0.072, 0.056, cuffLen, 14), cuffMid.x, cuffMid.y, cuffMid.z, cuffRot, 0, 0);
+      for (const [t, r, band, tube] of [[0.86, 0.071, 0, 0.010], [0.05, 0.059, 1, 0.009]] as [number, number, number, number][]) {
+        const p = cuffBot.clone().addScaledVector(cuffAxis, cuffLen * t);
+        if (band === 0) fb.b(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
+        else fb.g(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
       }
-      const tx = sx > 0 ? -0.052 : 0.052;
-      fb.g(capGeo(0.0115, 0.03, 5, 2), tx, hy - 0.016, 0.03, 0.5 * grip, sx * 0.5, 0);
-      fb.b(capGeo(0.01, 0.024, 5, 2), tx + sx * -0.004, hy - 0.05, 0.052, 1.1 * grip, sx * 0.5, 0);
+      // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
+      const hf = sx > 0 ? HAND_FRAME.R : HAND_FRAME.L;
+      const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
+      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo()), m.hand, M);
+      // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
+      const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
+      const plate = (g: THREE.BufferGeometry, tint: THREE.Color, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): void => {
+        fb.addM(g, m.armor, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s))), tint);
+      };
+      plate(rbox(0.054, 0.040, 0.013, 0.010), pal.gold, 0, 0.038, 0.026);                    // back-of-hand plate
+      plate(rbox(0.084, 0.012, 0.013, 0.005), pal.bronze, 0, 0.090, 0.018, -0.18, 0, 0);      // knuckle bar
+      for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(8, 6), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0052);
+      plate(rbox(0.024, 0.030, 0.012, 0.006), pal.gold, 0.043, 0.026, -0.004, 0.30, 0.20, -0.30); // thumb plate
       fb.build(fore);
     }
 
@@ -1048,9 +1241,20 @@ export class HeroRig {
     }
 
     // ============================================================ WEAPON SOCKETS AND WEAPONS
-    const handR = new THREE.Group(); handR.name = 'socket_hand_r'; handR.position.set(0, -0.46, 0.055); handR.rotation.set(this.ranged ? -1.05 : 2.92, 0, 0.3);
+    // Sword socket: seated from the hand pose so the grip passes through the closed fist (melee lines); ranged lines keep their old carry.
+    const handR = new THREE.Group(); handR.name = 'socket_hand_r';
+    if (this.ranged) { handR.position.set(0, -0.46, 0.055); handR.rotation.set(-1.05, 0, 0.3); }
+    else { handR.position.copy(HAND_FRAME.R.socket); handR.rotation.copy(HAND_FRAME.R.euler); }
     this.foreR.add(handR);
-    const handL = new THREE.Group(); handL.name = 'socket_hand_l'; handL.position.set(-0.11, -0.44, 0.175); handL.rotation.set(Math.PI / 2 + 0.12, -0.42, 0.12);
+    // Shield socket: the shield keeps its facing normal but is spun about it so the grip bar on its back runs along
+    // the left fist's grip axis, with the bar seated in the closed fingers.
+    const handL = new THREE.Group(); handL.name = 'socket_hand_l';
+    const sOld = new THREE.Euler(Math.PI / 2 + 0.12, -0.42, 0.12);
+    const sZ = new THREE.Vector3(0, 0, 1).applyEuler(sOld);
+    const sX = HAND_FRAME.L.A.clone(); sX.addScaledVector(sZ, -sX.dot(sZ)).normalize();
+    const sY = new THREE.Vector3().crossVectors(sZ, sX).normalize();
+    handL.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(sX, sY, sZ));
+    handL.position.copy(HAND_FRAME.L.pole).addScaledVector(sZ, 0.215);
     this.foreL.add(handL);
     const back = new THREE.Group(); back.name = 'socket_back'; back.position.set(0, 0.45, -0.2);
     this.torso.add(back);
@@ -1061,7 +1265,7 @@ export class HeroRig {
     if (weapon === 'greatsword') {
       // Sunward Vow greatsword: wrapped grip, gem pommel, ring crossguard with two short quillons, single-edged rune blade.
       if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.007, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
       wb.g(sph(16, 12), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
       wb.b(tor(0.05, 0.012, 18, 8), 0, -0.125, 0, Math.PI / 2, 0, 0);
       wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
@@ -1133,6 +1337,17 @@ export class HeroRig {
       if (cfg.rivets) for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; sbin.b(sph(8, 6), Math.cos(a) * radius * 0.95, Math.sin(a) * radius * 0.95, 0.05, 0, 0, 0, radius * 0.026); }
       sbin.k(rbox(radius * 0.9, 0.05, 0.03, 0.012), 0, radius * 0.18, -0.12);
       sbin.k(rbox(radius * 0.9, 0.05, 0.03, 0.012), 0, -radius * 0.2, -0.12);
+      // Grip bar behind the dome, through the left fist: the bar direction is the fist's grip axis in shield-local space.
+      {
+        const inv = handL.quaternion.clone().invert();
+        const dS = HAND_FRAME.L.A.clone().applyQuaternion(inv).normalize();
+        const pS = new THREE.Vector3(0, 0, -0.215);
+        const qBar = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dS);
+        const qTor = qBar.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
+        sbin.addM(cyl(0.019, 0.019, 0.14, 10), m.armor, new THREE.Matrix4().compose(pS, qBar, new THREE.Vector3(1, 1, 1)), pal.dark);
+        for (const t of [-0.06, 0.06]) sbin.addM(tor(0.021, 0.006, 14, 6), m.armor, new THREE.Matrix4().compose(pS.clone().addScaledVector(dS, t), qTor, new THREE.Vector3(1, 1, 1)), pal.bronze);
+        for (const t of [-0.074, 0.074]) sbin.addM(sphereGeo(8, 6), m.armor, new THREE.Matrix4().compose(pS.clone().addScaledVector(dS, t), qBar, new THREE.Vector3(0.023, 0.023, 0.023)), pal.gold);
+      }
       sbin.build(sh);
       addGemGlow(sh, 0, 0, 0.19, radius * 0.62);
       handL.add(sh);

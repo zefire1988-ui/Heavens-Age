@@ -13,6 +13,16 @@ export interface ProcTextures {
   iris: THREE.Texture; hair: THREE.Texture; hairTile: THREE.Texture; brow: THREE.Texture; hairNormal: THREE.Texture;
   leatherNormal: THREE.Texture;
   faceMap: THREE.Texture; faceNormal: THREE.Texture; faceRough: THREE.Texture;
+  handMap: THREE.Texture; handNormal: THREE.Texture; handRough: THREE.Texture;
+}
+
+/** Hand atlas tiles (2x2 grid of 256 px): finger tube, back of hand, palm, nail. [column, row] with row 0 at the top. */
+export const HAND_TILES: Record<'finger' | 'back' | 'palm' | 'nail', [number, number]> = { finger: [0, 0], back: [1, 0], palm: [0, 1], nail: [1, 1] };
+/** Atlas UV for a point in a hand tile: u, v in 0..1, v = 0 at the top of the tile. */
+export function handUV(tile: 'finger' | 'back' | 'palm' | 'nail', u: number, v: number): [number, number] {
+  const [c, r] = HAND_TILES[tile];
+  const cu = Math.max(0, Math.min(1, u)), cv = Math.max(0, Math.min(1, v));
+  return [(c + cu) * 0.5, 1 - (r + cv) * 0.5];
 }
 
 /** Planar face-atlas mapping shared by the head mesh and the painted face texture (headCore local metres). */
@@ -316,6 +326,148 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
   return { map, normal, rough };
 }
 
+// Painted hand atlas: finger tube (joint creases, redness), back of hand (tendons, veins, knuckles), palm (creases,
+// heel pads, cup shade) and nail (bed, lunula, free edge). Same skin tone as the face atlas; pore/crease height map.
+function makeHand(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.Texture } {
+  const S = 512, T = S / 2;
+  const { c, g } = canvas(S, S);
+  const img = g.createImageData(S, S);
+  const hgt = new Float32Array(S * S);
+  const base = (u: number, v: number, seed: number): [number, number, number] => {
+    const n1 = fbm(u * 5 + seed, v * 5 + seed * 1.7, 5, 3) - 0.5;
+    const n2 = vnoise(u * 70, v * 70, seed + 3) - 0.5;
+    const n3 = fbm(u * 2.2 + seed, v * 2.2, 17, 2) - 0.5;
+    return [201 + n1 * 16 + n2 * 4 + n3 * 10, 147 + n1 * 13 + n2 * 4 + n3 * 8, 118 + n1 * 11 + n2 * 3 + n3 * 7];
+  };
+  const segD = (px: number, py: number, ax: number, ay: number, bx: number, by: number): number => {
+    const vx = bx - ax, vy = by - ay; const t = clamp01(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy || 1));
+    return Math.hypot(px - ax - vx * t, py - ay - vy * t);
+  };
+  // Polyline helpers for palm creases.
+  const heart = (t: number): [number, number] => [0.14 + 0.74 * t, 0.34 + 0.05 * Math.sin(t * 3.1 + 0.4) - 0.10 * t];
+  const head = (t: number): [number, number] => [0.20 + 0.62 * t, 0.56 - 0.10 * Math.sin(t * 2.3) - 0.05 * t];
+  const life = (t: number): [number, number] => [0.26 + 0.24 * t - 0.06 * Math.sin(t * 2.6), 0.20 + 0.66 * t];
+  const nearLine = (u: number, v: number, f: (t: number) => [number, number]): number => {
+    let d = 9;
+    for (let i = 0; i < 10; i++) { const a = f(i / 10), b = f((i + 1) / 10); d = Math.min(d, segD(u, v, a[0], a[1], b[0], b[1])); }
+    return d;
+  };
+  for (let py = 0; py < S; py++) for (let px = 0; px < S; px++) {
+    const tx = px >= T ? 1 : 0, ty = py >= T ? 1 : 0;
+    const u = (px - tx * T + 0.5) / T, v = (py - ty * T + 0.5) / T;
+    let r = 0, gr = 0, b = 0, h = 0;
+    const edge = Math.min(1, Math.min(u, 1 - u) * 9, Math.min(v, 1 - v) * 9); // tiles blend to plain tone at the borders
+    const pores = (vnoise(u * 150, v * 150, 7) - 0.5) * 0.5;
+    if (tx === 0 && ty === 0) {
+      // Finger tube: joint crease rings at both ends, knuckle redness, fine skin ridges.
+      [r, gr, b] = base(u, v, 3);
+      const joint = Math.exp(-(((v - 0.01) / 0.14) ** 2)) + Math.exp(-(((v - 0.99) / 0.14) ** 2));
+      r += joint * 8; gr -= joint * 4; b -= joint * 4;
+      let cr = 0;
+      for (const [ln, k] of [[0.135, 0.9], [0.865, 0.9]] as [number, number][]) {
+        const wob = 0.014 * Math.sin(u * 7 + ln * 50) + 0.006 * Math.sin(u * 17 + ln * 90);
+        cr += Math.exp(-(((v - ln - wob) / 0.014) ** 2)) * k;
+      }
+      const wr = 0.5 + 0.5 * Math.sin(u * 60 + fbm(u * 8, v * 8, 31, 2) * 9) * 0.35;
+      const side = 0.75 + 0.25 * Math.cos((u - 0.5) * Math.PI * 2); // stronger on the dorsal and palmar faces
+      cr *= side;
+      const flank = 0.5 - 0.5 * Math.cos(u * Math.PI * 4); // darker sides of the finger
+      r *= (1 - 0.038 * cr) * (1 - 0.09 * flank); gr *= (1 - 0.048 * cr) * (1 - 0.10 * flank); b *= (1 - 0.038 * cr) * (1 - 0.08 * flank);
+      r += (wr - 0.5) * 4; gr += (wr - 0.5) * 3;
+      r += pores * 14; gr += pores * 12; b += pores * 10;
+      h = -cr * 0.28 + (wr - 0.5) * 0.12 + pores * 0.6;
+    } else if (tx === 1 && ty === 0) {
+      // Back of hand: tendon ridges, faint veins, knuckles at the far end, wrist creases at the near end.
+      [r, gr, b] = base(u, v, 11);
+      const tend = [0.29, 0.43, 0.57, 0.71];
+      let tr = 0;
+      for (const tu of tend) { const tc = tu + 0.012 * Math.sin(v * 4 + tu * 20); tr += Math.exp(-(((u - tc) / 0.032) ** 2)); }
+      r += tr * 6; gr += tr * 5; b += tr * 4;
+      const kz = sstep(0.78, 0.97, v);
+      let kn = 0; let kr = 0;
+      for (const tu of tend) { kr += Math.exp(-(((u - tu) / 0.055) ** 2)) * kz; }
+      kn = Math.min(1, kr);
+      r += kn * 20; gr -= kn * 9; b -= kn * 7;
+      // Veins: two soft blue-green branches.
+      let vn = 0;
+      vn += Math.max(0, 1 - Math.abs(v - (0.30 + 0.10 * Math.sin(u * 7.5 + 0.8))) / 0.016) * sstep(0.10, 0.24, u) * (1 - sstep(0.62, 0.86, u));
+      vn += Math.max(0, 1 - Math.abs(v - (0.52 + 0.09 * Math.sin(u * 9 + 2.0))) / 0.014) * sstep(0.34, 0.46, u) * (1 - sstep(0.80, 0.94, u));
+      vn += Math.max(0, 1 - Math.abs(u - (0.36 + 0.05 * Math.sin(v * 9))) / 0.015) * sstep(0.36, 0.46, v) * (1 - sstep(0.66, 0.78, v));
+      vn = Math.min(1, vn);
+      r -= vn * 8; gr += vn * 2; b += vn * 9;
+      // Wrist creases.
+      let wc = Math.exp(-(((v - 0.075 - 0.02 * Math.sin(u * 7)) / 0.012) ** 2)) + 0.8 * Math.exp(-(((v - 0.035 - 0.015 * Math.sin(u * 6 + 1)) / 0.011) ** 2));
+      wc *= sstep(0.30, 0.42, u) * (1 - sstep(0.60, 0.72, u));
+      r *= 1 - 0.24 * wc; gr *= 1 - 0.27 * wc; b *= 1 - 0.23 * wc;
+      r += pores * 14; gr += pores * 12; b += pores * 10;
+      h = tr * 0.55 + vn * 0.35 - wc * 0.9 + pores * 0.55 + kn * 0.25;
+    } else if (tx === 0 && ty === 1) {
+      // Palm: main creases, heel pads, cup shadow.
+      [r, gr, b] = base(u, v, 23);
+      r += 6; gr += 5; b += 4;
+      const d1 = nearLine(u, v, heart), d2 = nearLine(u, v, head), d3 = nearLine(u, v, life);
+      let cr = Math.exp(-((d1 / 0.016) ** 2)) * 0.9 + Math.exp(-((d2 / 0.015) ** 2)) * 0.85 + Math.exp(-((d3 / 0.017) ** 2)) * 1.0;
+      cr *= edge;
+      r *= 1 - 0.27 * cr; gr *= 1 - 0.31 * cr; b *= 1 - 0.27 * cr;
+      const cup = Math.exp(-(((u - 0.5) / 0.24) ** 2) - (((v - 0.46) / 0.24) ** 2));
+      r *= 1 - 0.07 * cup; gr *= 1 - 0.09 * cup; b *= 1 - 0.07 * cup;
+      const th = Math.exp(-(((u - 0.24) / 0.15) ** 2) - (((v - 0.66) / 0.20) ** 2)) + 0.8 * Math.exp(-(((u - 0.77) / 0.12) ** 2) - (((v - 0.66) / 0.22) ** 2));
+      r += th * 7; gr += th * 5; b += th * 4;
+      r += pores * 14; gr += pores * 12; b += pores * 10;
+      h = -cr * 1.4 - cup * 0.5 + th * 0.3 + pores * 0.5;
+    } else {
+      // Nail: bed, lunula at the root (top), pale free edge at the tip (bottom), cuticle and side folds.
+      const fold = Math.min(1, Math.min(u, 1 - u) / 0.075);
+      const tip = sstep(0.84, 0.95, v), root = 1 - sstep(0.02, 0.07, v);
+      r = 214 + (u - 0.5) * 8; gr = 160 + (u - 0.5) * 6; b = 142 + (u - 0.5) * 6;
+      const lun = Math.exp(-(((v - 0.13) / 0.07) ** 2)) * Math.exp(-(((u - 0.5) / 0.28) ** 2));
+      r += lun * 5; gr += lun * 8; b += lun * 6;
+      r += tip * 4; gr += tip * 12; b += tip * 10;
+      const ridge = 0.5 + 0.5 * Math.sin(u * 34 + v * 3);
+      r += (ridge - 0.5) * 6; gr += (ridge - 0.5) * 5; b += (ridge - 0.5) * 5;
+      r = 201 + (r - 201) * fold; gr = 147 + (gr - 147) * fold; b = 118 + (b - 118) * fold;
+      r *= 1 - 0.13 * root; gr *= 1 - 0.16 * root; b *= 1 - 0.13 * root;
+      const plate = sstep(0.0, 0.08, fold) * (1 - tip * 0.6) * sstep(0.0, 0.04, 1 - v);
+      h = plate * 1.6 + lun * 0.2 + ridge * 0.12 + tip * 0.35;
+    }
+    // Fade tile details out at the tile borders so seams between tiles stay plain skin tone.
+    const [br, bg, bb] = base(u, v, tx * 3 + ty * 5 + 1);
+    r = br + (r - br) * Math.max(edge, 0); gr = bg + (gr - bg) * Math.max(edge, 0); b = bb + (b - bb) * Math.max(edge, 0);
+    const i = (py * S + px) * 4;
+    img.data[i] = Math.max(0, Math.min(255, r)); img.data[i + 1] = Math.max(0, Math.min(255, gr)); img.data[i + 2] = Math.max(0, Math.min(255, b)); img.data[i + 3] = 255;
+    hgt[py * S + px] = h;
+  }
+  g.putImageData(img, 0, 0);
+  const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+  const normal = new THREE.CanvasTexture(normalCanvas(hgt, S, S, 1.25));
+  normal.colorSpace = THREE.NoColorSpace; normal.wrapS = normal.wrapT = THREE.ClampToEdgeWrapping; normal.anisotropy = 4;
+  // Roughness: creases matte, tendons and knuckles a little smoother, nails glossy.
+  const R = 256, RT = 128;
+  const { c: rc, g: rg } = canvas(R, R);
+  const rimg = rg.createImageData(R, R);
+  for (let py = 0; py < R; py++) for (let px = 0; px < R; px++) {
+    const tx = px >= RT ? 1 : 0, ty = py >= RT ? 1 : 0;
+    const u = (px - tx * RT + 0.5) / RT, v = (py - ty * RT + 0.5) / RT;
+    let val = 0.58 + (fbm(u * 9, v * 9, 3, 2) - 0.5) * 0.12;
+    if (tx === 0 && ty === 0) {
+      const joint = Math.exp(-(((v - 0.02) / 0.16) ** 2)) + Math.exp(-(((v - 0.98) / 0.16) ** 2));
+      val -= joint * 0.10; val += 0.08 * (Math.exp(-(((v - 0.13) / 0.04) ** 2)) + Math.exp(-(((v - 0.86) / 0.04) ** 2)));
+    } else if (tx === 1 && ty === 0) {
+      val -= 0.10 * sstep(0.78, 0.97, v); val -= 0.06 * sstep(0.2, 0.6, v) * (1 - sstep(0.6, 0.8, v));
+    } else if (tx === 0 && ty === 1) {
+      const cr = Math.exp(-((nearLine(u, v, heart) / 0.03) ** 2)) + Math.exp(-((nearLine(u, v, life) / 0.03) ** 2));
+      val += 0.10 * Math.min(1, cr);
+    } else {
+      val = 0.24 + 0.08 * sstep(0.80, 0.96, v) + 0.10 * (1 - sstep(0.03, 0.09, v));
+    }
+    const q = Math.max(0, Math.min(255, Math.round(val * 255))); const i = (py * R + px) * 4;
+    rimg.data[i] = rimg.data[i + 1] = rimg.data[i + 2] = q; rimg.data[i + 3] = 255;
+  }
+  rg.putImageData(rimg, 0, 0);
+  const rough = new THREE.CanvasTexture(rc); rough.colorSpace = THREE.NoColorSpace; rough.wrapS = rough.wrapT = THREE.ClampToEdgeWrapping;
+  return { map, normal, rough };
+}
+
 function makeIris(): THREE.Texture {
   const S = 128; const { c, g } = canvas(S, S);
   g.clearRect(0, 0, S, S);
@@ -477,10 +629,12 @@ export function getProcTextures(): ProcTextures {
   if (proc) return proc;
   const skin = makeSkin();
   const face = makeFace();
+  const hand = makeHand();
   const card = makeHairCard(256, 512, 5);
   proc = {
     skinMap: skin.map, skinNormal: skin.normal, skinRough: skin.rough,
     faceMap: face.map, faceNormal: face.normal, faceRough: face.rough,
+    handMap: hand.map, handNormal: hand.normal, handRough: hand.rough,
     iris: makeIris(),
     hair: card.map, hairNormal: card.normal,
     brow: makeBrowCard(),

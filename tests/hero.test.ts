@@ -30,7 +30,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import {
-  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY,
+  HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME,
   heroDetailForQuality, setHeroDetail, getHeroDetail
 } from '../src/entities/rig';
 import { QUALITY_PRESETS } from '../shared/constants';
@@ -71,8 +71,8 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 });
 
 test('hero material set is complete and used on every preset', () => {
-  const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow'] as const;
+  const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
+  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'emblem', 'cape', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -87,6 +87,8 @@ test('hero material set is complete and used on every preset', () => {
     assert.ok(m.skin.map && m.skin.normalMap && m.skin.roughnessMap, 'skin maps');
     assert.ok(m.face.map && m.face.normalMap && m.face.roughnessMap, 'painted face atlas maps');
     assert.ok(m.face.map.image.width >= 768 && m.face.map.image.height >= 768, 'face atlas is high resolution');
+    assert.ok(m.hand.map && m.hand.normalMap && m.hand.roughnessMap, 'hand skin maps (crease and nail atlas)');
+    assert.ok(m.hand.map.image.width >= 512 && m.hand.normalMap.image.width >= 512, 'hand atlas is high resolution');
     assert.ok(m.brow.map && m.brow.alphaTest > 0 && m.brow.side === THREE.DoubleSide, 'brows are alpha hair cards');
     assert.ok(m.hairCard.map.image.width === 256 && m.hairCard.map.image.height === 512, 'hair strand card texture');
     assert.ok(m.hairShell.map === m.hairCard.map, 'strand shell shares the hair strand texture');
@@ -265,6 +267,70 @@ test('lids blink by rotating around the eye centres and the gaze drifts slightly
   let gMin = 9, gMax = -9;
   for (let i = 0; i < 600; i++) { rig.update(1 / 60, 1 + i / 60, IDLE); gMin = Math.min(gMin, rig.eyeGaze.rotation.y); gMax = Math.max(gMax, rig.eyeGaze.rotation.y); }
   assert.ok(gMax - gMin > 0.01 && gMax < 0.08 && gMin > -0.08, `gaze stays forward within a small range (${gMin.toFixed(3)}..${gMax.toFixed(3)})`);
+});
+
+test('hands: sculpted fingers, thumb and nails on every preset, gripping the sword and the shield bar', () => {
+  const VO = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  for (const d of HERO_DETAILS) {
+    for (const line of ['mercenary', 'archer', 'magician', 'priest', 'summoner'] as const) {
+      const rig = hero(d, line);
+      const m = rig.mats;
+      rig.update(1 / 60, 0.5, VO); rig.root.updateMatrixWorld(true);
+      // One hand mesh per forearm, on the hand skin material, parented to the forearm.
+      const hands: any[] = [];
+      rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.hand) hands.push(o); });
+      assert.equal(hands.length, 2, `${d}/${line}: expected two hand meshes`);
+      const hr = hands.find((o) => o.parent === rig.foreR), hl = hands.find((o) => o.parent === rig.foreL);
+      assert.ok(hr && hl, `${d}/${line}: hands must be parented to the forearms`);
+      for (const [h, hf, mir] of [[hr, HAND_FRAME.R, 1], [hl, HAND_FRAME.L, -1]] as [any, any, number][]) {
+        // The mesh geometry sits in forearm space; bring it back into the hand's own frame for the shape checks.
+        const g = h.geometry.clone(); const pos = g.attributes.position, uv = g.attributes.uv;
+        assert.ok(pos.count >= 2400, `${d}/${line}: hand mesh too coarse (${pos.count} verts)`);
+        g.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
+        g.computeBoundingBox(); const bb = g.boundingBox!;
+        g.dispose();
+        // Thumb side reaches past the palm edge, fingertips wrap round to the palm side, wrist stub runs up into the cuff.
+        assert.ok(mir > 0 ? bb.max.x > 0.055 : bb.min.x < -0.055, `${d}/${line}: thumb missing (x ${(mir > 0 ? bb.max.x : bb.min.x).toFixed(3)})`);
+        assert.ok(bb.min.z < -0.082, `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
+        assert.ok(bb.max.z > 0.018, `${d}/${line}: back of hand missing (${bb.max.z.toFixed(3)})`);
+        assert.ok(bb.max.y > 0.12 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
+        // Atlas usage: finger tubes, back of hand, palm and five nails (the nail tile is the bottom-right quarter).
+        let nail = 0, finger = 0, back = 0, palm = 0;
+        for (let i = 0; i < uv.count; i++) {
+          const u = uv.getX(i), v = uv.getY(i);
+          if (u >= 0.5 && v <= 0.5) nail++; else if (u < 0.5 && v >= 0.5) finger++; else if (u >= 0.5) back++; else palm++;
+        }
+        assert.ok(nail >= 50, `${d}/${line}: nails missing (${nail} nail verts)`);
+        assert.ok(finger >= 800 && back >= 20 && palm >= 20, `${d}/${line}: hand atlas tiles unused (${finger}/${back}/${palm})`);
+      }
+      // Sword hand: the fist's grip pole lies on the weapon's handle axis at the handle middle, and the pole runs
+      // parallel to the handle, so the fingers close around the grip.
+      const poleW = HAND_FRAME.R.pole.clone().applyMatrix4(hr.parent.matrixWorld);
+      const poleDir = HAND_FRAME.R.ex.clone().transformDirection(hr.parent.matrixWorld);
+      const wInv = rig.weapon.matrixWorld.clone().invert();
+      const inW = poleW.clone().applyMatrix4(wInv);
+      const wDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld);
+      // Melee lines (greatsword, scepter): the handle runs through the closed fist. Ranged lines keep their old carry.
+      if (!rig.ranged) {
+        assert.ok(Math.abs(Math.abs(poleDir.dot(wDir)) - 1) < 1e-3, `${d}/${line}: fist axis ${poleDir.dot(wDir).toFixed(4)} is not parallel to the weapon handle`);
+        assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004, `${d}/${line}: weapon handle misses the fist centre (${inW.x.toFixed(3)}, ${inW.z.toFixed(3)})`);
+        assert.ok(inW.y > -0.02 && inW.y < 0.14, `${d}/${line}: fist grips outside the handle (${inW.y.toFixed(3)})`);
+      }
+      // Shield hand: the shield's grip bar behind the dome sits in the fist and runs along the fist's grip axis.
+      if (rig.shield) {
+        const barInS = new THREE.Vector3(0, 0, -0.215);
+        const barW = barInS.clone().applyMatrix4(rig.shield.matrixWorld);
+        const lpW = HAND_FRAME.L.pole.clone().applyMatrix4(hl.parent.matrixWorld);
+        // Compare world positions of the bar centre and the fist pole.
+        assert.ok(barW.distanceTo(lpW) < 0.004, `${d}: shield grip bar is ${barW.distanceTo(lpW).toFixed(3)} m from the fist centre`);
+      }
+    }
+  }
+  // The high-detail hands carry more geometry than the low copy, and the hands cost at most two draws.
+  const v = (rig: HeroRig): number => { let n = 0; rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand) n += o.geometry.attributes.position.count; }); return n; };
+  assert.ok(v(hero('high')) > v(hero('low')), 'high has denser hands than low');
+  const counts = (detail: 'high' | 'low'): number => { const r = hero(detail); let n = 0; r.root.traverse((o: any) => { if (o.isMesh && o.material === r.mats.hand) n++; }); return n; };
+  assert.ok(counts('high') <= 2 && counts('low') <= 2, 'hands add at most two draws');
 });
 
 test('idle breathing, walk cycle and run cycle are distinct', () => {
