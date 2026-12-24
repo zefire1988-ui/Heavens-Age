@@ -46,6 +46,8 @@ Nothing is hotlinked at runtime. Every map was downscaled to 512×512 WebP. Deta
 - Water ripple normal map, needle and leaf-card textures: `src/world/world.ts`.
 - Fractured rock, layered conifer, leaf-card crown and snow cap geometry: `src/world/world.ts`.
 - Merged crate, barrel and fence geometry: `src/world/props.ts`.
+- Nine continent citadels (towers, curtain walls, gatehouses with portcullis, keeps, chapels, timber and kasbah houses, stalls, wells, waystones, minarets, pishtaqs, crystal clusters) and their static merge pass: `src/world/citadelKit.ts`, `src/world/citadel.ts`, art notes in `ART_DIRECTION.md`. No new texture or model files were added for them.
+- Low-poly lantern and brazier cores (`lampCore`, an 8×6 sphere) folded into the merged citadel buckets: `src/world/buildings.ts`.
 - Texture loading after boot and surface hookup: `src/core/worldTex.ts`.
 
 ## Generated in code (original work, no download)

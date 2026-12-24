@@ -1076,6 +1076,12 @@ export class World {
     this.townGroup.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!(mesh as any).isMesh) return;
+      // Merged citadel meshes carry the blocker boxes of every piece that was folded into them.
+      const boxes = (o.userData as any).camBoxes as { x: number; y: number; z: number; yaw: number; hx: number; hy: number; hz: number; lx: number; ly: number; lz: number }[] | undefined;
+      if ((o.userData as any).noCamBlock) {
+        if (boxes) for (const b of boxes) this.camBlockers.push(makeBlocker(b.x, b.y, b.z, b.yaw, b.hx, b.hy, b.hz, b.lx, b.ly, b.lz));
+        return;
+      }
       const m = (mesh as any).material as THREE.Material | undefined;
       if (!m || (m as any).isSpriteMaterial) return;
       const geo = mesh.geometry as THREE.BufferGeometry;

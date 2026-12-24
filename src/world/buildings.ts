@@ -82,6 +82,14 @@ function lampMats(H: MonHelpers): { iron: THREE.MeshStandardMaterial; core: THRE
   return lampMatCache;
 }
 
+/** Low-poly glowing lamp core (same extents as the old 16x10 sphere, about a third of the triangles). */
+function lampCore(g: THREE.Group, mat: THREE.Material, r: number, sy: number, y = 0): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(r, 8, 6), mat);
+  mesh.position.set(0, y, 0); mesh.scale.set(1, sy, 1); mesh.castShadow = false; mesh.receiveShadow = false;
+  g.add(mesh);
+  return mesh;
+}
+
 /**
  * Small iron lantern: hipped cap, base plate, four corner bars and two hoops around a warm glass core,
  * plus a small warm glow. Size at s = 1 is about 0.6 x 1.04 x 0.6 m (frame) with a 0.27 m core.
@@ -96,7 +104,7 @@ export function addLantern(parent: THREE.Object3D, H: MonHelpers, x: number, y: 
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) fr(H.box(g, lm.iron, 0.045, 0.74, 0.045, sx * 0.21, 0, sz * 0.21, 0, 0, 0, false));
   for (const sy of [-1, 1]) for (const sz of [-1, 1]) fr(H.box(g, lm.iron, 0.5, 0.05, 0.05, 0, sy * 0.31, sz * 0.21, 0, 0, 0, false));
   for (const sy of [-1, 1]) for (const sx of [-1, 1]) fr(H.box(g, lm.iron, 0.05, 0.05, 0.5, sx * 0.21, sy * 0.31, 0, 0, 0, 0, false));
-  const core = H.sphere(g, lm.core, 0.135, 0, 0.0, 0, 1, 1.15, 1, false); core.userData.lampPart = 'core';
+  const core = lampCore(g, lm.core, 0.135, 1.15); core.userData.lampPart = 'core';
   const glow = H.glowSprite(g, color, 1.9, 0, 0.0, 0, 0.5); glow.userData.lampPart = 'glow';
   return g;
 }
@@ -109,7 +117,7 @@ export function addBrazier(parent: THREE.Object3D, H: MonHelpers, x: number, y: 
   fr(H.cyl(g, lm.iron, 0.26, 0.34, 0.1, 0, 0.05, 0, 8, 0, 0, 0, false));
   fr(H.cyl(g, lm.iron, 0.1, 0.16, 0.95, 0, 0.57, 0, 8, 0, 0, 0, false));
   fr(H.cyl(g, lm.iron, 0.64, 0.34, 0.42, 0, 1.22, 0, 10, 0, 0, 0, false));
-  const core = H.sphere(g, lm.core, 0.24, 0, 1.27, 0, 1, 0.6, 1, false); core.userData.lampPart = 'core';
+  const core = lampCore(g, lm.core, 0.24, 0.6, 1.27); core.userData.lampPart = 'core';
   const glow = H.glowSprite(g, color, 2.2, 0, 1.36, 0, 0.5); glow.userData.lampPart = 'glow';
   return g;
 }
@@ -251,10 +259,12 @@ export function auditBuildingMaterials(root: THREE.Object3D): BuildingAudit {
       row = { key: `${m.type} #${m.color.getHexString()}${kind ? ' [' + kind + ']' : ''}${plain ? ' (plain)' : ''}`, colour: '#' + m.color.getHexString(), kind, map: !!m.map, normalMap: !!m.normalMap, meshes: 0, plain };
       byMat.set(m, row);
     }
-    row.meshes++;
+    // Merged citadel meshes stand for all the pieces that were folded into them.
+    const pieces = Math.max(1, (mesh.userData.mergedCount as number) || 1);
+    row.meshes += pieces;
     if (kind) {
-      textured++;
-    } else if (plain) plainMeshes++;
+      textured += pieces;
+    } else if (plain) plainMeshes += pieces;
     else { unregistered++; if (unregistered <= 6) issues.push(`unregistered colour-only material ${row.key} on ${mesh.geometry.type}`); }
   });
   for (const row of byMat.values()) {
@@ -271,6 +281,8 @@ export function auditLanterns(root: THREE.Object3D): { count: number; issues: st
   root.traverse((o) => {
     if (!(o.userData && (o.userData.lantern || o.userData.brazier))) return;
     count++;
+    // Merged citadels fold lamp frames and cores into two shared buckets; the group keeps the count and was audited before merging.
+    if (o.userData.lanternMerged) return;
     const fb = new THREE.Box3(), cb = new THREE.Box3(); let hasFrame = false, hasCore = false, glow = 0;
     o.traverse((c) => {
       const part = c.userData?.lampPart as string | undefined;
