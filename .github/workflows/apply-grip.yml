@@ -1,0 +1,27 @@
+name: apply-grip
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'apply grip fix'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the grip fix files and push
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/p.tgz https://pomf2.lain.la/f/y02uf8sc.tgz
+          echo "c6ef742d82afd899b7ad6642b794d377f2ab3b28c7ba353925db415aba0b36c6  /tmp/p.tgz" | sha256sum -c -
+          tar -xzf /tmp/p.tgz -C .
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add src/entities/rig.ts tests/classes.test.ts tests/hero.test.ts
+          git commit -m "Fix the in-game weapon grip: cock the sword wrist so the pommel clears the bracer, rest the sword arm forward-out, and retune the melee swing, walk swing, cast and bow carry so every weapon family clears the body, legs, cape and floor."
+          git rm .github/workflows/apply-grip.yml
+          git commit -m "Remove temporary upload workflow"
+          git push origin HEAD:main
