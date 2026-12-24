@@ -1,0 +1,25 @@
+name: upload-face5
+on: push
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch, verify and extract the build
+        run: |
+          curl -fsSL -o /tmp/face5.tgz https://pomf2.lain.la/f/jgwpr9fv.tgz
+          echo "67fa13b95d5bf12ccc6de1eda8873671fffdc9d95f83e78c757efc47516f404c  /tmp/face5.tgz" | sha256sum -c -
+          tar -xzf /tmp/face5.tgz
+      - name: Commit and push
+        run: |
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git rm -q -- .github/workflows/upload-face5.yml
+          git add -A -- HERO_RESEARCH.md src/core/heroTex.ts src/core/materials.ts src/entities/rig.ts tests/hero.test.ts dist/index.html dist/assets
+          git commit -q -m "Face polish pass: sclera and iris maps, lash cards, strand-card hair layers, rebuilt ears, softer nose"
+          git push origin HEAD:main
