@@ -1,0 +1,28 @@
+name: upload-start
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upload-start.yml'
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch, verify and apply the upload
+        run: |
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -A 'Mozilla/5.0' -o /tmp/ha-start.tgz https://pomf2.lain.la/f/f3wv6w62.tgz
+          echo '42893417c1668902a1651368aa65114a3a6db70b9cea134da0bb86b8ed3c4fd0  /tmp/ha-start.tgz' | sha256sum -c -
+          tar -xzf /tmp/ha-start.tgz -C .
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add -A -- index.html src/main.ts src/core/startflow.ts src/core/bootRoutes.ts src/core/fallback.ts src/styles.css tests/startflow.test.ts tests/classes.test.ts
+          git rm -q -- .github/workflows/upload-start.yml
+          git commit -m "Harden the start flow: login always first (saved session only offers Continue as), plain fallback login with Try again, strict routes, phone-top login form"
+          git push origin HEAD:main
