@@ -29,6 +29,11 @@ import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
 import { getTextures } from './textures';
 import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
+import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
+import { getHolidayTemplate } from '../entities/holidayBosses';
+
+/** Live holiday event as served by /api/events/status (server keeps the schedule). */
+interface HolidayLive { id: string; name: string; icon: string; palette: number[]; bossId: string }
 
 export interface GameUi {
   toast(msg: string, kind?: string): void;
@@ -61,7 +66,9 @@ interface Mob {
   group: THREE.Group; refs: CreatureRefs | null; rig: HeroRig | null;
   x: number; y: number; z: number; homeX: number; homeZ: number; yaw: number;
   dead: boolean; aggro: boolean; state: 'idle' | 'chase' | 'attack'; attackCd: number; abilityCd: number[];
-  abilities: MobAbility[]; drops: { baseId: string; chance: number; count?: number }[]; special?: { kind: 'dungeon'; def: DungeonDef } | { kind: 'worldboss'; def: WorldBossDef };
+  abilities: MobAbility[]; drops: { baseId: string; chance: number; count?: number }[]; special?: { kind: 'dungeon'; def: DungeonDef } | { kind: 'worldboss'; def: WorldBossDef } | { kind: 'holiday'; def: HolidayBossDef };
+  /** Holiday boss: seconds left with the weak point open, and the glowing weak mesh. */
+  exposed?: number; weakMesh?: THREE.Object3D | null;
   attackAnim: number; castAnim: number; aiTimer: number; stagger: number; wanderT: number; wanderA: number; deathT: number; hitT: number; damageDealt: number; phase: number; enraged: boolean; sizeScale: number;
   elite?: 'elite' | 'champion' | null; packAlert?: boolean; kbT?: number; kbX?: number; kbZ?: number;
 }
@@ -126,6 +133,8 @@ export class Game {
   private trackTimer = 0; private interactTarget: InteractTarget | null = null; private promptShown: string | null = null;
   private visitedTimer = 0; private saveDirty = false; private saveTimer = 0; private hostiles: Mob[] = [];
   private worldBossCache: BossSnapshot | null = null;
+  private holidayEvent: HolidayLive | null = null;
+  private holidayT = 0; private holidayLoaded = false; private holidayAt = 0;
   // world interaction
   atJobMaster = false; jobNpcName = '';
   private uiOpen = false;
@@ -196,6 +205,7 @@ export class Game {
     this.world.setOwnedTown(this.save.guildhouse.owned ? this.save.guildhouse.townId : '');
     this.syncCitadelState();
     this.spawnWorldBosses();
+    void this.refreshHoliday(true);
     this.refreshPet();
     this.refreshMount();
     this.refreshQuests(false);
@@ -326,8 +336,42 @@ export class Game {
     if (res.save) this.applyServerAssets(res.save);
     if (res.ok === false && res.message) this.ui?.toast(res.message, 'warn');
   }
-  private syncCitadelState(): void {
+  private localHoliday(): HolidayLive | null {
     const ev = activeEvent(new Date());
+    return ev ? { id: ev.id, name: ev.name, icon: ev.icon, palette: ev.palette, bossId: ev.boss } : null;
+  }
+  /** The live holiday event, with the boss that guards it. */
+  holidayNow(): HolidayLive | null { return this.holidayEvent ?? this.localHoliday(); }
+  /**
+   * Pulls the live event from the server schedule (/api/events/status) so every player sees the same event and boss.
+   * Falls back to the shared calendar only when the server cannot be reached (offline play).
+   */
+  private async refreshHoliday(force = false): Promise<void> {
+    if (!force && this.holidayLoaded && Date.now() - this.holidayAt < 60000) return;
+    this.holidayAt = Date.now(); this.holidayT = this.time;
+    let ev: HolidayLive | null = null; let got = false;
+    try {
+      if (typeof fetch === 'function') {
+        const res = await fetch('/api/events/status', { headers: { accept: 'application/json' } });
+        if (res.ok) {
+          const j: any = await res.json(); got = true;
+          ev = j && j.active ? { id: String(j.active.id), name: String(j.active.name), icon: String(j.active.icon), palette: Array.isArray(j.active.palette) ? j.active.palette : [], bossId: String(j.active.bossId || j.active.boss?.id || '') } : null;
+        }
+      }
+    } catch { /* offline: use the shared calendar below */ }
+    if (!got) ev = this.localHoliday();
+    this.holidayLoaded = true;
+    const prev = this.holidayEvent;
+    this.holidayEvent = ev;
+    const prevBoss = prev?.bossId ?? null, nextBoss = ev?.bossId ?? null;
+    if (prev?.id !== ev?.id || prev?.name !== ev?.name) this.syncCitadelState();
+    if (prevBoss !== nextBoss) {
+      for (const m of this.openMobs) if (m.special?.kind === 'holiday' && m.special.def.id !== nextBoss) { m.dead = true; m.deathT = 0.01; m.hp = 0; this.activeBosses.delete(m.defId); }
+      this.spawnWorldBosses();
+    }
+  }
+  private syncCitadelState(): void {
+    const ev = this.holidayEvent ?? this.localHoliday();
     this.world.setCitadelState(this.save.citadels, ev ? { id: ev.id, name: ev.name, icon: ev.icon, palette: ev.palette } : null);
   }
   /** Called by the account layer when the server returns the authoritative assets for this hero. */
@@ -771,18 +815,42 @@ export class Game {
   private spawnWorldBosses(): void {
     const now = Date.now();
     for (const def of this.content.worldBossesByContinent[this.continentId]) {
+      const live = this.activeBosses.get(def.id);
+      if (live && !live.dead) continue; // already standing: spawnWorldBosses can be called again safely
       const key = `wb_${def.id}_respawn`;
       if (this.save.flags[key] && now < this.save.flags[key]) continue;
       const y = groundHeight(def.spawn.x, def.spawn.z);
       const mob = this.createCreatureMob(def.id, def.name, def.level, def.hp, def.atk, Math.round(xpRewardForLevel(def.level) * 14), def.scale, def.body, def.parts, def.palette, def.abilities, def.loot, 'worldboss', { kind: 'worldboss', def });
       mob.x = def.spawn.x; mob.y = y; mob.z = def.spawn.z; mob.homeX = mob.x; mob.homeZ = mob.z;
-      this.openMobs.push(mob); this.activeBosses.set(def.id, mob);
+      this.openMobs.push(mob); this.activeBosses.set(def.id, mob); this.mobRoot.add(mob.group);
       mob.group.position.set(mob.x, mob.y, mob.z);
+    }
+    // Live holiday boss: one per continent, next to that continent's first world-boss site. The schedule (and so the boss) comes from the server.
+    const hb = holidayBossForEvent(this.holidayNow()?.id);
+    if (hb && !this.activeBosses.has(hb.id)) {
+      const key = `hb_${hb.id}_respawn`;
+      if (!(this.save.flags[key] && now < this.save.flags[key])) {
+        const base = this.content.worldBossesByContinent[this.continentId]?.[0];
+        if (base) {
+          const st = holidayBossStats(hb, this.continentId);
+          const hx = base.spawn.x + hb.spawnOffset[0], hz = base.spawn.z + hb.spawnOffset[1];
+          const tpl = getHolidayTemplate(hb);
+          const xp = Math.round(xpRewardForLevel(st.level) * 14);
+          const mob = this.createCreatureMob(hb.id, hb.name, st.level, st.hp, st.atk, xp, hb.scale, 'biped', [], hb.palette, hb.abilities as MobAbility[], hb.loot, 'worldboss', { kind: 'holiday', def: hb }, tpl);
+          mob.x = hx; mob.y = groundHeight(hx, hz); mob.z = hz; mob.homeX = hx; mob.homeZ = hz;
+          mob.radius = 2.4 * hb.scale;
+          mob.weakMesh = (mob.refs?.group.getObjectByName('weak') as THREE.Object3D | null) ?? null;
+          mob.exposed = 0;
+          mob.group.rotation.y = Math.PI + Math.atan2(hx - base.spawn.x, hz - base.spawn.z);
+          this.openMobs.push(mob); this.activeBosses.set(hb.id, mob); this.mobRoot.add(mob.group);
+          mob.group.position.set(mob.x, mob.y, mob.z);
+        }
+      }
     }
   }
 
-  private createCreatureMob(defId: string, name: string, level: number, hp: number, atk: number, xp: number, scale: number, body: string, parts: string[], palette: number[], abilities: MobAbility[], drops: { baseId: string; chance: number; count?: number }[], kind: Mob['kind'], special?: Mob['special']): Mob {
-    const tpl = getMonsterTemplate(`${body}|${parts.slice().sort().join(',')}|${palette.join(',')}|${bits(scale)}`, { body, parts, palette, scale });
+  private createCreatureMob(defId: string, name: string, level: number, hp: number, atk: number, xp: number, scale: number, body: string, parts: string[], palette: number[], abilities: MobAbility[], drops: { baseId: string; chance: number; count?: number }[], kind: Mob['kind'], special?: Mob['special'], tplOverride?: CreatureRefs): Mob {
+    const tpl = tplOverride ?? getMonsterTemplate(`${body}|${parts.slice().sort().join(',')}|${palette.join(',')}|${bits(scale)}`, { body, parts, palette, scale });
     const refs = cloneCreature(tpl);
     const group = refs.group;
     const m: Mob = {
@@ -888,6 +956,9 @@ export class Game {
 
   private damageMob(mob: Mob, amount: number, crit: boolean, color = '#fff0c0', source: 'player' | 'pet' = 'player'): void {
     if (mob.dead) return;
+    // Holiday boss weak point: a hit while the weak point is open deals extra damage and always crits.
+    const weakHit = mob.special?.kind === 'holiday' && source === 'player' && (mob.exposed ?? 0) > 0;
+    if (weakHit && mob.special?.kind === 'holiday') { amount *= mob.special.def.weak.mult; crit = true; }
     const dmg = Math.max(1, Math.round(amount));
     if (mob.kind === 'arena' && this.arena) {
       if (this.arena.pvp) {
@@ -902,6 +973,7 @@ export class Game {
     const topY = mob.y + (mob.refs?.height ?? 2.4) * mob.sizeScale + (mob.kind === 'worldboss' ? 3 : 0.8);
     // Crit numbers pop bigger and float with a crit tag.
     this.effects.damageNumber(mob.x + (Math.random() - 0.5) * 0.8, topY, mob.z, crit ? `${dmg}!` : String(dmg), crit ? '#ffe27a' : color, crit);
+    if (weakHit && mob.special?.kind === 'holiday') this.effects.damageNumber(mob.x + 0.6, topY + 0.7, mob.z, `WEAK POINT! ${mob.special.def.weak.name}`, '#ffe27a', true);
     // Hit flash on the struck model plus a bright spark burst.
     this.effects.hitFlash(mob.x, mob.y + 1.2 * mob.sizeScale, mob.z, 1.4 * mob.sizeScale, crit ? 0xffe27a : 0xffffff);
     // Brief hit stop on heavy hits and crits (deliberate impact beat).
@@ -973,6 +1045,25 @@ export class Game {
       if (Math.random() < 0.5) { const st = Math.random() < 0.5 ? `stone_eq_${tier}` : `stone_acc_${tier}`; this.spawnDrop(st, 1, mob.x, mob.y, mob.z - 1.2, true); rewards.push(`Forge stone: ${this.content.items.get(st)?.name ?? st}`); }
       this.ui?.toast(`${dd.boss.name} is defeated! ${first ? 'First clear bonus!' : ''}`, 'good');
       this.ui?.banner('Dungeon Cleared', `${dd.name} · ${dd.boss.name} has fallen.`);
+    } else if (mob.kind === 'worldboss' && mob.special?.kind === 'holiday') {
+      // Holiday boss: seasonal drop is guaranteed, plus coin and stone loot. Kills count for the event contest on the server.
+      const hb = mob.special.def;
+      this.save.bossKills++;
+      this.save.flags[`hb_${hb.id}_respawn`] = Date.now() + hb.respawn * 1000;
+      this.awardCoins(coinGain * 8, 'boss');
+      rewards.push(`Omega Coins: ${formatCoins(BigInt(coinGain * 8))}`);
+      rewards.push(`XP: ${formatCoins(BigInt(mob.xp))}`);
+      bossTitle = hb.name; bossSub = `Holiday boss · ${this.holidayNow()?.name ?? hb.eventId}`;
+      for (const l of hb.loot) {
+        if (l.baseId === 'coins') continue;
+        if (Math.random() < l.chance) this.spawnDrop(l.baseId, l.count ?? 1, mob.x + (Math.random() - 0.5) * 3, mob.y, mob.z + (Math.random() - 0.5) * 3, true);
+      }
+      this.spawnDrop(hb.drop.baseId, 1, mob.x, mob.y, mob.z + 1.6, true);
+      rewards.push(`Seasonal drop: ${this.content.items.get(hb.drop.baseId)?.name ?? hb.drop.name}`);
+      if (Math.random() < this.rareChance()) { const rw = this.randomRareItem(mob.level); this.spawnDrop(rw, 1, mob.x + 1.2, mob.y, mob.z + 1.5, true); rewards.push(`Rare bonus: ${this.content.items.get(rw)?.name ?? rw}`); }
+      this.questEvent('boss', hb.id, 1);
+      this.ui?.banner('Holiday Boss Defeated', `${hb.name} falls. ${hb.drop.name} is yours!`);
+      this.ui?.toast(`${hb.name} drops ${hb.drop.name}!`, 'good');
     } else if (mob.kind === 'worldboss' && mob.special?.kind === 'worldboss') {
       const wb = mob.special.def;
       this.save.bossKills++;
@@ -2389,6 +2480,12 @@ export class Game {
     }
     if (m.attackAnim >= 0) { m.attackAnim += dt / 0.42; if (m.attackAnim >= 1) m.attackAnim = -1; }
     if (m.castAnim >= 0) { m.castAnim += dt / 0.5; if (m.castAnim >= 1) m.castAnim = -1; }
+    if (m.special?.kind === 'holiday') {
+      // Weak point glow: dim by default, bright and pulsing while it is open.
+      if ((m.exposed ?? 0) > 0) m.exposed = Math.max(0, (m.exposed ?? 0) - dt);
+      const wm = (m.weakMesh as THREE.Mesh | null | undefined)?.material as THREE.MeshStandardMaterial | undefined;
+      if (wm) wm.emissiveIntensity = (m.exposed ?? 0) > 0 ? 3.4 + Math.sin(time * 14) * 1.8 : 1.1;
+    }
     if (!m.aggro) return;
     // Staggered combat decisions.
     m.aiTimer -= dt;
@@ -2404,6 +2501,12 @@ export class Game {
       m.abilityCd[k] = ab.cd;
       m.castAnim = 0;
       this.effects.playSkill(ab.kind, ab.vfx, m.x, m.y, m.z, m.yaw, ab.range, ab.radius, ab.color, 0xffffff);
+      // Holiday boss: every big attack leaves the weak point open for a few seconds.
+      if (m.special?.kind === 'holiday' && !((m.exposed ?? 0) > 0)) {
+        const hb = m.special.def; m.exposed = WEAK_OPEN_SECONDS;
+        this.effects.ring(m.x, m.y + 1.2, m.z, hb.palette[1], 5.2, 0.85);
+        this.ui?.toast(`${hb.weak.name} is open! Strike it for ${hb.weak.mult}x damage!`, 'good');
+      }
       if (ab.kind === 'ring' || ab.kind === 'aoe') { if (d <= ab.radius + 1.2) this.mobAbilityDamage(m, ab.pct, ab.name); }
       else if (ab.kind === 'line' || ab.kind === 'cone') { if (d <= reach) this.mobAbilityDamage(m, ab.pct, ab.name); }
       else if (d <= Math.max(ab.range, 4) + 1.5) this.mobAbilityDamage(m, ab.pct, ab.name);
@@ -2599,7 +2702,9 @@ export class Game {
         for (const m of this.openMobs) { if (m.dead) continue; if (m.kind === 'monster') regular++; else bosses++; }
         if (regular < 9) this.spawnOneMonster(false);
         // Respawn world bosses whose timer ran out while online.
-        if (this.activeBosses.size < this.content.worldBossesByContinent[this.continentId].length) this.spawnWorldBosses();
+        const wantBosses = this.content.worldBossesByContinent[this.continentId].length + (holidayBossForEvent(this.holidayNow()?.id) ? 1 : 0);
+        if (this.activeBosses.size < wantBosses) this.spawnWorldBosses();
+        void this.refreshHoliday(false);
         void bosses;
       }
     }

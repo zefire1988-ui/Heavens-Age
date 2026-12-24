@@ -42,14 +42,17 @@ test('holiday events rotate with the real calendar', () => {
   assert.equal(at(2027,7, 15)?.id, 'midyear');
   assert.equal(at(2027, 10, 28)?.id, 'halloween');
   assert.equal(at(2027, 12, 20)?.id, 'winter');
-  assert.equal(at(2027, 5, 20), null);
+  assert.equal(at(2027, 5, 12)?.id, 'founders');
+  assert.equal(at(2027, 9, 25)?.id, 'harvest');
+  assert.equal(at(2027, 11, 15)?.id, 'firstfrost');
+  assert.equal(at(2027, 5, 25), null);
   // Every event has its own look, contest and quest.
-  assert.equal(EVENTS.length, 7);
+  assert.equal(EVENTS.length, 11);
   const looks = new Set(EVENTS.map((e) => `${e.icon}|${e.palette.join(',')}`));
-  assert.equal(looks.size, 7);
+  assert.equal(looks.size, 11);
   const contests = new Set(EVENTS.map((e) => e.contest.metric));
   assert.ok(contests.size >= 2);
-  for (const e of EVENTS) { assert.ok(e.contest.name && e.contest.desc && e.quest.title && e.quest.desc); }
+  for (const e of EVENTS) { assert.ok(e.contest.name && e.contest.desc && e.quest.title && e.quest.desc && e.boss); }
   const w = eventWindow(EVENTS.find((e) => e.id === 'winter')!, new Date(Date.UTC(2026, 11, 23)));
   assert.ok(w.start.getTime() < Date.UTC(2026, 11, 23) && w.end.getTime() > Date.UTC(2026, 11, 23));
   assert.ok(eventKey(EVENTS[0], new Date()).length > 3);

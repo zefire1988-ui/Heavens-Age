@@ -1,5 +1,6 @@
 // Holiday event contests: server-side score tracking, winner selection and prize claims.
-import { EVENTS, activeEvent, eventKey, eventWindow, recentFinishedEvents, EVENT_PRIZE_OMEGA, type GameEventDef } from '../shared/events';
+import { EVENTS, activeEvent, eventKey, eventWindow, recentFinishedEvents, nextEvent, eventDatesLabel, EVENT_PRIZE_OMEGA, type GameEventDef } from '../shared/events';
+import { holidayBossForEvent } from '../shared/holidayBosses';
 import { PETS, MOUNTS } from '../shared/pets';
 import { FASHION_SETS } from '../shared/fashion';
 import { raw } from './db';
@@ -45,12 +46,21 @@ export function ensureWinners(key: string, def: GameEventDef): void {
   }
 }
 
+export interface EventBossInfo {
+  id: string; name: string; title: string; desc: string;
+  weak: { name: string; desc: string; mult: number };
+  drop: { baseId: string; name: string; desc: string; icon: string };
+  attacks: { name: string; kind: string }[];
+}
 export interface EventStatus {
-  active: { id: string; name: string; blurb: string; icon: string; palette: number[]; contest: { name: string; desc: string; metric: string }; quest: GameEventDef['quest']; key: string; endsAt: number; timeLeftMs: number } | null;
+  /** server time the schedule was worked out */
+  now: number;
+  active: { id: string; name: string; blurb: string; icon: string; palette: number[]; contest: { name: string; desc: string; metric: string }; quest: GameEventDef['quest']; key: string; endsAt: number; timeLeftMs: number; dates: string; bossId: string; boss: EventBossInfo } | null;
   leaderboard: { rank: number; hero: string; score: number }[];
   me: { rank: number; score: number } | null;
   claimable: { key: string; eventId: string; name: string; rank: number; score: number; prize: string; claimed: boolean }[];
-  schedule: { id: string; name: string; icon: string; start: [number, number]; end: [number, number]; contest: string; palette: number[] }[];
+  schedule: { id: string; name: string; icon: string; start: [number, number]; end: [number, number]; contest: string; palette: number[]; dates: string; bossId: string; boss: string; live: boolean }[];
+  next: { id: string; name: string; icon: string; start: [number, number]; dates: string; bossId: string; boss: string; startsAt: number; inMs: number } | null;
 }
 
 function prizeText(rank: number): string {
@@ -62,7 +72,11 @@ export function eventStatus(accountId: number, now: Date = new Date()): EventSta
   let active: EventStatus['active'] = null; let leaderboard: EventStatus['leaderboard'] = []; let me: EventStatus['me'] = null;
   if (act) {
     const key = eventKey(act, now); const w = eventWindow(act, now);
-    active = { id: act.id, name: act.name, blurb: act.blurb, icon: act.icon, palette: act.palette, contest: act.contest, quest: act.quest, key, endsAt: w.end.getTime(), timeLeftMs: Math.max(0, w.end.getTime() - now.getTime()) };
+    const hb = holidayBossForEvent(act.id);
+    const boss: EventBossInfo = hb
+      ? { id: hb.id, name: hb.name, title: hb.title, desc: hb.desc, weak: hb.weak, drop: { baseId: hb.drop.baseId, name: hb.drop.name, desc: hb.drop.desc, icon: hb.drop.icon }, attacks: hb.abilities.map((a) => ({ name: a.name, kind: a.kind })) }
+      : { id: act.boss, name: act.name, title: '', desc: '', weak: { name: '', desc: '', mult: 1 }, drop: { baseId: '', name: '', desc: '', icon: '' }, attacks: [] };
+    active = { id: act.id, name: act.name, blurb: act.blurb, icon: act.icon, palette: act.palette, contest: act.contest, quest: act.quest, key, endsAt: w.end.getTime(), timeLeftMs: Math.max(0, w.end.getTime() - now.getTime()), dates: eventDatesLabel(act), bossId: act.boss, boss };
     leaderboard = topBoard(key, act);
     const rows = raw.all('SELECT * FROM event_scores WHERE event_key = ?', key);
     rows.sort((a, b) => scoreOf(b, act) - scoreOf(a, act) || a.updated_at - b.updated_at);
@@ -75,9 +89,13 @@ export function eventStatus(accountId: number, now: Date = new Date()): EventSta
     const w = raw.get('SELECT * FROM event_winners WHERE event_key = ? AND account_id = ?', f.key, accountId);
     if (w) claimable.push({ key: f.key, eventId: f.def.id, name: f.def.name, rank: Number(w.rank), score: Number(w.score), prize: prizeText(Number(w.rank)), claimed: !!w.claimed });
   }
+  const nx = nextEvent(now);
+  const nxBoss = nx ? holidayBossForEvent(nx.def.id) : null;
   return {
+    now: now.getTime(),
     active, leaderboard, me, claimable,
-    schedule: EVENTS.map((e) => ({ id: e.id, name: e.name, icon: e.icon, start: e.start, end: e.end, contest: e.contest.name, palette: e.palette }))
+    schedule: EVENTS.map((e) => ({ id: e.id, name: e.name, icon: e.icon, start: e.start, end: e.end, contest: e.contest.name, palette: e.palette, dates: eventDatesLabel(e), bossId: e.boss, boss: holidayBossForEvent(e.id)?.name ?? '', live: e.id === act?.id })),
+    next: nx ? { id: nx.def.id, name: nx.def.name, icon: nx.def.icon, start: nx.def.start, dates: eventDatesLabel(nx.def), bossId: nx.def.boss, boss: nxBoss?.name ?? '', startsAt: nx.start.getTime(), inMs: nx.inMs } : null
   };
 }
 

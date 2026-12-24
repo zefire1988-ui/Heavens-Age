@@ -12,6 +12,8 @@ import {
 , INVENTORY_SIZE , BANK_SIZE , STONE_SHOP_IDS , TRIAL_RENEW_PRICE } from '../../shared/constants';
 import { formatCoins, RARITY_COLORS, itemStatValue, isAccessorySlot } from '../../shared/formulas';
 import { PETS, MOUNTS, findPet, findMount } from '../../shared/pets';
+import { eventDatesLabel } from '../../shared/events';
+import { holidayBossForEvent } from '../../shared/holidayBosses';
 import { HUD_SCALE_LABEL, type HudScaleName } from '../../shared/hudScale';
 import { FASHION_SETS, findFashion } from '../../shared/fashion';
 import { skillsFor, BASIC_ATTACKS } from '../../shared/jobs';
@@ -819,7 +821,8 @@ export class Panels {
     const body = `<div class="card"><div class="small muted" style="line-height:1.5">${escapeHtml(this.data?.npcName ?? 'Stone and Scroll Merchant')} sells upgrade stones, scrolls, dungeon keys and potions for Omega Coins. Any tier you buy is added to your bag. You have <b class="gold">${formatCoins(g.getCoins())} Omega Coins</b>. <span style="color:#ffe2a0">${taxLine}</span></div></div>
       <div class="cols"><div>
         ${group('Upgrade Stones', (b) => b.kind === 'stone_eq' || b.kind === 'stone_acc', 'Gear stones temper weapons, armor and boots up to +10. Accessory stones temper amulets, earrings, bracelets and rings up to +20. A failed upgrade never breaks or downgrades your item.')}
-        ${group('Scrolls, Keys & Potions', (b) => b.kind !== 'stone_eq' && b.kind !== 'stone_acc', 'K-Scrolls are used for gear +4 and above; V-Scrolls are used for every accessory upgrade. A Dungeon Key opens the next dungeon in the current continent.')}
+        ${group('Scrolls, Keys & Potions', (b) => b.kind !== 'stone_eq' && b.kind !== 'stone_acc' && (b.kind as string) !== 'trophy', 'K-Scrolls are used for gear +4 and above; V-Scrolls are used for every accessory upgrade. A Dungeon Key opens the next dungeon in the current continent.')}
+        ${group('Holiday Trophies', (b) => (b.kind as string) === 'trophy', 'Seasonal drops from the holiday bosses. Each event boss always drops its own trophy; you can sell trophies for Omega Coins.')}
       </div><div>${detail || '<div class="card small muted">Select a ware to read its full description.</div>'}</div></div>`;
     return this.wrap({ title: 'Stone & Scroll Merchant', sub: `${escapeHtml(this.data?.npcName ?? 'Citadel merchant')} · ${wares.length} wares`, size: 'wide', body });
   }
@@ -1078,25 +1081,42 @@ export class Panels {
   private renderHoliday(): string {
     const g = this.game; const h = this.holiday;
     if (!h) return this.wrap({ title: 'Holiday Handler', sub: 'Festival Keeper Sol', body: '<div class="card small muted">Loading the event calendar from the server…</div>' });
-    let activeHtml = '<div class="card"><div class="small muted">No holiday event is active right now. Look at the calendar below to see the next one.</div></div>';
+    const hb = (evId: string, given: any) => given ?? (() => { const b = holidayBossForEvent(evId); return b ? { id: b.id, name: b.name, title: b.title, desc: b.desc, weak: b.weak, drop: b.drop, attacks: b.abilities.map((x) => ({ name: x.name, kind: x.kind })) } : null; })();
+    const kindLabel = (k: string) => k === 'ring' ? 'shockwave ring' : k === 'line' ? 'line charge' : k === 'burst' ? 'burst' : k === 'cone' ? 'cone sweep' : k;
+    let activeHtml = '<div class="card"><h3>Between events</h3><div class="small muted">No holiday event is live right now. The next one starts on its own when its date comes.</div>' +
+      (h.next ? `<div class="hr"></div><div class="kv"><span class="muted">Next event</span><b>${h.next.icon} ${escapeHtml(h.next.name)}</b></div><div class="kv"><span class="muted">Dates</span><b>${escapeHtml(h.next.dates)}</b></div><div class="kv"><span class="muted">Starts in</span><b>${escapeHtml(this.fmtLeft(h.next.inMs))}</b></div><div class="small muted" style="margin-top:6px">Holiday boss: ${escapeHtml(h.next.boss || 'unknown')}</div>` : '') + '</div>';
     if (h.active) {
-      const a = h.active;
+      const a = h.active; const b = hb(a.id, a.boss);
       const rows = (h.leaderboard ?? []).map((r: any) => `<div class="kv"><span class="muted">${r.rank === 1 ? '🥇' : r.rank === 2 ? '🥈' : r.rank === 3 ? '🥉' : `#${r.rank}`} ${escapeHtml(r.hero)}</span><b>${formatNum(r.score)}</b></div>`).join('') || '<div class="small muted">No scores yet. Be the first on the board!</div>';
+      const atk = b ? (b.attacks ?? []).map((x: any) => `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:10px;background:rgba(255,255,255,.08);font-size:12px">${escapeHtml(x.name)} <span class="muted">· ${escapeHtml(kindLabel(x.kind))}</span></span>`).join('') : '';
+      const bossHtml = b ? `<div class="hr"></div><h3>⚔ Holiday Boss: ${escapeHtml(b.name)}</h3>
+        <div class="small" style="line-height:1.55;color:#ffe2b0">${escapeHtml(b.title)}</div>
+        <div class="small" style="line-height:1.55;color:#cfdcee;margin-top:4px">${escapeHtml(b.desc)}</div>
+        <div style="margin-top:8px">${atk}</div>
+        <div class="kv" style="margin-top:8px"><span class="muted">Weak point</span><b>${escapeHtml(b.weak.name)}</b></div><div class="small muted" style="line-height:1.5">${escapeHtml(b.weak.desc)} Open hits deal <b>${b.weak.mult}x</b> damage.</div>
+        <div class="kv" style="margin-top:6px"><span class="muted">Seasonal drop</span><b>${escapeHtml(b.drop.icon)} ${escapeHtml(b.drop.name)}</b></div><div class="small muted" style="line-height:1.5">${escapeHtml(b.drop.desc)}</div>
+        <div class="small muted" style="margin-top:6px;line-height:1.5">The boss hunts on every continent, beside that continent's first world-boss site. All players on a continent fight the same server-shared boss.</div>` : '';
       activeHtml = `<div class="card"><h3>${a.icon} ${escapeHtml(a.name)} <span class="pill-note" style="float:right">${escapeHtml(this.fmtLeft(a.timeLeftMs))} left</span></h3>
-        <div class="small" style="line-height:1.55;color:#cfdcee">${escapeHtml(a.blurb)}</div>
+        <div class="kv"><span class="muted">Dates (real calendar)</span><b>${escapeHtml(a.dates ?? eventDatesLabel(a))}</b></div>
+        <div class="small" style="line-height:1.55;color:#cfdcee;margin-top:4px">${escapeHtml(a.blurb)}</div>
+        ${bossHtml}
         <div class="hr"></div><div class="kv"><span class="muted">Contest</span><b>${escapeHtml(a.contest.name)}</b></div><div class="small muted" style="line-height:1.5">${escapeHtml(a.contest.desc)}</div>
         <div class="kv" style="margin-top:6px"><span class="muted">Event quest</span><b>${escapeHtml(a.quest.title)}</b></div><div class="small muted">${escapeHtml(a.quest.desc)}</div>
         ${h.me ? `<div class="kv" style="margin-top:6px"><span class="muted">Your rank</span><b>#${h.me.rank} · ${formatNum(h.me.score)}</b></div>` : '<div class="small muted" style="margin-top:6px">You have no score in this contest yet. Kills, bosses and dungeon clears during the event count automatically.</div>'}
-        <div class="hr"></div><h3>Leaderboard</h3>${rows}
-        <div class="small muted" style="margin-top:8px;line-height:1.5">Prizes at the end of the event: 1st gets one premium market item, 2nd gets a $1.00 premium market coupon, 3rd gets ${formatNum(20000000000)} Omega Coins. The server picks the winners. Claim prizes only here at the Holiday Handler.</div></div>`;
+        <div class="hr"></div><h3>Leaderboard</h3>${rows}</div>`;
     }
     const claim = (h.claimable ?? []).map((c: any) => `<div class="card" style="padding:10px 12px;margin-bottom:8px"><b>${escapeHtml(c.name)}</b> — rank #${c.rank} <span class="small muted">(${formatNum(c.score)} points)</span><div class="small" style="color:#ffe08a;margin:4px 0">${escapeHtml(c.prize)}</div>${c.claimed ? '<span class="small muted">✔ Prize claimed</span>' : `<button class="btn small primary" data-a="eventClaim" data-key="${escapeHtml(c.key)}">Claim Prize</button>`}</div>`).join('');
-    const sched = (h.schedule ?? []).map((e: any) => `<div class="kv"><span class="muted">${e.icon} ${escapeHtml(e.name)}</span><b>${escapeHtml(e.contest)}</b></div>`).join('');
+    const prizeRows = `<div class="kv"><span class="muted">🥇 1st place</span><b>One premium market item</b></div><div class="small muted" style="line-height:1.5;margin-bottom:4px">A free premium pet, mount or fashion item from the premium market, granted by the server.</div>
+      <div class="kv"><span class="muted">🥈 2nd place</span><b>$1.00 premium market coupon</b></div><div class="small muted" style="line-height:1.5;margin-bottom:4px">A $1.00 coupon added as premium wallet credit.</div>
+      <div class="kv"><span class="muted">🥉 3rd place</span><b>${formatNum(20000000000)} Omega Coins</b></div><div class="small muted" style="line-height:1.5">Twenty billion Omega Coins paid straight to your purse.</div>`;
+    const sched = (h.schedule ?? []).slice().sort((x: any, y: any) => (x.start[0] * 100 + x.start[1]) - (y.start[0] * 100 + y.start[1])).map((e: any) => `<div class="kv" style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,.06)"><span class="muted">${e.icon} ${escapeHtml(e.name)}${e.live ? ' <span style="color:#9cff8a;font-weight:700">LIVE</span>' : ''}<div class="small muted" style="margin-top:1px">${escapeHtml(e.dates ?? '')} · boss: ${escapeHtml(e.boss ?? '')}</div></span><b class="small">${escapeHtml(e.contest)}</b></div>`).join('');
     const body = `${activeHtml}
+      <div class="card"><h3>Holiday Handler Prizes</h3>${prizeRows}
+        <div class="small muted" style="margin-top:8px;line-height:1.5">The server keeps the schedule, the contest scores and the winners. Claim your prize only here at the Holiday Handler. ${g.onlineAssets ? '' : 'Sign in to an account to earn contest scores and claim prizes.'}</div></div>
       <div class="card"><h3>Prize Claims</h3>${claim || '<div class="small muted">You have no unclaimed prizes. Finished events that you placed top 3 in appear here for 14 days.</div>'}
-        <div class="small muted" style="margin-top:6px">Prize items are granted by the server here at the Holiday Handler, never at the premium market. ${g.onlineAssets ? '' : 'Sign in to an account to earn contest scores and claim prizes.'}</div></div>
-      <div class="card"><h3>Event Calendar</h3>${sched}<div class="small muted" style="margin-top:6px;line-height:1.5">Events follow the real calendar: New Year, Valentine, Spring, Summer, a mid-year festival, Halloween and Winter holidays. Each event has its own look, citadel decorations, quest and contest type.</div></div>`;
-    return this.wrap({ title: 'Holiday Handler', sub: h.active ? `${h.active.icon} ${h.active.name} · Festival Keeper Sol` : 'Festival Keeper Sol · between events', size: 'wide', body });
+        <div class="small muted" style="margin-top:6px">Prize items are granted by the server here at the Holiday Handler, never at the premium market.</div></div>
+      <div class="card"><h3>Event Calendar</h3>${sched}<div class="small muted" style="margin-top:6px;line-height:1.5">Events follow the real calendar and rotate on their own, one at a time: Spring Awakening, Founders' Day, Summer Sun, Mid-Year, Starfall Nights, Harvest Moon, Halloween, First Frost Fair, Winter Holidays, New Year Dawn and Valentine Festival. Each event has its own dates, name, colours, citadel decorations, quest, contest and holiday boss.</div></div>`;
+    return this.wrap({ title: 'Holiday Handler', sub: h.active ? `${h.active.icon} ${h.active.name}${h.active.dates ? ' · ' + h.active.dates : ''} · Festival Keeper Sol` : 'Festival Keeper Sol · between events', size: 'wide', body });
   }
 
   // ============================================================ SETTINGS / MENU

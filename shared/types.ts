@@ -5,7 +5,7 @@ export const GEAR_SLOTS: Slot[] = ['weapon', 'helm', 'chest', 'gauntlets', 'legg
 export const ACC_SLOTS: Slot[] = ['amulet', 'earring', 'bracelet', 'ring1', 'ring2'];
 export const ALL_SLOTS: Slot[] = [...GEAR_SLOTS, ...ACC_SLOTS];
 
-export type ItemKind = 'weapon' | 'armor' | 'accessory' | 'stone_eq' | 'stone_acc' | 'scroll' | 'consumable';
+export type ItemKind = 'weapon' | 'armor' | 'accessory' | 'stone_eq' | 'stone_acc' | 'scroll' | 'consumable' | 'trophy';
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'celestial';
 
 export interface StatBlock {

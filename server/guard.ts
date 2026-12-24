@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { logGuard } from './db';
+import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
 
 const ROOT = process.cwd();
 function readJson(rel: string): any { try { return JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')); } catch { return null; } }
@@ -16,6 +17,8 @@ const lootPool = new Set<string>();
   const items = readJson('src/data/generated/items.json');
   for (const m of monsters?.monsters ?? []) for (const d of m.drops ?? []) lootPool.add(d.baseId);
   for (const b of world?.worldBosses ?? []) for (const l of b.loot ?? []) lootPool.add(l.baseId);
+  // Holiday boss loot: seasonal trophies and their extra drops come straight from the shared boss table.
+  for (const b of HOLIDAY_BOSSES) { lootPool.add(b.drop.baseId); for (const l of b.loot ?? []) lootPool.add(l.baseId); }
   for (const d of dungeons?.dungeons ?? []) { /* set pieces are added below from every set */ }
   for (const s of items?.sets ?? []) for (const p of s.pieces ?? []) lootPool.add(p);
   for (const id of ['stone_eq_1', 'stone_eq_2', 'stone_eq_3', 'stone_eq_4', 'stone_acc_1', 'stone_acc_2', 'stone_acc_3', 'stone_acc_4', 'scroll_k', 'scroll_v', 'elixir_hero', 'potion_health', 'potion_mana', 'dungeon_key']) lootPool.add(id);

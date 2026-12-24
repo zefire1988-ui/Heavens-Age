@@ -2,18 +2,18 @@
 import * as THREE from 'three';
 import { PETS, MOUNTS, type PetDef, type MountDef } from '../../shared/pets';
 
-const BOX = new THREE.BoxGeometry(1, 1, 1);
-const SPH = new THREE.SphereGeometry(1, 14, 10);
-const CONE = new THREE.ConeGeometry(1, 1, 10);
-const CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
-const OCT = new THREE.OctahedronGeometry(1, 0);
-const TOR = new THREE.TorusGeometry(1, 0.12, 8, 24);
-const GEO_ROUNDED = new THREE.IcosahedronGeometry(1, 1);
+export const BOX = new THREE.BoxGeometry(1, 1, 1);
+export const SPH = new THREE.SphereGeometry(1, 14, 10);
+export const CONE = new THREE.ConeGeometry(1, 1, 10);
+export const CYL = new THREE.CylinderGeometry(1, 1, 1, 10);
+export const OCT = new THREE.OctahedronGeometry(1, 0);
+export const TOR = new THREE.TorusGeometry(1, 0.12, 8, 24);
+export const GEO_ROUNDED = new THREE.IcosahedronGeometry(1, 1);
 
-function std(color: number, roughness = 0.5, metalness = 0.35, emissive = 0x000000, ei = 0): THREE.MeshStandardMaterial {
+export function std(color: number, roughness = 0.5, metalness = 0.35, emissive = 0x000000, ei = 0): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness, metalness, emissive, emissiveIntensity: ei, envMapIntensity: 1.2 });
 }
-function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, name = ''): THREE.Mesh {
+export function add(parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, sx: number, sy: number, sz: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, name = ''): THREE.Mesh {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz); m.castShadow = true; m.receiveShadow = true;
   if (name) m.name = name;
@@ -32,7 +32,7 @@ export interface CreatureRefs {
   floats: boolean;
   height: number;
 }
-function collectRefs(group: THREE.Group, floats: boolean, height: number): CreatureRefs {
+export function collectRefs(group: THREE.Group, floats: boolean, height: number): CreatureRefs {
   const legs: THREE.Object3D[] = [], arms: THREE.Object3D[] = [], wings: THREE.Object3D[] = [];
   let body: THREE.Object3D | null = null, tail: THREE.Object3D | null = null;
   group.traverse((o) => {
