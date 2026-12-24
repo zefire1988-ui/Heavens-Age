@@ -26,7 +26,7 @@ export class EngineRenderer {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false, alpha: false });
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.gl.toneMappingExposure = 1.12;
+    this.gl.toneMappingExposure = 1.0;
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
     this.gl.setClearColor(0x0a1220, 1);
@@ -66,7 +66,7 @@ export class EngineRenderer {
     const dpr = Math.min(window.devicePixelRatio || 1, preset.pixelRatio);
     this.gl.setPixelRatio(dpr);
     this.gl.shadowMap.enabled = preset.shadows;
-    this.gl.toneMappingExposure = q === 'low' ? 1.0 : 1.02;
+    this.gl.toneMappingExposure = q === 'low' ? 1.06 : q === 'medium' ? 1.03 : 1.0;
     if (this.post) {
       this.post.setQuality(q);
       this.post.setSize(this.width, this.height, dpr);

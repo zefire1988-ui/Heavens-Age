@@ -6,7 +6,7 @@ import type { GameAudio } from './audio';
 import { World } from '../world/world';
 import { createDungeon, type DungeonRuntime } from '../world/dungeon';
 import { Effects } from '../vfx/effects';
-import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY } from '../entities/rig';
+import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY, HERO_FILL_INTENSITY } from '../entities/rig';
 import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
 import type { Content } from '../data';
 import type { BossDef, DungeonDef, ItemBase, ItemInstance, MonsterDef, PlayerSave, QuestDef, Slot, WorldBossDef } from '../../shared/types';
@@ -90,6 +90,7 @@ const _v3 = new THREE.Vector3();
 export class Game {
   ui!: GameUi;
   private heroRim: THREE.DirectionalLight | null = null;
+  private heroFill: THREE.DirectionalLight | null = null;
   private heroRigSpd = 0; private heroPrevX = 0; private heroPrevZ = 0;
   metrics: PerfMetrics = { frameMs: 16.7, avgFrameMs: 16.7, fps: 60, loadMs: 0, quality: 'high', drawCalls: 0, triangles: 0, chunks: 0 };
   renderer: EngineRenderer;
@@ -258,6 +259,7 @@ export class Game {
     const d = heroDetailForQuality(q);
     if (this.rig && this.rig.detail !== d) this.rebuildRig();
     else if (this.heroRim) this.heroRim.intensity = HERO_RIM_INTENSITY[d];
+    if (this.heroFill) this.heroFill.intensity = HERO_FILL_INTENSITY[d];
   }
   /** Cool rim light behind the hero; its direction follows the camera every frame (see updateHeroLight). */
   private ensureHeroRim(): void {
@@ -266,16 +268,31 @@ export class Game {
     const rim = new THREE.DirectionalLight(0x9fc4ff, HERO_RIM_INTENSITY[heroDetailForQuality(this.renderer.quality)] * 0.5);
     this.scene.add(rim); this.scene.add(rim.target);
     this.heroRim = rim;
+    // Warm key-side fill from the camera's upper left: models the face (brow, nose, cheek) in every camera direction.
+    const fill = new THREE.DirectionalLight(0xffe8d2, HERO_FILL_INTENSITY[heroDetailForQuality(this.renderer.quality)]);
+    this.scene.add(fill); this.scene.add(fill.target);
+    this.heroFill = fill;
   }
   private updateHeroLight(): void {
-    const l = this.heroRim; if (!l) return;
-    l.intensity = HERO_RIM_INTENSITY[heroDetailForQuality(this.renderer.quality)] * 0.5;
+    const l = this.heroRim;
+    const d = heroDetailForQuality(this.renderer.quality);
     const cam = this.camera.position;
     const dx = this.pos.x - cam.x, dz = this.pos.z - cam.z; const len = Math.hypot(dx, dz) || 1;
-    // Behind the hero along the camera-to-hero axis, raised and slightly to the side, so it rims hair and shoulders.
-    l.position.set(this.pos.x + (dx / len) * 5 + (-dz / len) * 1.6, this.pos.y + 3.2, this.pos.z + (dz / len) * 5 + (dx / len) * 1.6);
-    l.target.position.set(this.pos.x, this.pos.y + 1.2, this.pos.z);
-    l.target.updateMatrixWorld();
+    if (l) {
+      l.intensity = HERO_RIM_INTENSITY[d] * 0.5;
+      // Behind the hero along the camera-to-hero axis, raised and slightly to the side, so it rims hair and shoulders.
+      l.position.set(this.pos.x + (dx / len) * 5 + (-dz / len) * 1.6, this.pos.y + 3.2, this.pos.z + (dz / len) * 5 + (dx / len) * 1.6);
+      l.target.position.set(this.pos.x, this.pos.y + 1.2, this.pos.z);
+      l.target.updateMatrixWorld();
+    }
+    const f = this.heroFill;
+    if (f) {
+      f.intensity = HERO_FILL_INTENSITY[d];
+      // Between the camera and the hero, raised and offset to the left: a soft beauty fill that follows the camera.
+      f.position.set(this.pos.x + (dx / len) * 4 + (-dz / len) * 2.4, this.pos.y + 3.6, this.pos.z + (dz / len) * 4 + (dx / len) * 2.4);
+      f.target.position.set(this.pos.x, this.pos.y + 1.55, this.pos.z);
+      f.target.updateMatrixWorld();
+    }
   }
   private addPlayerRootsToScene(): void {
     this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.effects.parent.removeFromParent(); this.remoteRoot.removeFromParent();

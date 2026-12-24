@@ -22,6 +22,8 @@ export const HERO_SHOWCASE_VIEWS = ['turn', 'front', 'back', 'face'] as const;
 export type HeroView = (typeof HERO_SHOWCASE_VIEWS)[number];
 /** Rim light intensity per hero detail preset (the light itself follows the camera in the game loop). */
 export const HERO_RIM_INTENSITY: Record<HeroDetail, number> = { low: 0.65, medium: 0.9, high: 1.2 };
+/** Warm camera-side beauty fill in the world (low ambient: the fill does the face modelling the sky used to wash out). */
+export const HERO_FILL_INTENSITY: Record<HeroDetail, number> = { low: 0.34, medium: 0.46, high: 0.58 };
 /** Maps a graphics preset name to the hero detail level. */
 export function heroDetailForQuality(q: string): HeroDetail { return q === 'low' ? 'low' : q === 'medium' ? 'medium' : 'high'; }
 let defaultDetail: HeroDetail = 'high';
@@ -33,9 +35,9 @@ interface DetailCfg {
   headW: number; headH: number; capeW: number; capeH: number; shieldSeg: number; shieldTube: number;
 }
 const DETAIL: Record<HeroDetail, DetailCfg> = {
-  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 56, headH: 40, capeW: 12, capeH: 18, shieldSeg: 32, shieldTube: 8 },
-  medium: { seg: 0.76, rbox: 1, rivets: true, fingerSegs: 3, hair: 0.68, headW: 42, headH: 30, capeW: 10, capeH: 14, shieldSeg: 24, shieldTube: 6 },
-  low: { seg: 0.52, rbox: 1, rivets: false, fingerSegs: 2, hair: 0.42, headW: 30, headH: 22, capeW: 8, capeH: 10, shieldSeg: 16, shieldTube: 5 }
+  high: { seg: 1.0, rbox: 1, rivets: true, fingerSegs: 3, hair: 1.0, headW: 56, headH: 40, capeW: 14, capeH: 22, shieldSeg: 32, shieldTube: 8 },
+  medium: { seg: 0.76, rbox: 1, rivets: true, fingerSegs: 3, hair: 0.68, headW: 42, headH: 30, capeW: 12, capeH: 16, shieldSeg: 24, shieldTube: 6 },
+  low: { seg: 0.52, rbox: 1, rivets: false, fingerSegs: 2, hair: 0.42, headW: 30, headH: 22, capeW: 9, capeH: 11, shieldSeg: 16, shieldTube: 5 }
 };
 let D: DetailCfg = DETAIL.high;
 
@@ -554,20 +556,28 @@ function handHull(radial: number): THREE.BufferGeometry {
   return g;
 }
 const handCache = new Map<string, THREE.BufferGeometry>();
-/** Full hand skin mesh in hand-local space: wrist, palm, back, four fingers (three phalanges each), thumb and nails. */
-function handGeo(): THREE.BufferGeometry {
+/**
+ * Full hand skin mesh in hand-local space: wrist, palm, back, four fingers (three phalanges each), thumb and nails.
+ * relaxed=false is the weapon fist: the fingers wrap a tight circle round the grip pole (HAND_GRIP).
+ * relaxed=true is the empty off-hand: the same bones and atlas, but the fingers follow a wider circle, so the hand
+ * hangs half-curled with the thumb alongside the index instead of gripping air.
+ */
+function handGeo(relaxed = false): THREE.BufferGeometry {
   const radial = D.seg >= 0.9 ? 7 : D.seg >= 0.7 ? 6 : 5, rows = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
   const hRad = D.seg >= 0.9 ? 12 : D.seg >= 0.7 ? 10 : 8;
-  const key = `${radial}_${rows}_${hRad}`;
+  const key = `${radial}_${rows}_${hRad}_${relaxed ? 'r' : 'f'}`;
   const hit = handCache.get(key); if (hit) return hit;
   const V = THREE.Vector3;
   const parts: THREE.BufferGeometry[] = [handHull(hRad)];
-  const C = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
+  const C0 = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
+  const R0 = Math.hypot(0.086 - C0.y, 0.002 - C0.z);
+  const Rc = relaxed ? 0.072 : R0;
+  // Same finger roots (knuckles at y 0.086, z 0.002), same start angle: only the curl radius changes.
+  const C = relaxed ? { y: 0.086 - Rc * ((0.086 - C0.y) / R0), z: 0.002 - Rc * ((0.002 - C0.z) / R0) } : C0;
   const bend = (g: THREE.BufferGeometry, p: THREE.Vector3, dir: THREE.Vector3): THREE.BufferGeometry => g.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), dir), new V(1, 1, 1)));
-  // Fingers: each phalanx follows the grip circle, so the pads close on the pole and the knuckles bulge at the joints.
+  // Fingers: each phalanx follows the finger's circle (tight grip circle, or a wide relaxed one), so the knuckles bulge at the joints.
   for (const f of HAND_FINGERS) {
     const P0 = new V(f.x, 0.086, 0.002);
-    const Rc = Math.hypot(P0.y - C.y, P0.z - C.z);
     let phi = Math.atan2(P0.y - C.y, P0.z - C.z), J = P0.clone();
     for (let s = 0; s < 3; s++) {
       const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
@@ -582,8 +592,11 @@ function handGeo(): THREE.BufferGeometry {
       J = J2; phi = phi2;
     }
   }
-  // Thumb: metacarpal stub from the palm heel, then two phalanges wrapping the pole from the radial side.
-  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.032, -0.022), T1 = new V(0.050, 0.030, -0.051), T2 = new V(0.044, 0.050, -0.081);
+  // Thumb: metacarpal stub from the palm heel, then two phalanges. Grip: wraps the pole from the radial side.
+  // Relaxed: lies forward along the index finger.
+  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.032, -0.022);
+  const T1 = relaxed ? new V(0.052, 0.042, -0.040) : new V(0.050, 0.030, -0.051);
+  const T2 = relaxed ? new V(0.050, 0.080, -0.052) : new V(0.044, 0.050, -0.081);
   const chain: [THREE.Vector3, THREE.Vector3, number, number, boolean][] = [
     [T0, TM, 0.0152, 0.0130, false], [TM, T1, 0.0128, 0.0112, false], [T1, T2, 0.0110, 0.0094, true]
   ];
@@ -636,12 +649,15 @@ function makeCapeGeo(sw: number, sh: number, H = 1.18, W = 0.74): THREE.BufferGe
     const xn = p.getX(i) / (W / 2);
     let y = p.getY(i);
     const t = Math.max(0, Math.min(1, -y / H));
-    const x = xn * (W / 2) * (0.56 + 0.44 * Math.min(1, t * 2.1));
+    const x = xn * (W / 2) * (0.6 + 0.4 * Math.min(1, t * 2.0));
     // V notch between the two tails.
-    const notch = sstep(0.52, 1.0, t) * (1 - sstep(0.02, 0.2, Math.abs(xn))) * 0.44;
+    const notch = sstep(0.5, 1.0, t) * (1 - sstep(0.02, 0.22, Math.abs(xn))) * 0.5;
     y += notch;
-    // Baked folds: vertical pleats growing toward the hem, with a soft hem sway.
-    const z = 0.045 * Math.sin(xn * 7.2 + 0.5) * t + 0.016 * Math.sin(xn * 15.5 + t * 2.4) * t - 0.02 * t - 0.07 * t * t;
+    // Baked folds: deep pleats growing toward the hem, a soft hem wave, an outward billow and a top roll that
+    // carries the cloth forward over the shoulders (the rig raises the shoulders and the tail swings back).
+    let z = 0.07 * Math.sin(xn * 7.2 + 0.5) * t + 0.024 * Math.sin(xn * 15.5 + t * 2.4) * t - 0.02 * t - 0.09 * t * t;
+    z += 0.058 * Math.max(0, 1 - t / 0.16);
+    y += 0.022 * Math.sin(xn * 6.0 + 0.8) * t;
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
@@ -655,15 +671,18 @@ function makeMantleGeo(): THREE.BufferGeometry {
   if (!mantleGeos) mantleGeos = new Map();
   const key = String(D.seg);
   const hit = mantleGeos.get(key); if (hit) return hit;
-  const seg = Math.max(10, Math.round(22 * Math.max(0.6, D.seg)));
-  const g = new THREE.CylinderGeometry(0.25, 0.41, 0.36, seg, D.rbox === 2 ? 3 : 2, true, 0.62, Math.PI * 2 - 1.24);
+  const seg = Math.max(12, Math.round(24 * Math.max(0.6, D.seg)));
+  const rings = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
+  const g = new THREE.CylinderGeometry(0.25, 0.43, 0.38, seg, rings, true, 0.62, Math.PI * 2 - 1.24);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const a = Math.atan2(x, z);
-    const t = (0.18 - y) / 0.36; // 0 at the collar, 1 at the hem
-    const fold = 1 + 0.07 * Math.sin(a * 7 + t * 1.5) * t + 0.03 * Math.sin(a * 13 + 1.1) * t;
-    p.setXYZ(i, x * fold, y - 0.02 * Math.sin(a * 5) * t, z * fold * 0.9);
+    const t = (0.19 - y) / 0.38; // 0 at the collar, 1 at the hem
+    // Deep pleats: nine vertical folds down the cloth plus a finer crease, and a scalloped hem where the folds pinch in.
+    const wave = Math.sin(a * 9 + 0.4 + t * 1.1);
+    const fold = 1 + 0.13 * wave * t + 0.045 * Math.sin(a * 17 + 1.1) * t;
+    p.setXYZ(i, x * fold, y - (0.045 * (0.5 - 0.5 * wave) + 0.012 * Math.sin(a * 5 + 0.7)) * t, z * fold * 0.88);
   }
   g.computeVertexNormals();
   mantleGeos.set(key, g);
@@ -1756,14 +1775,16 @@ export class HeroRig {
       // frame when it carries one, otherwise the base frame that holds a shield or hangs empty.
       const hf = sx > 0 ? handFrameFor(look.weapon, 'R') : (dualBlade ? handFrameFor(look.weapon, 'L') : HAND_FRAME.L);
       const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
-      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo()), m.hand, M);
+      // The empty off-hand hangs relaxed (half-curled fingers, thumb alongside); a fist only holds a weapon or shield.
+      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, M);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
       const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
       const plate = (g: THREE.BufferGeometry, tint: THREE.Color, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): void => {
         fb.addM(g, m.armor, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s))), tint);
       };
-      plate(rbox(0.054, 0.040, 0.013, 0.010), pal.gold, 0, 0.038, 0.026);                    // back-of-hand plate
-      plate(rbox(0.084, 0.012, 0.013, 0.005), pal.bronze, 0, 0.090, 0.018, -0.18, 0, 0);      // knuckle bar
+      plate(rbox(0.058, 0.044, 0.014, 0.010), pal.gold, 0, 0.040, 0.026);                    // back-of-hand plate
+      plate(rbox(0.090, 0.013, 0.014, 0.005), pal.bronze, 0, 0.091, 0.018, -0.18, 0, 0);      // knuckle bar
+      plate(tor(0.038, 0.013, 14, 6), pal.gold, 0, -0.016, 0.002, Math.PI / 2, 0, 0);          // wrist collar over the cuff join
       for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(8, 6), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0052);
       plate(rbox(0.024, 0.030, 0.012, 0.006), pal.gold, 0.043, 0.026, -0.004, 0.30, 0.20, -0.30); // thumb plate
       fb.build(fore);

@@ -303,9 +303,11 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
         g.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
         g.computeBoundingBox(); const bb = g.boundingBox!;
         g.dispose();
-        // Thumb side reaches past the palm edge, fingertips wrap round to the palm side, wrist stub runs up into the cuff.
+        // Thumb side reaches past the palm edge, fingertips curl toward the palm side (a tight wrap on the weapon fist,
+        // a relaxed half-curl on the empty off-hand), and the wrist stub runs up into the cuff.
         assert.ok(mir > 0 ? bb.max.x > 0.055 : bb.min.x < -0.055, `${d}/${line}: thumb missing (x ${(mir > 0 ? bb.max.x : bb.min.x).toFixed(3)})`);
-        assert.ok(bb.min.z < -0.082, `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
+        const fist = mir > 0 || !!rig.offhand;
+        assert.ok(bb.min.z < (fist ? -0.082 : -0.055), `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
         assert.ok(bb.max.z > 0.018, `${d}/${line}: back of hand missing (${bb.max.z.toFixed(3)})`);
         assert.ok(bb.max.y > 0.12 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
         // Atlas usage: finger tubes, back of hand, palm and five nails (the nail tile is the bottom-right quarter).

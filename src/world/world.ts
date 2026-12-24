@@ -33,6 +33,11 @@ interface ChunkReq { key: string; gen: number; x0: number; z0: number; size: num
 interface PendingEntry { cx: number; cz: number; }
 
 const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_Position = projectionMatrix * mv; gl_Position.z = gl_Position.w; }`;
+// Hero-tight sun shadow cascade: distance of the sun from the hero, and the ambient/environment balance.
+const SUN_DIST = 80;
+const HEMI_SCALE = 0.48;
+const ENV_DAY = 0.7;
+
 const SKY_FRAG = `uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform float uNight; uniform float uTime; varying vec3 vDir;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
@@ -404,6 +409,42 @@ export class World {
   private sunTarget = new THREE.Object3D();
   private pmrem: THREE.PMREMGenerator | null = null;
   private envRT: THREE.WebGLRenderTarget | null = null;
+  private envNight = 0;
+  private envSunDir = new THREE.Vector3(0, 1, 0);
+  private _lr = new THREE.Vector3();
+  private _lu = new THREE.Vector3();
+
+  /**
+   * Image based lighting. The environment is rendered from a small HDR scene: the live sky shader, a bright sun
+   * card (so polished metal picks a sharp key highlight) and a dim ground disc (so the lower half of every
+   * reflection is terrain bounce instead of pale sky). The result feeds PMREM and scene.environment.
+   */
+  private buildEnvironment(): void {
+    if (!this.pmrem) return;
+    try {
+      const c = CONTINENTS[Math.max(0, this.continentId)];
+      const envScene = new THREE.Scene();
+      const envSky = new THREE.Mesh(new THREE.SphereGeometry(40, 24, 12), this.skyMat);
+      envScene.add(envSky);
+      const sunCol = new THREE.Color(c.sky.sun).multiplyScalar(18);
+      const card = new THREE.Mesh(new THREE.SphereGeometry(1.7, 12, 8), new THREE.MeshBasicMaterial({ color: sunCol }));
+      card.position.copy(this.sunDir).multiplyScalar(30);
+      envScene.add(card);
+      const groundCol = new THREE.Color(c.ground.mid).multiplyScalar(0.5).lerp(new THREE.Color(c.ground.low), 0.45);
+      groundCol.lerp(new THREE.Color(c.sky.fog), 0.25);
+      const ground = new THREE.Mesh(new THREE.CircleGeometry(38, 24), new THREE.MeshBasicMaterial({ color: groundCol }));
+      ground.rotation.x = -Math.PI / 2; ground.position.y = -0.5;
+      envScene.add(ground);
+      const rt = this.pmrem.fromScene(envScene, 0.035, 0.1, 80);
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = rt;
+      this.scene.environment = rt.texture;
+      this.envNight = this.night;
+      this.envSunDir.copy(this.sunDir);
+      envSky.geometry.dispose(); card.geometry.dispose(); ground.geometry.dispose();
+      (card.material as THREE.Material).dispose(); (ground.material as THREE.Material).dispose();
+    } catch { /* env reflections are optional */ }
+  }
   private time = 0;
 
   terrainMat!: THREE.MeshStandardMaterial;
@@ -464,17 +505,35 @@ export class World {
   }
 
   private buildLights(): void {
-    this.hemi = new THREE.HemisphereLight(0xa8c8e8, 0x4a5a4a, 0.85);
+    this.hemi = new THREE.HemisphereLight(0xa8c8e8, 0x4a5a4a, 0.4);
     this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight(0xfff1d0, 3.2);
     this.sun.castShadow = true;
-    this.sun.shadow.camera.left = -55; this.sun.shadow.camera.right = 55;
-    this.sun.shadow.camera.top = 55; this.sun.shadow.camera.bottom = -55;
-    this.sun.shadow.camera.near = 20; this.sun.shadow.camera.far = 340;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.05;
+    // The preset shadow size must be applied here: three's default is 512, and 512 over a wide box made the hero shadow a
+    // sub-texel smear (nobody called setQuality at startup before).
+    const shadowSize = QUALITY_PRESETS[this.quality].shadowSize;
+    this.sun.shadow.mapSize.set(shadowSize, shadowSize);
+    this.applyShadowFrustum();
     this.scene.add(this.sun, this.sunTarget);
     this.sun.target = this.sunTarget;
+  }
+
+  /** Shadow box half-size (metres) around the hero for the current preset: a tight cascade keeps the hero shadow crisp. */
+  private shadowHalf(): number {
+    const q = this.quality;
+    return q === 'ultra' ? 26 : q === 'high' ? 20 : q === 'medium' ? 15 : 11;
+  }
+
+  /** Sun shadow frustum and depth range follow the preset (the shadow map covers a tight box around the hero). */
+  private applyShadowFrustum(): void {
+    const r = this.shadowHalf();
+    const cam = this.sun.shadow.camera;
+    cam.left = -r; cam.right = r; cam.top = r; cam.bottom = -r;
+    cam.near = SUN_DIST - 46; cam.far = SUN_DIST + 52;
+    cam.updateProjectionMatrix();
+    this.sun.shadow.bias = -0.00035;
+    this.sun.shadow.normalBias = 0.028;
+    this.sun.shadow.radius = 1.4;
   }
 
   private buildSky(): void {
@@ -706,6 +765,7 @@ export class World {
     const preset = QUALITY_PRESETS[q];
     this.sun.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
+    this.applyShadowFrustum();
     if (this.weatherMat) this.weatherMat.uniforms.uSize.value = Math.max(1.4, CONTINENTS[Math.max(0, this.continentId)].weather.size);
     this.godRayGroup.visible = preset.godRays;
     if (this.terrainU.uLow) this.terrainU.uLow.value = q === 'low' ? 1 : 0;
@@ -761,23 +821,11 @@ export class World {
     this.applyTerrainTextures();
     this.mistKey = '';
     this.scene.fog = new THREE.FogExp2(s.fog, s.fogDensity);
-    this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI;
+    this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI * HEMI_SCALE;
     this.sun.color.setHex(s.sun); this.sun.intensity = s.sunI;
     this.sunDir.set(0.45, 0.62, 0.35).normalize();
-    this.scene.environmentIntensity = 0.85;
-
-    // Environment reflections for PBR materials.
-    try {
-      if (this.pmrem) {
-        const envScene = new THREE.Scene();
-        const envSky = new THREE.Mesh(new THREE.SphereGeometry(40, 24, 12), this.skyMat);
-        envScene.add(envSky);
-        const rt = this.pmrem.fromScene(envScene, 0.03);
-        if (this.envRT) this.envRT.dispose();
-        this.envRT = rt;
-        this.scene.environment = rt.texture;
-      }
-    } catch { /* env reflections are optional */ }
+    this.scene.environmentIntensity = ENV_DAY;
+    this.buildEnvironment();
 
     this.clearChunks();
     this.sceneryKey = '';
@@ -1532,17 +1580,31 @@ export class World {
     this.skyMat.uniforms.uSunDir.value.copy(this.sunDir);
     this.skyMat.uniforms.uMoonDir.value.copy(this.moonDir);
     const lightDir = elev > -0.02 ? this.sunDir : this.moonDir;
-    this.sunTarget.position.set(px, py, pz);
-    this.sun.position.set(px + lightDir.x * 150, py + lightDir.y * 150, pz + lightDir.z * 150);
+    // Tight shadow cascade that follows the hero. Snap the centre to the shadow map texel grid (in the light's own
+    // frame) so shadow edges do not crawl when the hero moves.
+    const half = this.shadowHalf();
+    const texel = (2 * half) / Math.max(256, this.sun.shadow.mapSize.x);
+    this._lr.set(0, 1, 0).cross(lightDir);
+    if (this._lr.lengthSq() < 1e-6) this._lr.set(1, 0, 0);
+    this._lr.normalize();
+    this._lu.crossVectors(lightDir, this._lr).normalize();
+    const su = px * this._lr.x + py * this._lr.y + pz * this._lr.z;
+    const sv = px * this._lu.x + py * this._lu.y + pz * this._lu.z;
+    const du = Math.round(su / texel) * texel - su;
+    const dv = Math.round(sv / texel) * texel - sv;
+    this.sunTarget.position.set(px, py, pz).addScaledVector(this._lr, du).addScaledVector(this._lu, dv);
+    this.sun.position.copy(this.sunTarget.position).addScaledVector(lightDir, SUN_DIST);
     this.sun.intensity = lerp(this.baseSunI, this.baseSunI * 0.16, night);
     this.sun.color.copy(this.daySun).lerp(new THREE.Color(0x9fb8ff), night);
-    this.hemi.intensity = lerp(this.baseAmbI, this.baseAmbI * 0.38, night);
+    this.hemi.intensity = lerp(this.baseAmbI * HEMI_SCALE, this.baseAmbI * HEMI_SCALE * 0.38, night);
     const nightFog = new THREE.Color(0x0c1424);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.dayFog).lerp(nightFog, night);
       this.scene.fog.density = this.baseFogDensity * (1 + night * 0.55);
     }
-    this.scene.environmentIntensity = lerp(0.85, 0.32, night);
+    this.scene.environmentIntensity = lerp(ENV_DAY, 0.3, night);
+    // Refresh the IBL when the sun has moved on or night falls, so metal reflections follow the sky.
+    if (this.envSunDir.dot(this.sunDir) < 0.965 || Math.abs(this.envNight - night) > 0.3) this.buildEnvironment();
     // Water sky reflection and mist follow the same day-night blend.
     const skyHor = (this.skyMat.uniforms.uHorizon.value as THREE.Color).clone().lerp(NIGHT_HOR, night);
     const skyTop = (this.skyMat.uniforms.uTop.value as THREE.Color).clone().lerp(NIGHT_TOP, night);
