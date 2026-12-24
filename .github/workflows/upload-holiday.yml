@@ -1,0 +1,28 @@
+name: upload-holiday
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upload-holiday.yml'
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Fetch, verify and apply the upload
+        run: |
+          curl -fsSL --retry 6 --retry-all-errors --retry-delay 5 -A 'Mozilla/5.0' -o /tmp/ha-holiday.tgz https://pomf2.lain.la/f/15n5qpe8.tgz
+          echo '30446f25abd4dd90c1e5d2204330b73241fabc31bedcc402d7b31889b5320ff2  /tmp/ha-holiday.tgz' | sha256sum -c -
+          tar -xzf /tmp/ha-holiday.tgz -C .
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add -A -- shared/events.ts shared/holidayBosses.ts shared/types.ts server/events.ts server/guard.ts src/core/game.ts src/entities/creatures.ts src/entities/holidayBosses.ts src/ui/panels.ts src/data/generated/items.json tests/features.test.ts tests/holiday.test.ts README.md
+          git rm -q -- .github/workflows/upload-holiday.yml
+          git commit -m "Rotating holiday calendar with 11 events and one original holiday boss per event"
+          git push origin HEAD:main
