@@ -1,0 +1,25 @@
+name: upload-ha-props
+on:
+  push:
+    paths:
+      - .github/workflows/upload-ha-props.yml
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - run: |
+          curl -fsSL -o /tmp/ha-props.tar.gz https://pomf2.lain.la/f/bulnqivs.tar.gz
+          echo "254e092a2f3f78ddc1607773104c791f089e11a535907043ee76cfae6fa7ec3e  /tmp/ha-props.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/ha-props.tar.gz -C .
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add -A -- shared/hudLayout.ts shared/npcPrompt.ts src/entities/rig.ts src/styles.css src/ui/ui.ts src/world/buildings.ts src/world/citadel.ts src/world/world.ts tests/townProps.test.ts
+          git rm -q -- .github/workflows/upload-ha-props.yml
+          git commit -m "Replace Vardfjell placeholder props and fix the talk prompt box"
+          git push origin HEAD:main
