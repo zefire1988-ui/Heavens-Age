@@ -4,6 +4,8 @@ import type { TownDef } from '../../shared/types';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
+import { useSurface } from '../core/worldTex';
+import { woodPropGeo } from './props';
 
 interface Style { wall: number; stone: number; roof: number; trim: number; glow: number; banner: number; roofKind: 'gable' | 'dome' | 'spire' | 'flat'; }
 // One style per continent id 0..8: Vardfjell, Sylvanor, Mirefen, Solmara, Frostspine, Emberreach, Stormreach, Sah'Rim, Aetheris.
@@ -52,6 +54,11 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const bannerM = H.mat('cit_banner_' + c.id, S.banner, 0.8, 0.05, S.banner, 0.18);
   const winM = H.mat('cit_win_' + c.id, S.glow, 0.4, 0.0, S.glow, 2.4);
   const darkM = H.mat('cit_dark_' + c.id, 0x1a1c22, 0.8, 0.2);
+  // CC0 PBR surfaces on the citadel stone, roof and timber.
+  useSurface(wallM, 'wall', 1.8, 0.9); useSurface(stoneM, 'cliff', 1.2, 0.9); useSurface(roofM, 'roof', 2.4, 0.95);
+  // Merged wooden props near the plaza edge: crates, barrels and fences (one draw call), turned away from the NPC ring.
+  const propM = H.mat('cit_prop_wood', 0x9a7850, 0.86, 0.04); useSurface(propM, 'wood', 1.6, 0.85);
+  const props = new THREE.Mesh(woodPropGeo(), propM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
   const lamp = (parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.7): void => {
     const s = H.glowSprite(parent, color, scale, x, y, z, opacity);
     ctx.lamps?.push(s);
