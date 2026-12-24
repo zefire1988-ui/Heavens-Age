@@ -8,7 +8,11 @@ import type { Panels } from './panels';
 import { PETS, MOUNTS } from '../../shared/pets';
 import { FASHION_SETS } from '../../shared/fashion';
 import { hudScaleFor, type HudScaleName } from '../../shared/hudScale';
+import { hudModeFor, layoutCssVars } from '../../shared/hudLayout';
 import { setLabelScale } from '../core/labels';
+
+/** Idle time before the HUD fades to half (ms). */
+const HUD_DIM_IDLE_MS = 4000;
 
 const TIPS = [
   'Press C to open your hero sheet, spend attribute points and manage your bag.',
@@ -61,6 +65,7 @@ export class UI implements GameUi {
   private questExpanded = false;
   /** Current HUD scale factor (HUD px -> real px), set by refreshHudScale(). */
   private hudScale = 1;
+  private dimTimer = 0;
   private elQuestList!: HTMLElement; private elBossBar!: HTMLElement; private elBossName!: HTMLElement; private elBossHp!: HTMLElement; private elBossFill!: HTMLElement;
   private elBanner!: HTMLElement; private elBannerTitle!: HTMLElement; private elBannerSub!: HTMLElement;
   private elToasts!: HTMLElement; private elLoot!: HTMLElement; private elActionBar!: HTMLElement; private elPrompt!: HTMLElement; private elPromptText!: HTMLElement;
@@ -341,6 +346,7 @@ export class UI implements GameUi {
     game.setUi(this);
     this.mountHud();
     this.refreshHudScale();
+    this.refreshHudDim();
     this.showHud();
     window.addEventListener('keydown', this.onGlobalKey, true);
     window.addEventListener('resize', () => this.refreshHudScale());
@@ -354,7 +360,25 @@ export class UI implements GameUi {
     const s = hudScaleFor(window.innerWidth, window.innerHeight, g.save.settings.hudScale);
     this.hudScale = s;
     this.elHud.style.setProperty('--hs', String(s));
+    const mode = hudModeFor(window.innerWidth, window.innerHeight);
+    for (const [k, v] of Object.entries(layoutCssVars(mode))) this.elHud.style.setProperty(k, v);
+    this.elHud.dataset.layout = mode;
     setLabelScale(s);
+  }
+
+  /** Arms (or clears) the idle fade of the player bar, quest tracker, minimap and hotbar. */
+  refreshHudDim(): void {
+    const g = this.game; if (!g || !this.elHud) return;
+    if (this.dimTimer) { clearTimeout(this.dimTimer); this.dimTimer = 0; }
+    this.elHud.classList.remove('dim');
+    if (g.save.settings.hudDim === false) return;
+    this.dimTimer = window.setTimeout(() => { this.elHud.classList.add('dim'); this.dimTimer = 0; }, HUD_DIM_IDLE_MS);
+  }
+  /** Called on any touch of the HUD and when the hero takes a hit: the dimmed parts return at once. */
+  wakeHud(): void {
+    if (!this.elHud) return;
+    this.elHud.classList.remove('dim');
+    this.refreshHudDim();
   }
 
   private showHud(): void { this.hudEl.classList.add('visible'); }
@@ -396,10 +420,6 @@ export class UI implements GameUi {
         <div class="minimap-wrap clickable">
           <div class="minimap-head"><span id="hud-maphead">Vardfjell</span><span id="hud-mapclock" class="muted">N</span></div>
           <canvas id="minimap" width="372" height="300"></canvas>
-          <div class="minimap-foot">
-            <button class="btn tiny" data-ui="panel" data-panel="map">Map (M)</button>
-            <button class="btn tiny" data-ui="panel" data-panel="premium">Premium</button>
-          </div>
         </div>
         <div class="toasts" id="hud-toasts"></div>
         <div class="loot-feed" id="hud-loot"></div>
@@ -432,7 +452,7 @@ export class UI implements GameUi {
           </div>
           <button class="btn menu-tab-btn" data-ui="menuToggle" title="Open every menu">☰ MENU</button>
         </div>
-        <div class="helper-panel clickable" id="helper-panel">
+        <div class="helper-panel clickable hidden" id="helper-panel">
           <div class="helper-head"><span>Helper</span><button class="helper-x" data-ui="helperClose" title="Close helper">✕</button></div>
           <div class="helper-body">
             <p><b>Moving:</b> WASD or arrow keys. On mobile use the stick at bottom left.</p>
@@ -508,10 +528,20 @@ export class UI implements GameUi {
       else if (act === 'questOpen') { this.elQuestTracker.classList.remove('hidden'); this.elQuestOpen.classList.add('hidden'); try { localStorage.removeItem('ha_quest_hidden'); } catch { /* ignore */ } }
       else if (act === 'questExpand') { this.questExpanded = !this.questExpanded; try { if (this.questExpanded) localStorage.setItem('ha_quest_expanded', '1'); else localStorage.removeItem('ha_quest_expanded'); } catch { /* ignore */ } this.refreshQuests(); }
       else if (act === 'helperClose') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); try { localStorage.setItem('ha_helper_hidden', '1'); } catch { /* ignore */ } }
-      else if (act === 'helperOpen') { this.elHelper.classList.remove('hidden'); this.elHelperOpen.classList.add('hidden'); try { localStorage.removeItem('ha_helper_hidden'); } catch { /* ignore */ } }
+      else if (act === 'helperOpen') { this.elHelper.classList.remove('hidden'); this.elHelperOpen.classList.add('hidden'); try { localStorage.setItem('ha_helper_hidden', '0'); } catch { /* ignore */ } }
     });
+    // Any touch on the HUD wakes the dimmed parts; a tap on the player bar shows the HP / MP numbers for a moment.
+    this.hudEl.addEventListener('pointerdown', (e) => {
+      this.wakeHud();
+      const t = e.target as HTMLElement;
+      if (t.closest('.player-frame')) {
+        const pf = t.closest('.player-frame') as HTMLElement; pf.classList.add('show-num');
+        window.setTimeout(() => pf.classList.remove('show-num'), 2600);
+      }
+    }, { passive: true });
     try {
-      if (localStorage.getItem('ha_helper_hidden') === '1') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); }
+      // The helper panel starts closed so the world stays visible; a small "? Helper" chip opens it.
+      if (localStorage.getItem('ha_helper_hidden') !== '0') { this.elHelper.classList.add('hidden'); this.elHelperOpen.classList.remove('hidden'); }
       if (localStorage.getItem('ha_quest_hidden') === '1') { this.elQuestTracker.classList.add('hidden'); this.elQuestOpen.classList.remove('hidden'); }
       this.questExpanded = localStorage.getItem('ha_quest_expanded') === '1';
       this.elQuestTracker.classList.toggle('expanded', this.questExpanded);

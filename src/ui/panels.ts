@@ -1104,12 +1104,15 @@ export class Panels {
     const g = this.game; const st = g.save.settings;
     const qbtn = (q: string, label: string): string => `<button class="btn small ${st.quality === q ? 'primary' : 'secondary'}" data-a="quality" data-q="${q}">${label}</button>`;
     const hbtn = (v: HudScaleName, label: string): string => `<button class="btn small ${(st.hudScale ?? 'normal') === v ? 'primary' : 'secondary'}" data-a="hudScale" data-v="${v}">${label}</button>`;
+    const dbtn = (v: boolean, label: string): string => `<button class="btn small ${(st.hudDim !== false) === v ? 'primary' : 'secondary'}" data-a="hudDim" data-v="${v ? 'on' : 'off'}">${label}</button>`;
     const body = `<div class="cols"><div>
       <div class="card"><h3>Graphics Quality</h3><div class="action-row">${qbtn('low', 'Low')}${qbtn('medium', 'Medium')}${qbtn('high', 'High')}${qbtn('ultra', 'Ultra')}</div>
         <div class="small muted" style="margin-top:8px;line-height:1.5">Current preset: <b>${st.quality}</b>. Low: no post effects, no shadows, 0.75 pixel ratio (best for phones). Medium: bloom, film grade, shadows, 1.0 pixel ratio. High: adds motion blur, depth of field in the showcase and boss cameras, god rays, three mountain layers, 2048 shadows, 1.35 pixel ratio. Ultra: 2.0 pixel ratio, 4096 shadows and the longest view distance.</div></div>
       <div class="card"><h3>Audio</h3><div class="kv"><span>Master volume</span><b>${Math.round(st.volume * 100)}%</b></div><div class="action-row"><button class="btn small secondary" data-a="vol" data-d="-0.1">− 10%</button><button class="btn small secondary" data-a="vol" data-d="0.1">+ 10%</button><button class="btn small secondary" data-a="vol" data-d="0" data-set="0">Mute</button></div></div>
       <div class="card"><h3>Controls &amp; Display</h3><div class="kv"><span>HUD size</span><b>${HUD_SCALE_LABEL[(st.hudScale as HudScaleName) ?? 'normal']}</b></div><div class="action-row">${hbtn('small', 'Small')}${hbtn('normal', 'Normal')}${hbtn('large', 'Large')}</div>
         <div class="small muted" style="margin-top:6px;line-height:1.5">Scales the whole main-screen HUD: quest panel, player bar, counters, minimap, action buttons, joystick, HP and MENU buttons, hotbar and helper. The layout also follows your screen size. Saved with your hero.</div>
+        <div class="kv" style="margin-top:8px"><span>HUD auto-dim when idle</span><b>${st.hudDim !== false ? 'On' : 'Off'}</b></div><div class="action-row">${dbtn(true, 'On')}${dbtn(false, 'Off')}</div>
+        <div class="small muted" style="margin-top:6px;line-height:1.5">After a few idle seconds the player bar, quest tracker, minimap and hotbar fade to half. They come back on touch or when you take a hit. Set to Off to keep them at full brightness.</div>
         <div class="kv" style="margin-top:8px"><span>Mouse sensitivity</span><b>${st.sensitivity.toFixed(2)}×</b></div><div class="action-row"><button class="btn small secondary" data-a="sens" data-d="-0.1">−</button><button class="btn small secondary" data-a="sens" data-d="0.1">+</button><button class="btn small secondary" data-a="perf">${st.showPerf ? 'Hide' : 'Show'} Performance Chip</button></div>
         <div class="kv" style="margin-top:8px"><span>Camera field of view</span><b>${g.fovMode === 'cinematic' ? 'Cinematic (46°)' : 'Wide (60°)'}</b></div><div class="action-row"><button class="btn small secondary" data-a="fov">Switch to ${g.fovMode === 'cinematic' ? 'Wide' : 'Cinematic'}</button></div>
         <div class="small muted" style="margin-top:8px;line-height:1.5">PC: WASD move · left click a monster to attack, or the ground to move there · hold right mouse = main attack · click-and-drag = orbit camera 360° · scroll = zoom · Space = dodge roll · 1–4 skills · E interact · H potion · R mount. Mobile: stick or tap the ground to move · tap a monster to attack · one-finger drag = orbit · pinch = zoom · buttons for attack, dodge roll, interact and potion. I inventory · C character · K skills · Q quests · M map · B bank · G guild · P premium · F forge · T chat · Esc close top window. All menus are also under the MENU tab in the bottom right corner.</div></div>
@@ -1334,6 +1337,10 @@ export class Panels {
         if (v !== 'small' && v !== 'normal' && v !== 'large') return;
         save.settings.hudScale = v; this.ui.refreshHudScale(); g.saveSoon();
         this.ui.toast(`HUD size: ${HUD_SCALE_LABEL[v]}.`, 'info'); this.rerender(); return;
+      }
+      case 'hudDim': {
+        save.settings.hudDim = d.v !== 'off'; this.ui.refreshHudDim(); g.saveSoon();
+        this.ui.toast(`HUD auto-dim: ${save.settings.hudDim ? 'On' : 'Off'}.`, 'info'); this.rerender(); return;
       }
       case 'vol': { const setV = d.set !== undefined ? Number(d.set) : Math.max(0, Math.min(1, Math.round((save.settings.volume + Number(d.d)) * 10) / 10)); save.settings.volume = setV; g.audio.setVolume(setV); g.saveSoon(); this.rerender(); return; }
       case 'sens': { save.settings.sensitivity = Math.max(0.2, Math.min(3, Math.round((save.settings.sensitivity + Number(d.d)) * 10) / 10)); g.saveSoon(); this.rerender(); return; }

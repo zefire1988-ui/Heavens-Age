@@ -47,6 +47,9 @@ export interface GameUi {
   showDuelPrompt(from: string, name: string): void;
   duelHudUpdate(): void;
   bossReward(title: string, sub: string, lines: string[]): void;
+  refreshHudScale(): void;
+  refreshHudDim(): void;
+  wakeHud(): void;
 }
 export interface PerfMetrics { frameMs: number; avgFrameMs: number; fps: number; loadMs: number; quality: QualityName; drawCalls: number; triangles: number; chunks: number; }
 export interface InteractTarget { type: 'npc' | 'portal' | 'exit'; label: string; npcType?: string; npcName?: string; townId?: string; portal?: DungeonDef; }
@@ -1034,6 +1037,7 @@ export class Game {
     this.lastCombatT = this.time;
     this.effects.damageNumber(this.pos.x, this.pos.y + 2.5, this.pos.z, `-${Math.round(dmg)}`, '#ff7070', false);
     this.audio.play('hit');
+    this.ui?.wakeHud?.();
     this.ui?.flash(0xff2a2a, Math.min(0.28, 0.08 + dmg / Math.max(1, this.stats.maxHp) * 0.6));
     if (this.hp <= 0) this.onPlayerDeath();
   }

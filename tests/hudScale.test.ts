@@ -49,8 +49,9 @@ test('hud scale: touch buttons stay at 44 real px or more', () => {
   const minScale = Math.min(...[SMALL_PHONE, PHONE, LARGE_PHONE].flatMap(([w, h]) => HUD_SCALE_NAMES.map((n) => hudScaleFor(w, h, n))));
   assert.ok(minScale >= 0.74, `smallest phone scale ${minScale} must not drop below 0.74`);
   assert.ok(60 * minScale >= 44, `60 HUD px x ${minScale} = ${(60 * minScale).toFixed(1)} real px must be >= 44`);
-  // PC mouse targets (54 HUD px skills, 44 HUD px MENU) at the PC normal scale.
-  const pc = hudScaleFor(...PC, 'normal');
-  assert.ok(54 * pc >= 44, `PC skill button ${(54 * pc).toFixed(1)} real px must be >= 44`);
-  assert.ok(44 * pc >= 38, `PC MENU button ${(44 * pc).toFixed(1)} real px`);
+  // PC mouse targets (60 HUD px hotbar slots, 84 x 60 MENU, 54 HUD px menu items) at the smallest PC scale.
+  const pcMin = hudScaleFor(...PC, 'small');
+  assert.ok(60 * pcMin >= 44, `PC hotbar slot ${(60 * pcMin).toFixed(1)} real px must be >= 44`);
+  assert.ok(54 * pcMin >= 44, `PC menu item ${(54 * pcMin).toFixed(1)} real px must be >= 44`);
+  assert.ok(84 * pcMin >= 44 && 60 * pcMin >= 44, `PC MENU button ${(84 * pcMin).toFixed(1)} x ${(60 * pcMin).toFixed(1)} real px`);
 });

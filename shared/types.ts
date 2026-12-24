@@ -220,6 +220,8 @@ export interface SettingsSave {
   showPerf: boolean;
   /** Main-screen HUD size chosen by the player. */
   hudScale: 'small' | 'normal' | 'large';
+  /** Fade the player bar, quest tracker, minimap and hotbar after a few idle seconds. */
+  hudDim: boolean;
 }
 
 export interface PlayerSave {
