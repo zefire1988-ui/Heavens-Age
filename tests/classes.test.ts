@@ -103,8 +103,8 @@ test('every class builds on the shared body rig with its own look and weapon, an
       let halos = 0; rig.root.traverse((o: any) => { if (/halo/i.test(o.name || '')) halos++; });
       assert.equal(halos, 0, `${look.id}: no halo object`);
       assert.equal((rig as any).halo, undefined, `${look.id}: no halo handle`);
-      assert.ok(rig.stats.triangles < 28000, `${look.id}: low triangle budget (${rig.stats.triangles})`);
-      assert.ok(rig.stats.meshDraws <= 46, `${look.id}: low draw budget (${rig.stats.meshDraws})`);
+      assert.ok(rig.stats.triangles <= 27000, `${look.id}: low triangle budget (${rig.stats.triangles})`);
+      assert.ok(rig.stats.meshDraws <= 43, `${look.id}: low draw budget (${rig.stats.meshDraws})`);
       tris.push(rig.stats.triangles);
       // Weapon shapes differ: the rounded triangle count of the low rig separates the 15 weapon builds.
       weapons.add(rig.stats.triangles);
@@ -114,8 +114,8 @@ test('every class builds on the shared body rig with its own look and weapon, an
   // High detail stays inside the hero budget too.
   const high = new HeroRig('elemental_keeper', 1, null, { detail: 'high' });
   try {
-    assert.ok(high.stats.triangles < 60000, `high triangle budget (${high.stats.triangles})`);
-    assert.ok(high.stats.meshDraws <= 48, `high draw budget (${high.stats.meshDraws})`);
+    assert.ok(high.stats.triangles <= 56000, `high triangle budget (${high.stats.triangles})`);
+    assert.ok(high.stats.meshDraws <= 45, `high draw budget (${high.stats.meshDraws})`);
   } finally { high.dispose(); }
 });
 
@@ -192,34 +192,80 @@ test('adventurer skater light-armor look: taller hero, teal hooded jacket, separ
         for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (v.y > top) top = v.y; }
       });
       assert.ok(top > 2.3, `taller hero stands over 2.3 m with the beanie (top ${top.toFixed(3)})`);
-      // Separate light armor pieces over cloth: the teal jacket and cream/gold trim share the torso with a gold chest
-      // plate and gem; each arm carries a cloth sleeve and a gold shoulder cap / bracer; the legs carry joggers under
-      // gold thigh, knee and greave plates; the shin carries the teal sneaker with its cream midsole.
+      // Soft clothes first: one cloth jacket on the torso with a flat gold emblem and gem; plain cloth sleeves with a
+      // slim gold cuff ring and no shoulder plates; loose cloth jogger thighs and shins with no armor at all (just a
+      // soft doubled-cloth knee patch); the chunky sneaker carries the cream midsole and gold laces.
       // Direct child meshes only: each body part's merged bins, without the child groups (head, arms, weapon).
       const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
       const tm = matsIn(rig.torso), am = matsIn(rig.armR), fm = matsIn(rig.foreR), lm = matsIn(rig.legR), sm = matsIn(rig.shinR);
-      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm], ['thigh', lm], ['shin', sm]] as [string, Set<any>][]) {
-        assert.ok(set.has(rig.mats.armor), `${detail}: ${name} carries light armor plates`);
+      for (const [name, set] of [['torso', tm], ['forearm', fm], ['shin', sm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.armor), `${detail}: ${name} carries small flat armor trim`);
       }
-      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm], ['shin', sm]] as [string, Set<any>][]) {
-        assert.ok(set.has(rig.mats.cloth), `${detail}: ${name} carries the teal clothes`);
+      assert.ok(!am.has(rig.mats.armor), `${detail}: plain cloth upper sleeve carries no armor plate`);
+      assert.ok(!lm.has(rig.mats.armor), `${detail}: loose cloth jogger thigh carries no armor`);
+      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.cloth), `${detail}: ${name} carries the teal cloth`);
       }
+      // Joggers and sneaker upper use the darker cloth copy (the cape material carries the cloth maps and sheen).
+      assert.ok(lm.has(rig.mats.cape), `${detail}: jogger trousers use the cloth (cape) material`);
+      assert.ok(sm.has(rig.mats.cape), `${detail}: jogger shin uses the cloth (cape) material`);
       assert.ok(tm.has(rig.mats.gem), `${detail}: chest gem on the chest plate`);
       // Beanie: a teal cloth cap with a cream cuff sits on the head above the brow.
       const hm = matsIn(rig.head);
-      assert.ok(hm.has(rig.mats.cloth) && hm.has(rig.mats.armor), `${detail}: beanie on the head`);
+      assert.ok(hm.has(rig.mats.cloth), `${detail}: beanie knit cap on the head`);
+      if (detail === 'high') assert.ok(hm.has(rig.mats.armor), `${detail}: beanie cuff trim on the head`);
       // Clothes over plate: the torso has no fur mantle and no leather belt / tasset band (the old full plate kit).
       assert.ok(!tm.has(rig.mats.fur) && !tm.has(rig.mats.leather), `${detail}: no fur mantle or leather plate belt on the skater jacket`);
       const torsoMats = [...tm].length;
       assert.ok(torsoMats <= 5, `${detail}: torso uses ${torsoMats} materials (cloth, plate, gem, skin, cape-free)`);
       // Budget: the high skater hero stays inside the hero limits.
       if (detail === 'high') {
-        assert.ok(rig.stats.triangles <= 52000, `high adventurer is ${rig.stats.triangles} tris`);
-        assert.ok(rig.stats.meshDraws <= 48, `high adventurer uses ${rig.stats.meshDraws} draws`);
+        assert.ok(rig.stats.triangles <= 56000, `high adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 45, `high adventurer uses ${rig.stats.meshDraws} draws`);
       } else {
-        assert.ok(rig.stats.triangles < 28000, `low adventurer is ${rig.stats.triangles} tris`);
-        assert.ok(rig.stats.meshDraws <= 46, `low adventurer uses ${rig.stats.meshDraws} draws`);
+        assert.ok(rig.stats.triangles <= 27000, `low adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 43, `low adventurer uses ${rig.stats.meshDraws} draws`);
       }
+    } finally { rig.dispose(); }
+  }
+});
+
+test('every class wears the streetwear-as-armor kit: same tall skater body, clothes carry the armor, own palette, tier layers', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  for (const look of CLASS_LOOKS) {
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      // Same taller starter-hero proportions on every look.
+      assert.ok(Math.abs(rig.root.scale.y - 1.055) < 1e-6 && Math.abs(rig.root.scale.x - 1.035) < 1e-6, `${look.id}: taller rig`);
+      // Cloth first: every look has a cloth jacket on the torso, cloth sleeves and loose cloth joggers, with armor
+      // only as small flat details (emblem + gem, slim shoulder/cuff trim, one slim knee patch, sneakers).
+      const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
+      for (const [name, part] of [['torso', rig.torso], ['arm', rig.armR], ['fore', rig.foreR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.cloth), `${look.id}: ${name} carries cloth`);
+      }
+      for (const [name, part] of [['torso', rig.torso], ['fore', rig.foreR], ['shin', rig.shinR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.armor), `${look.id}: ${name} carries small armor accents`);
+      }
+      assert.ok(!matsIn(rig.armR).has(rig.mats.armor), `${look.id}: plain cloth upper sleeve carries no armor plate`);
+      // Loose joggers and sneaker upper are the darker cloth copy; the thigh carries no armor mesh at all.
+      for (const [name, part] of [['thigh', rig.legR], ['shin', rig.shinR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.cape), `${look.id}: ${name} carries cloth joggers`);
+      }
+      assert.ok(!matsIn(rig.legR).has(rig.mats.armor), `${look.id}: no armor mesh on the loose jogger thigh`);
+      assert.ok(matsIn(rig.torso).has(rig.mats.gem), `${look.id}: chest gem`);
+      // No fur mantle and no leather belt on the streetwear (leather is only the weapon grip on medium/high); the one
+      // fur piece left is the Beastmaster's low fur bomber collar.
+      if (look.id === 'beastmaster') assert.ok(matsIn(rig.torso).has(rig.mats.fur), 'beastmaster: fur bomber collar');
+      else assert.ok(!matsIn(rig.torso).has(rig.mats.fur), `${look.id}: no fur mantle on the torso`);
+      // Spiky hair (or a raised hood that hides it) and no bulky plate pauldrons: the arm bin holds one armor mesh only.
+      if (look.head !== 'hood' && look.mantle !== 'hood') assert.ok(rig.hairCardCount >= 8, `${look.id}: spiky hair tufts (${rig.hairCardCount})`);
+      // Tier layers: tier 1+ has a cloth capelet, tall collar or hood; tier 2 adds a cape or long coat, antlers or crown.
+      if (look.tier >= 1) assert.ok(look.mantle !== 'none' || look.head !== 'none' || look.cape !== 'none', `${look.id}: tier 1+ layer`);
+      // Weapons gripped: every fist holds its weapon (the grip tests cover the alignment).
+      rig.update(1 / 60, 0.5, IDLE);
+      assert.equal(rig.weapon.parent, rig.sockets.handR, `${look.id}: weapon in the right fist`);
+      const dual = look.weapon === 'twin' || look.weapon === 'sunblade';
+      assert.equal(rig.offhand !== null, dual, `${look.id}: dual blades only on the twin-blade looks`);
     } finally { rig.dispose(); }
   }
 });

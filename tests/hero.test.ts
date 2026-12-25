@@ -42,19 +42,20 @@ const hero = (detail: 'high' | 'medium' | 'low' = 'high', line: string | null = 
 test('hero budget: triangles and draws per preset, with a lower-detail copy for distance', () => {
   const high = hero('high'), medium = hero('medium'), low = hero('low');
   assert.equal(high.detail, 'high'); assert.equal(medium.detail, 'medium'); assert.equal(low.detail, 'low');
-  assert.ok(high.stats.triangles <= 60000, `high hero is ${high.stats.triangles} tris (budget 60k)`);
+  assert.ok(high.stats.triangles <= 56000, `high hero is ${high.stats.triangles} tris (budget 56k)`);
   assert.ok(high.stats.triangles >= 30000, `high hero is suspiciously light: ${high.stats.triangles}`);
   assert.ok(medium.stats.triangles < high.stats.triangles && medium.stats.triangles <= 45000, `medium hero is ${medium.stats.triangles} tris`);
-  assert.ok(low.stats.triangles < medium.stats.triangles && low.stats.triangles <= 27000, `low hero is ${low.stats.triangles} tris`);
+  assert.ok(low.stats.triangles < medium.stats.triangles && low.stats.triangles <= 27000, `low hero is ${low.stats.triangles} tris (budget 27k)`);
   assert.ok(low.stats.triangles <= high.stats.triangles * 0.55, 'low copy must be much lighter than high');
-  assert.ok(high.stats.meshDraws <= 48, `high hero uses ${high.stats.meshDraws} draws`);
-  assert.ok(low.stats.meshDraws < high.stats.meshDraws, 'low copy must use fewer draws');
+  assert.ok(high.stats.meshDraws <= 45, `high hero uses ${high.stats.meshDraws} draws (budget 45)`);
+  assert.ok(low.stats.meshDraws < high.stats.meshDraws && low.stats.meshDraws <= 43, `low hero uses ${low.stats.meshDraws} draws (budget 43)`);
   // Every job line stays under the high budget, and the counts are reported per rig.
   for (const line of [null, 'mercenary', 'archer', 'magician', 'priest', 'summoner']) {
     for (const d of HERO_DETAILS) {
       const r = hero(d, line as any, 1);
       assert.equal(r.stats.detail, d);
-      assert.ok(r.stats.triangles <= 60000, `${line ?? 'adventurer'} ${d}: ${r.stats.triangles} tris`);
+      assert.ok(r.stats.triangles <= (d === 'low' ? 27000 : 56000), `${line ?? 'adventurer'} ${d}: ${r.stats.triangles} tris`);
+      assert.ok(r.stats.meshDraws <= (d === 'low' ? 43 : 45), `${line ?? 'adventurer'} ${d}: ${r.stats.meshDraws} draws`);
       assert.ok(r.stats.triangles === r.stats.triangles && r.stats.meshDraws > 0 && r.stats.materials.length > 0);
     }
   }
@@ -73,7 +74,8 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 
 test('hero material set is complete and used on every preset', () => {
   const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  // Fur and cape belong to the full-plate kit; the skater light-armor mercenary wears cloth, beanie and sneakers instead.
+  // Streetwear armor kit: every look wears cloth, armor trim, gem, hair and sneakers. Leather is the weapon grip wrap on
+  // medium/high; the low copy tints the grip with the dark plate colour (one draw less) so it skips leather.
   const usedKeys = ['armor', 'cloth', 'leather', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
@@ -106,13 +108,15 @@ test('hero material set is complete and used on every preset', () => {
     const used = new Set<any>();
     rig.root.traverse((o: any) => { if ((o.isMesh || o.isSprite) && o.material) used.add(o.material); });
     for (const k of usedKeys) {
+      if (k === 'leather' && heroDetailForQuality(q) === 'low') continue;
       const mat = k === 'gemGlow' ? rig.gemGlow[0]?.material : m[k];
       assert.ok(used.has(mat), `${q}: material ${k} is not used on any mesh`);
     }
     // The plate mesh carries per-vertex colour tints (gold, bronze, dark steel all in one draw).
     let plateColors = 0;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.armor && o.geometry.attributes.color) plateColors++; });
-    assert.ok(plateColors >= 8, `${q}: plate meshes with tint colours: ${plateColors}`);
+    // Cloth-first kit: the tinted plate meshes are the small accents (emblem, belt, cuff, sneaker parts), not full plates.
+    assert.ok(plateColors >= 6, `${q}: plate meshes with tint colours: ${plateColors}`);
     assert.ok(rig.gemGlow.length >= 1, `${q}: expected the chest gem glow (no shield by default)`);
   }
 });
@@ -570,7 +574,7 @@ test('face polish pass: lash cards, sclera and iris maps, strand texture and lay
   const hi = hero('high'), lo = hero('low');
   assert.ok(hi.stats.triangles <= 60000, `high with new face parts is ${hi.stats.triangles} tris`);
   assert.ok(lo.stats.triangles <= 27000, `low with new face parts is ${lo.stats.triangles} tris`);
-  assert.ok(lo.stats.meshDraws < hi.stats.meshDraws && hi.stats.meshDraws <= 48, `draws high ${hi.stats.meshDraws} / low ${lo.stats.meshDraws}`);
+  assert.ok(lo.stats.meshDraws < hi.stats.meshDraws && hi.stats.meshDraws <= 45 && lo.stats.meshDraws <= 43, `draws high ${hi.stats.meshDraws} / low ${lo.stats.meshDraws}`);
   // 9. Nose: a rounded tip, fuller wings that stand proud of the side groove, and a softer bridge than before.
   const tip = probe(0, -0.040), wing = probe(0.0205, -0.0525), groove = probe(0.036, -0.050), bridge = probe(0, -0.006);
   assert.ok(tip > 0.200 && tip > bridge + 0.008, `rounded nose tip (${tip.toFixed(4)}) over soft bridge (${bridge.toFixed(4)})`);
@@ -670,9 +674,9 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     assert.ok(rig.stats.triangles < arm.stats.triangles, `${d}: removing the shield lowers the triangles (${rig.stats.triangles} vs ${arm.stats.triangles})`);
   }
   assert.ok(stats.high.tris < 56000, `high without the shield is ${stats.high.tris} tris`);
-  assert.ok(stats.high.draws <= 48, `high without the shield uses ${stats.high.draws} draws`);
-  assert.ok(stats.low.tris < 26000 && stats.low.draws <= 46, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
-  assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 47, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
+  assert.ok(stats.high.draws <= 45, `high without the shield uses ${stats.high.draws} draws`);
+  assert.ok(stats.low.tris < 27000 && stats.low.draws <= 43, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
+  assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 45, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
   assert.ok(stats.low.tris < stats.medium.tris && stats.medium.tris < stats.high.tris, 'triangles rise per preset');
   // 7. The showcase stage builds the default hero (no shield option passed).
   const stage = readFileSync(new URL('../src/core/showcase.ts', import.meta.url), 'utf8');
