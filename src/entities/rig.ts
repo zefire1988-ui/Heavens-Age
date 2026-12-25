@@ -758,26 +758,30 @@ function makeMantleGeo(): THREE.BufferGeometry {
 
 let _tabardGeo: THREE.BufferGeometry | null = null;
 
-// Soft cloth garment surfaces: a lofted tube (jacket body, sleeve, trouser leg or coat skirt) with baked drape folds,
-// soft creases and an optional wavy hem. Knots are [y, rx, rz] from bottom to top; the vertex normals give the soft
-// cloth shading. thetaStart/thetaLen let the same loft make an open-front coat skirt or a back layer.
-type ClothKnot = [number, number, number, number?];
+// Organic body/cloth lofts: a lofted tube (jacket body, sleeve, trouser leg, neck or coat skirt) with baked drape
+// folds, soft creases and an optional wavy hem. Knots are [y, rx, rzFront, ox?, oz?, rzBack?] from bottom to top: rx is
+// the half-width, rzFront/rzBack the depth toward the chest/front and toward the back (asymmetric for chestdepth, seat
+// and calf shape), ox/oz shift the ring centre for shoulder lean and the spine curve. The vertex normals give the soft
+// anatomy shading. thetaStart/thetaLen let the same loft make an open-front coat skirt or a back layer.
+type ClothKnot = [number, number, number, number?, number?, number?];
 interface ClothFold { amp: number; n: number; n2: number; phase: number; creases?: number; hemWave?: number; }
 function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: ClothFold, thetaStart = Math.PI, thetaLen = Math.PI * 2): THREE.BufferGeometry {
   const y0 = knots[0][0], y1 = knots[knots.length - 1][0];
-  const knotAt = (y: number): [number, number, number] => {
+  const knotAt = (y: number): [number, number, number, number, number] => {
     let k = 0;
     while (k < knots.length - 2 && y > knots[k + 1][0]) k++;
     const a = knots[k], b = knots[k + 1];
     const t = Math.max(0, Math.min(1, (y - a[0]) / Math.max(1e-6, b[0] - a[0])));
     const s = t * t * (3 - 2 * t);
-    const ax = a[3] ?? 0, bx = b[3] ?? 0;
-    return [a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s, ax + (bx - ax) * s];
+    const lerp = (u: number, v: number): number => u + (v - u) * s;
+    return [
+      lerp(a[1], b[1]), lerp(a[2], b[2]), lerp(a[3] ?? 0, b[3] ?? 0), lerp(a[4] ?? 0, b[4] ?? 0), lerp(a[5] ?? a[2], b[5] ?? b[2]),
+    ];
   };
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
   for (let j = 0; j <= rows; j++) {
     const t = j / rows, y = y0 + (y1 - y0) * t;
-    const [rx, rz, ox] = knotAt(y);
+    const [rx, rzF, ox, oz, rzB] = knotAt(y);
     const drape = Math.pow(1 - t, 1.25);
     for (let i = 0; i <= seg; i++) {
       const u = i / seg, th = thetaStart + thetaLen * u;
@@ -785,8 +789,46 @@ function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: Cloth
       const crease = fold.creases ? fold.amp * 0.5 * fold.creases * Math.sin(y * 34 + th * 2.0 + fold.phase) * Math.pow(1 - t, 0.5) : 0;
       const k = 1 + f + crease;
       const wy = fold.hemWave ? fold.hemWave * drape * Math.sin(fold.n * th + fold.phase + 0.7) : 0;
-      pos.push(rx * k * Math.sin(th) + ox, y + wy, rz * k * Math.cos(th));
+      const ct = Math.cos(th);
+      const rz = rzB + (rzF - rzB) * (0.5 + 0.5 * ct);
+      pos.push(rx * k * Math.sin(th) + ox, y + wy, rz * k * ct + oz);
       uv.push(u * (thetaLen > Math.PI * 1.9 ? 3 : 1.2), t * 2.2);
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Loft along Z (rings in the X-Y plane): a real foot last for the sneaker. Knots are [z, rx, ry, cy, cx?] from heel
+// to toe; each ring is an ellipse half-width rx and half-height ry centred at (cx, cy). Smooth normals give the ankle,
+// instep and toe-box curves.
+type FootKnot = [number, number, number, number, number?];
+function loftFootGeo(knots: FootKnot[], seg: number, rows: number): THREE.BufferGeometry {
+  const z0 = knots[0][0], z1 = knots[knots.length - 1][0];
+  const at = (z: number): [number, number, number, number] => {
+    let k = 0;
+    while (k < knots.length - 2 && z > knots[k + 1][0]) k++;
+    const a = knots[k], b = knots[k + 1];
+    const t = Math.max(0, Math.min(1, (z - a[0]) / Math.max(1e-6, b[0] - a[0])));
+    const s = t * t * (3 - 2 * t), L = (u: number, v: number): number => u + (v - u) * s;
+    return [L(a[1], b[1]), L(a[2], b[2]), L(a[3], b[3]), L(a[4] ?? 0, b[4] ?? 0)];
+  };
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows, z = z0 + (z1 - z0) * t;
+    const [rx, ry, cy, cx] = at(z);
+    for (let i = 0; i <= seg; i++) {
+      const u = i / seg, th = (i / seg) * Math.PI * 2;
+      pos.push(cx + rx * Math.sin(th), cy + ry * Math.cos(th), z);
+      uv.push(u * 2, t * 3);
     }
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
@@ -909,7 +951,7 @@ const BOW_MOUNT = (() => {
 })();
 // Boot sole plane in shin space (the flat sole box bottom) and the sole's heel / toe contact corners along z.
 const SOLE_Y = -0.621;
-const SOLE_Z = [-0.108, 0.238];  // flat front/back edges of the sole (inside the 1.2 cm rounded corners)
+const SOLE_Z = [-0.125, 0.272];  // extreme heel and toe contact points of the rounded sneaker sole
 const IDENTITY_MOUNT = new THREE.Quaternion();
 // Swords are carried upright with the flat of the blade facing sideways (out from the body) and the cutting edge
 // forward: a quarter turn about the hilt compared with the fist frame. The fist grips a round handle, so the blade
@@ -1346,20 +1388,30 @@ export class HeroRig {
 
     // ============================================================ PELVIS, BELT, TASSETS
     const pel = mk();
-    pel.k(sph(14, 10), 0, 1.11, 0, 0, 0, 0, 0.19, 0.15, 0.1);
-    pel.k(sph(12, 8), 0, 1.2, 0, 0, 0, 0, 0.178, 0.1, 0.145);
     {
-      // Streetwear hips: soft cloth jogger waist in the darker trouser shade under the jacket hem, a matte rubber belt
-      // band, a matte rubber diamond buckle with the belt gem and a soft cloth back pocket. No metal belt, no hip plates.
-      pel.add(sph(18, 12), m.pants, 0, 1.1, 0.008, 0, 0, 0, 0.205, 0.16, 0.158);
-      pel.add(sph(16, 10), m.pants, 0, 1.1, 0.0, 0, 0, 0, 0.14, 0.11, 0.105);
-      pel.add(cyl(0.19, 0.202, 0.075, 24, true), m.pants, 0, 1.238, 0, 0, 0, 0, 1, 1, 0.86);
-      pel.add(cyl(0.198, 0.198, 0.011, 24, true), m.matte, 0, 1.272, 0, 0, 0, 0, 1, 1, 0.86, soleDark);
-      pel.add(rbox(0.07, 0.07, 0.024, 0.01), m.matte, 0, 1.238, 0.168, 0, 0, Math.PI / 4, 1, 1, 1, rubberCream);
-      if (trim) pel.add(octGeo, m.gem, 0, 1.238, 0.187, 0, 0, 0, 0.018, 0.022, 0.012);
-      pel.add(rbox(0.11, 0.075, 0.016, 0.008), m.pants, 0, 1.08, -0.168, -0.06, 0, 0);
+      // Streetwear hips built as one organic cloth profile: a crotch bridge between the thighs, a hip flare, a fuller
+      // seat at the back and a waistband under the jacket hem. Matte rubber belt band, matte diamond buckle with the
+      // belt gem and a soft cloth back pocket. No metal belt, no round hip balls, no hip plates.
+      const segPh = Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg)));
+      const rowsPh = this.detail === 'low' ? 4 : 7;
+      pel.add(loftClothGeo([
+        [0.97, 0.034, 0.05, 0, 0.0, 0.07], [1.0, 0.14, 0.098, 0, 0.002, 0.15],
+        [1.045, 0.208, 0.12, 0, 0.004, 0.19], [1.100, 0.218, 0.12, 0, 0.006, 0.198],
+        [1.170, 0.214, 0.12, 0, 0.002, 0.18], [1.245, 0.2, 0.122, 0, 0.0, 0.152],
+        [1.310, 0.192, 0.124, 0, 0.0, 0.14],
+      ], segPh, rowsPh, { amp: 0.007, n: 5, n2: 8, phase: 0.4, creases: 0.25 }), m.pants, 0, 0, 0);
+      const segPb = Math.max(16, Math.round(26 * Math.max(0.55, cfg.seg)));
+      pel.add(loftClothGeo([
+        [1.220, 0.204, 0.136, 0, 0.0, 0.156], [1.262, 0.202, 0.136, 0, 0.0, 0.150], [1.295, 0.198, 0.134, 0, 0.0, 0.144],
+      ], segPb, 3, { amp: 0.012, n: 18, n2: 7, phase: 0.2 }), m.pants, 0, 0, 0);
+      pel.add(loftClothGeo([
+        [1.258, 0.208, 0.14, 0, 0.0, 0.155], [1.272, 0.209, 0.141, 0, 0.0, 0.156], [1.286, 0.208, 0.14, 0, 0.0, 0.155],
+      ], segPb, 2, { amp: 0, n: 4, n2: 4, phase: 0 }), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
+      pel.add(rbox(0.07, 0.07, 0.024, 0.01), m.matte, 0, 1.272, 0.146, 0, 0, Math.PI / 4, 1, 1, 1, rubberCream);
+      if (trim) pel.add(octGeo, m.gem, 0, 1.272, 0.162, 0, 0, 0, 0.018, 0.022, 0.012);
+      pel.add(rbox(0.11, 0.075, 0.016, 0.008), m.pants, 0, 1.10, -0.194, -0.10, 0, 0);
       // Jogger fly seam down the front of the trouser seat.
-      pel.add(rbox(0.009, 0.15, 0.012, 0.004), m.matte, 0.004, 1.135, 0.104, -0.03, 0, 0, 1, 1, 1, new THREE.Color(look.colors.cloth).multiplyScalar(0.45));
+      pel.add(rbox(0.009, 0.15, 0.012, 0.004), m.matte, 0.004, 1.15, 0.126, -0.03, 0, 0, 1, 1, 1, new THREE.Color(look.colors.cloth).multiplyScalar(0.45));
     }
     pel.build(this.body);
 
@@ -1374,49 +1426,65 @@ export class HeroRig {
       // sits loose at the hips, plus a soft drooping hood at the back. Soft shading comes from the cloth normals.
       // Armor stays as small flat details only: the flat class emblem with its chest gem, slim shoulder and cuff trim
       // and subtle padded quilting seams. No chest shell, no rib plates, no barrel tube.
-      const segT = Math.max(14, Math.round(28 * Math.max(0.55, cfg.seg)));
-      const rowsT = this.detail === 'low' ? 6 : this.detail === 'medium' ? 8 : 10;
+      const segT = Math.max(16, Math.round(30 * Math.max(0.55, cfg.seg)));
+      const rowsT = this.detail === 'low' ? 9 : this.detail === 'medium' ? 12 : 15;
+      // Organic jacket body follows the human torso under it: hem flare over the hips, a clear waist, a rib cage that
+      // carries the chest forward, wider shoulders than hips, then a trapezius slope into the neck. Asymmetric front and
+      // back depth plus a shifting ring centre follow the spine curve (chest forward, small of the back in, seat back).
       t.add(loftClothGeo([
-        [0.035, 0.262, 0.194], [0.11, 0.258, 0.192], [0.24, 0.248, 0.185], [0.42, 0.252, 0.192],
-        [0.56, 0.268, 0.19], [0.64, 0.252, 0.176], [0.688, 0.184, 0.142], [0.714, 0.118, 0.11],
-      ], segT, rowsT, { amp: 0.07, n: 7, n2: 11, phase: 0.4, creases: 0.35, hemWave: 0.014 }), m.cloth, 0, 0, 0);
+        [0.02, 0.246, 0.17, 0, -0.004, 0.184], [0.085, 0.252, 0.172, 0, -0.006, 0.19],
+        [0.155, 0.243, 0.168, 0, -0.004, 0.186], [0.235, 0.224, 0.158, 0, 0.0, 0.17],
+        [0.31, 0.208, 0.15, 0, 0.002, 0.156], [0.385, 0.222, 0.17, 0, 0.008, 0.152],
+        [0.465, 0.252, 0.198, 0, 0.016, 0.16], [0.545, 0.282, 0.21, 0, 0.018, 0.166],
+        [0.61, 0.298, 0.19, 0, 0.012, 0.168], [0.66, 0.286, 0.162, 0, 0.004, 0.16],
+        [0.695, 0.236, 0.145, 0, -0.004, 0.148], [0.722, 0.15, 0.118, 0, -0.008, 0.118],
+        [0.742, 0.104, 0.098, 0, -0.01, 0.098],
+      ], segT, rowsT, { amp: 0.045, n: 7, n2: 11, phase: 0.4, creases: 0.3, hemWave: 0.014 }), m.cloth, 0, 0, 0);
+      // Cloth anatomy that reads through the jacket: soft trapezius rolls from the neck to the shoulders and two raised
+      // collarbone ridges from the sternal notch out to the shoulder points.
+      for (const sx of [-1, 1]) {
+        // Trapezius slope from neck to shoulder and a soft raglan shoulder yoke that drapes over the sleeve cap
+        // so the torso flows into the arm with no set-in seam step.
+        t.add(sph(14, 9), m.cloth, sx * 0.128, 0.684, -0.01, 0, -sx * 0.12, -sx * 0.36, 0.112, 0.032, 0.085);
+        t.add(sph(14, 9), m.cloth, sx * 0.282, 0.59, 0.0, 0, -sx * 0.1, -sx * 0.42, 0.06, 0.036, 0.078);
+      }
       // Ribbed elastic hem sitting loose at the hips: rib-knit band with one thin gold line, tucked under the bloused
       // jacket. This thin line is the only gold on the jacket body besides the chest emblem.
       t.add(loftClothGeo([[0.0, 0.226, 0.166], [0.03, 0.238, 0.178], [0.062, 0.24, 0.18], [0.085, 0.232, 0.172]], 40, 3, { amp: 0.035, n: 22, n2: 9, phase: 0.2 }), m.cloth, 0, 0, 0);
       t.add(tor(0.238, 0.005, 24, 6), m.armor, 0, 0.058, 0, Math.PI / 2, 0, 0, 1, 0.755, 1, brightGold);
       // Knit neckline collar in the accent cream and two short cream drawcords (no gold zip, no gold collar ring).
       t.add(cyl(0.112, 0.122, 0.05, 22, true), m.matte, 0, 0.727, 0, 0, 0, 0, 1, 1, 0.9, cream);
-      for (const sx of [-1, 1]) t.add(rbox(0.008, 0.11, 0.008, 0.004), m.matte, sx * 0.047, 0.6, 0.193, -0.06, 0, sx * 0.1, 1, 1, 1, cream);
+      for (const sx of [-1, 1]) t.add(rbox(0.008, 0.11, 0.008, 0.004), m.matte, sx * 0.047, 0.6, 0.208, -0.06, 0, sx * 0.1, 1, 1, 1, cream);
       // Subtle padded quilting seams down the jacket front in a darker shade of the line cloth (matte cloth, not metal).
       const seam = new THREE.Color(look.colors.cloth).multiplyScalar(0.76);
       for (const sx of [-1, 1]) {
-        t.add(rbox(0.006, 0.47, 0.014, 0.004), m.matte, sx * 0.118, 0.35, 0.176, -0.03, sx * -0.06, sx * 0.05, 1, 1, 1, seam);
-        if (rich) t.add(rbox(0.006, 0.2, 0.014, 0.004), m.matte, sx * 0.152, 0.52, 0.158, -0.03, sx * -0.1, sx * 0.07, 1, 1, 1, seam);
+        t.add(rbox(0.006, 0.38, 0.014, 0.004), m.matte, sx * 0.112, 0.335, 0.158, -0.03, sx * -0.06, sx * 0.05, 1, 1, 1, seam);
+        if (rich) t.add(rbox(0.006, 0.18, 0.014, 0.004), m.matte, sx * 0.146, 0.52, 0.186, -0.03, sx * -0.1, sx * 0.07, 1, 1, 1, seam);
       }
-      // Flat class emblem pressed into the chest cloth: a low gold disc, a line-shaped mark, a bronze ring and the chest
-      // gem. Tier 2 adds an outer ring.
-      t.add(sph(20, 12), m.armor, 0, 0.50, 0.193, 0, 0, 0, 0.082, 0.082, 0.016, brightGold);
+      // Flat class emblem pressed into the chest cloth (the chest is carried forward): a low gold disc, a line-shaped
+      // mark, a bronze ring and the chest gem. Tier 2 adds an outer ring.
+      t.add(sph(20, 12), m.armor, 0, 0.50, 0.222, 0, 0, 0, 0.082, 0.082, 0.016, brightGold);
       if (lineKey === 'mercenary') {
-        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; t.add(rbox(0.012, i % 2 ? 0.046 : 0.06, 0.012, 0.005), m.armor, Math.cos(a) * 0.082, 0.50 + Math.sin(a) * 0.082, 0.193, 0.15, 0, a - Math.PI / 2, 1, 1, 1, brightGold); }
+        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; t.add(rbox(0.012, i % 2 ? 0.046 : 0.06, 0.012, 0.005), m.armor, Math.cos(a) * 0.082, 0.50 + Math.sin(a) * 0.082, 0.222, 0.15, 0, a - Math.PI / 2, 1, 1, 1, brightGold); }
       } else if (lineKey === 'magician') {
         // Ember diamond with a short point above and below.
-        t.add(rbox(0.05, 0.05, 0.012, 0.006), m.armor, 0, 0.50, 0.199, 0.15, 0, Math.PI / 4, 1, 1, 1, brightGold);
-        for (const sy of [-1, 1]) t.add(rbox(0.014, 0.06, 0.012, 0.005), m.armor, 0, 0.50 + sy * 0.07, 0.195, 0.15, 0, 0, 1, 1, 1, brightGold);
+        t.add(rbox(0.05, 0.05, 0.012, 0.006), m.armor, 0, 0.50, 0.228, 0.15, 0, Math.PI / 4, 1, 1, 1, brightGold);
+        for (const sy of [-1, 1]) t.add(rbox(0.014, 0.06, 0.012, 0.005), m.armor, 0, 0.50 + sy * 0.07, 0.224, 0.15, 0, 0, 1, 1, 1, brightGold);
       } else if (lineKey === 'archer') {
         // Two swept chevron bars over the disc.
-        for (const sx of [-1, 1]) t.add(rbox(0.016, 0.09, 0.012, 0.006), m.armor, sx * 0.034, 0.50, 0.197, 0.15, 0, sx * 0.62, 1, 1, 1, brightGold);
+        for (const sx of [-1, 1]) t.add(rbox(0.016, 0.09, 0.012, 0.006), m.armor, sx * 0.034, 0.50, 0.226, 0.15, 0, sx * 0.62, 1, 1, 1, brightGold);
       } else if (lineKey === 'priest') {
         // Sun-cross.
-        t.add(rbox(0.016, 0.12, 0.012, 0.006), m.armor, 0, 0.50, 0.197, 0.15, 0, 0, 1, 1, 1, brightGold);
-        t.add(rbox(0.1, 0.016, 0.012, 0.006), m.armor, 0, 0.52, 0.197, 0.15, 0, 0, 1, 1, 1, brightGold);
+        t.add(rbox(0.016, 0.12, 0.012, 0.006), m.armor, 0, 0.50, 0.226, 0.15, 0, 0, 1, 1, 1, brightGold);
+        t.add(rbox(0.1, 0.016, 0.012, 0.006), m.armor, 0, 0.52, 0.226, 0.15, 0, 0, 1, 1, 1, brightGold);
       } else {
         // Summoner: crescent moon with a small star.
-        t.add(tor(0.046, 0.009, 16, 5), m.armor, 0, 0.50, 0.197, 0.15, 0, 0.6, 1, 1, 1, brightGold);
-        t.add(octGeo, m.armor, 0.03, 0.535, 0.197, 0.15, 0, 0, 0.014, 0.018, 0.012, brightGold);
+        t.add(tor(0.046, 0.009, 16, 5), m.armor, 0, 0.50, 0.226, 0.15, 0, 0.6, 1, 1, 1, brightGold);
+        t.add(octGeo, m.armor, 0.03, 0.535, 0.226, 0.15, 0, 0, 0.014, 0.018, 0.012, brightGold);
       }
-      t.add(tor(0.06, 0.008, 20, 6), m.armor, 0, 0.50, 0.201, 0.15, 0, 0, 1, 1, 1, pal.bronze);
-      if (finalTier) t.add(tor(0.072, 0.006, 20, 5), m.armor, 0, 0.50, 0.197, 0.15, 0, 0, 1, 1, 1, pal.gold);
-      t.add(octGeo, m.gem, 0, 0.50, 0.207, 0, 0, 0, 0.028, 0.034, 0.018);
+      t.add(tor(0.06, 0.008, 20, 6), m.armor, 0, 0.50, 0.23, 0.15, 0, 0, 1, 1, 1, pal.bronze);
+      if (finalTier) t.add(tor(0.072, 0.006, 20, 5), m.armor, 0, 0.50, 0.226, 0.15, 0, 0, 1, 1, 1, pal.gold);
+      t.add(octGeo, m.gem, 0, 0.50, 0.238, 0, 0, 0, 0.028, 0.034, 0.018);
       // Soft drooping hood: a padded hood bag hanging down the back from the collar, the cowl roll at the nape and a
       // cream accent edge on the hood; tier 2 adds a second soft fold roll. No gold toggle, no studs.
       t.add(sph(18, 14), m.cloth, 0, 0.505, -0.21, 0.3, 0, 0, 0.185, 0.2, 0.112);
@@ -1425,51 +1493,62 @@ export class HeroRig {
       t.add(tor(0.132, 0.016, 20, 6), m.matte, 0, 0.732, -0.138, Math.PI / 2 - 0.42, 0, 0, 1.22, 1.05, 1, cream);
       if (finalTier) t.add(sph(14, 10), m.cloth, 0, 0.3, -0.228, 0.05, 0, 0, 0.1, 0.085, 0.05);
       // Cream cloth back yoke band (cloth, no gold studs).
-      t.add(rbox(0.24, 0.07, 0.022, 0.01), m.matte, 0, 0.44, -0.196, 0.06, 0, 0, 1, 1, 1, cream);
+      t.add(rbox(0.24, 0.07, 0.022, 0.01), m.matte, 0, 0.44, -0.152, 0.06, 0, 0, 1, 1, 1, cream);
     }
-    // Neck: one smooth lathe that flares from the jaw into the shoulders, with its top buried inside the head, so the
-    // head-to-neck join has no ring or step.
+    // Neck: an organic lofted column that flares from the jaw into the shoulders and leans slightly forward toward the
+    // head (the spine curve), with two raised sternocleidomastoid ridges from behind the ears down to the sternal
+    // notch. Its top is buried inside the head, so the head-to-neck join has no ring or step.
     {
-      const prof: THREE.Vector2[] = [];
-      for (let i = 0; i <= 12; i++) {
-        const sN = i / 12, yN = 0.672 + 0.262 * sN;
-        const rN = 0.066 - 0.005 * sm(0.35, 1.0, sN) + 0.032 * Math.pow(1 - sm(0.0, 0.44, sN), 1.6);
-        prof.push(new THREE.Vector2(rN, yN));
-      }
-      t.add(new THREE.LatheGeometry(prof, Math.max(12, Math.round(24 * Math.max(0.6, cfg.seg)))), m.skin, 0, 0, -0.002);
+      t.add(loftClothGeo([
+        [0.66, 0.105, 0.105, 0, -0.008, 0.1], [0.7, 0.078, 0.08, 0, -0.006, 0.074],
+        [0.75, 0.066, 0.068, 0, 0.0, 0.064], [0.81, 0.062, 0.066, 0, 0.008, 0.06],
+        [0.88, 0.064, 0.07, 0, 0.014, 0.062], [0.94, 0.07, 0.078, 0, 0.016, 0.068],
+      ], Math.max(14, Math.round(24 * Math.max(0.6, cfg.seg))), this.detail === 'low' ? 5 : 9, { amp: 0.012, n: 4, n2: 5, phase: 0.3 }), m.skin, 0, 0, 0);
+      for (const sx of [-1, 1]) t.add(sph(10, 6), m.skin, sx * 0.034, 0.81, 0.036, -0.28, 0, sx * 0.26, 0.009, 0.09, 0.011);
     }
     // Class mantle: fur (Mercenary, Beastmaster), the cloth half-mantle, or the collar / leaf / cowl kit.
     if (look.mantle === 'fur') {
-      // Beastmaster: real fur collar shape. A tall soft fur roll around the neck and a layered shawl roll over the
-      // shoulders (both open at the front so the face stays clear), covered with rows of uneven shaggy tufts.
+      // Beastmaster: a long shaggy fur collar. Two tidy soft fur rolls (neck roll and shoulder shawl, open at the front
+      // so the face stays clear) carry layers of long tapered fur locks that hang down over the shoulders, tilted
+      // outward and jittered in length, width and lean so the silhouette is ragged and shaggy instead of curly wool.
       const furSeg = Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg)));
       const furRows = this.detail === 'low' ? 4 : 6;
       const rnd = (i: number, k: number): number => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
       t.add(loftClothGeo([
-        [0.655, 0.212, 0.19], [0.705, 0.238, 0.208], [0.755, 0.216, 0.194], [0.8, 0.162, 0.15],
-      ], furSeg, furRows, { amp: 0.2, n: 12, n2: 19, phase: 0.4, hemWave: 0.03 }, 0.62, Math.PI * 2 - 1.24), m.fur, 0, 0, -0.022);
+        [0.66, 0.208, 0.19], [0.71, 0.228, 0.204], [0.755, 0.208, 0.192], [0.8, 0.156, 0.146],
+      ], furSeg, furRows, { amp: 0.09, n: 10, n2: 16, phase: 0.4 }, 0.62, Math.PI * 2 - 1.24), m.fur, 0, 0, -0.022);
       t.add(loftClothGeo([
-        [0.585, 0.258, 0.214], [0.63, 0.298, 0.244], [0.675, 0.302, 0.25], [0.72, 0.238, 0.208],
-      ], furSeg, furRows, { amp: 0.22, n: 9, n2: 15, phase: 1.3, hemWave: 0.036 }, 0.5, Math.PI * 2 - 1.0), m.fur, 0, 0, -0.036);
-      // Uneven shaggy tufts: four staggered rows from the neck down over the shoulders with jittered size, position
-      // and tilt, so the silhouette is ragged instead of a flat band.
-      const furRings: [number, number, number, number, number][] = [
-        [this.detail === 'low' ? 8 : 18, 0.198, 0.178, 0.762, 0.85],
-        [this.detail === 'low' ? 8 : 16, 0.236, 0.204, 0.708, 1.25],
-        [this.detail === 'low' ? 9 : 16, 0.282, 0.234, 0.662, 1.4],
-        [this.detail === 'low' ? 7 : 14, 0.315, 0.258, 0.62, 1.1],
+        [0.59, 0.262, 0.222], [0.63, 0.302, 0.25], [0.672, 0.304, 0.254], [0.715, 0.25, 0.218],
+      ], furSeg, furRows, { amp: 0.1, n: 9, n2: 15, phase: 1.3 }, 0.5, Math.PI * 2 - 1.0), m.fur, 0, 0, -0.036);
+      const up = new THREE.Vector3(0, 1, 0);
+      const furLock = (a: number, rx: number, rz: number, cy: number, len: number, wid: number, out: number, cone: boolean): void => {
+        const dir = new THREE.Vector3(Math.sin(a) * out, -1, Math.cos(a) * out).normalize();
+        const base = new THREE.Vector3(Math.sin(a) * rx, cy, Math.cos(a) * rz - 0.036);
+        const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
+        const mid = base.clone().addScaledVector(dir, len * (cone ? 0.4 : 0.36));
+        const mtx = new THREE.Matrix4().compose(mid, q, cone ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(wid, len * 0.5, wid * 0.82));
+        const geo = cone ? new THREE.ConeGeometry(wid, len, this.detail === 'low' ? 5 : 7, 1) : sphereGeo(8, 5);
+        t.addM(geo, m.fur, mtx);
+      };
+      // Four staggered rows of long locks from the neck down over the shoulders.
+      const furRings: [number, number, number, number, number, number][] = [
+        // [count, ring rx, ring rz, attach y, lock length, lock width]
+        [this.detail === 'low' ? 10 : 22, 0.207, 0.188, 0.752, 0.14, 0.034],
+        [this.detail === 'low' ? 10 : 22, 0.24, 0.208, 0.708, 0.17, 0.038],
+        [this.detail === 'low' ? 10 : 21, 0.284, 0.236, 0.664, 0.19, 0.04],
+        [this.detail === 'low' ? 9 : 19, 0.318, 0.262, 0.624, 0.17, 0.036],
       ];
-      furRings.forEach(([count, rx, rz, cy, sc], row) => {
+      furRings.forEach(([count, rx, rz, cy, len, wid], row) => {
         for (let i = 0; i < count; i++) {
-          const u = (i + 0.5 + (rnd(i, row) - 0.5) * 0.7) / count;
-          const a = 0.5 + u * (Math.PI * 2 - 1.0);
+          const u = (i + 0.5 + (rnd(i, row) - 0.5) * 0.75) / count;
+          const a = 0.48 + u * (Math.PI * 2 - 0.96);
           const jr = 0.92 + rnd(i, row + 5) * 0.18;
-          const jy = (rnd(i, row + 9) - 0.5) * 0.045;
-          const size = sc * (0.7 + rnd(i, row + 13) * 0.75);
-          const slim = 0.72 + rnd(i, row + 25) * 0.56; // some tufts are longer and thinner, some fluffier
-          t.add(sphereGeo(8, 5), m.fur, Math.sin(a) * rx * jr, cy + jy, Math.cos(a) * rz * jr - 0.036,
-            2.15 + (rnd(i, row + 17) - 0.5) * 0.8, a, (rnd(i, row + 21) - 0.5) * 0.9,
-            0.032 * size / slim, 0.088 * size * slim, 0.028 * size / slim);
+          const jy = (rnd(i, row + 9) - 0.5) * 0.04;
+          const l = len * (0.74 + rnd(i, row + 13) * 0.6);
+          const w = wid * (0.75 + rnd(i, row + 25) * 0.6);
+          // Locks hang mostly downward with only a slight outward flick, like long shaggy fur draping over the shoulders.
+          const out = 0.1 + rnd(i, row + 31) * 0.26;
+          furLock(a, rx * jr, rz * jr, cy + jy, l, w, out, rnd(i, row + 37) > 0.36);
         }
       });
     }
@@ -1497,7 +1576,7 @@ export class HeroRig {
       }
     }
     t.build(this.torso);
-    addGemGlow(this.torso, 0, 0.50, 0.235, 0.09);
+    addGemGlow(this.torso, 0, 0.50, 0.275, 0.09);
 
     // ============================================================ HEAD (7.5-head heroic proportion)
     this.head.position.set(0, 0.9, 0.012);
@@ -1936,17 +2015,21 @@ export class HeroRig {
     for (const [arm, fore, sx] of [[this.armL, this.foreL, -1], [this.armR, this.foreR, 1]] as [THREE.Group, THREE.Group, number][]) {
       const ab = mk();
       {
-        // One smooth jacket sleeve from the shoulder seam down to the elbow: a soft cloth shoulder slope that leans
-        // inward over the shoulder line (no puff cap, no round shoulder ball), then a gently tapering tube with only
-        // light fold creases near the elbow. No armor on the upper sleeve.
-        const segS = Math.max(12, Math.round(16 * Math.max(0.55, cfg.seg)));
+        // Human arm in the jacket sleeve: a rounded deltoid cap that bulges at the shoulder and tucks into the torso
+        // slope, a fuller bicep at the front and triceps at the back, then a taper to the elbow. The top leans inward
+        // over the trapezius so there is no set-in seam step; only light cloth creases near the elbow. No armor here.
+        const segS = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
         const sl = sx; // lean direction: the sleeve top tucks inward toward the neck on each side
         ab.add(loftClothGeo([
-          [-0.452, 0.083, 0.085, 0], [-0.4, 0.085, 0.087, 0], [-0.3, 0.089, 0.091, -0.003 * sl],
-          [-0.18, 0.095, 0.097, -0.010 * sl], [-0.06, 0.101, 0.103, -0.020 * sl], [0.005, 0.101, 0.102, -0.025 * sl],
-          [0.028, 0.094, 0.094, -0.048 * sl], [0.048, 0.08, 0.08, -0.082 * sl], [0.066, 0.062, 0.062, -0.13 * sl],
-          [0.08, 0.04, 0.04, -0.175 * sl], [0.09, 0.016, 0.016, -0.21 * sl],
-        ], segS, this.detail === 'low' ? 6 : 9, { amp: 0.035, n: 6, n2: 10, phase: 0.6, creases: 0.45 }), m.cloth, 0, 0, 0);
+          [-0.47, 0.058, 0.06, 0, -0.006, 0.062], [-0.44, 0.067, 0.069, 0, -0.006, 0.072],
+          [-0.39, 0.072, 0.076, 0, -0.004, 0.075], [-0.3, 0.08, 0.085, -0.002 * sl, 0.002, 0.08],
+          [-0.22, 0.088, 0.094, -0.004 * sl, 0.004, 0.086], [-0.14, 0.093, 0.095, -0.006 * sl, 0.002, 0.09],
+          [-0.075, 0.097, 0.095, -0.012 * sl, 0.0, 0.094], [-0.02, 0.1, 0.1, -0.03 * sl, 0.0, 0.097],
+          [0.02, 0.098, 0.098, -0.075 * sl, 0.0, 0.096], [0.045, 0.082, 0.082, -0.13 * sl, -0.002, 0.082],
+          [0.068, 0.056, 0.056, -0.165 * sl, -0.004, 0.056], [0.085, 0.026, 0.026, -0.2 * sl, -0.004, 0.026],
+        ], segS, this.detail === 'low' ? 8 : 12, { amp: 0.026, n: 6, n2: 10, phase: 0.6, creases: 0.34 }), m.cloth, 0, 0, 0);
+        // Pointed olecranon bump on the back of the elbow (same cloth, reads as the elbow bone in profile).
+        ab.add(sph(10, 7), m.cloth, 0, -0.445, -0.07, 0.2, 0, 0, 0.032, 0.042, 0.03);
       }
       ab.build(arm);
 
@@ -1954,17 +2037,26 @@ export class HeroRig {
       arm.add(fore);
       const fb = mk();
       {
-        // One smooth forearm sleeve that continues the upper sleeve at the elbow and narrows down to the wrist, with
-        // only light fold creases near the elbow. A thin rib-knit wrist cuff and one thin gold cuff line are the only
-        // trim (no forearm bracer plate).
-        const segF = Math.max(12, Math.round(16 * Math.max(0.55, cfg.seg)));
+        // Forearm sleeve that continues the upper sleeve at the elbow: the brachioradialis and extensor belly sit high
+        // near the elbow, then the arm slants slightly forward and tapers to a narrow wrist. The cuff slides over the
+        // wrist stub to meet the hand cleanly. Thin rib-knit cuff and one thin gold cuff line are the only trim.
+        const segF = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
         fb.add(loftClothGeo([
-          [0.03, 0.07, 0.072], [0.0, 0.084, 0.086], [-0.07, 0.084, 0.085], [-0.15, 0.079, 0.08], [-0.22, 0.072, 0.073],
-          [-0.285, 0.064, 0.065], [-0.325, 0.06, 0.06],
-        ], segF, this.detail === 'low' ? 5 : 8, { amp: 0.045, n: 6, n2: 10, phase: 1.1, creases: 0.5 }), m.cloth, 0, 0, 0);
-        // Thin rib-knit wrist cuff in the jacket cloth with one thin gold cuff line.
-        fb.add(loftClothGeo([[-0.35, 0.062, 0.062], [-0.32, 0.068, 0.068], [-0.285, 0.062, 0.062]], 26, 3, { amp: 0.02, n: 20, n2: 8, phase: 0.3 }), m.cloth, 0, 0, 0);
-        fb.add(tor(0.063, 0.0045, 18, 5), m.armor, 0, -0.302, 0.002, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
+          [0.045, 0.06, 0.062, 0, -0.004, 0.064], [0.02, 0.064, 0.066, 0, -0.005, 0.068],
+          [0.0, 0.068, 0.07, 0, -0.006, 0.072], [-0.03, 0.072, 0.076, 0, -0.003, 0.076],
+          [-0.075, 0.075, 0.081, 0, -0.002, 0.078], [-0.125, 0.073, 0.078, 0, 0.004, 0.072],
+          [-0.2, 0.066, 0.07, 0, 0.01, 0.064], [-0.27, 0.057, 0.059, 0, 0.016, 0.055],
+          [-0.325, 0.05, 0.052, 0, 0.022, 0.05], [-0.36, 0.047, 0.049, 0, 0.026, 0.047],
+        ], segF, this.detail === 'low' ? 7 : 11, { amp: 0.032, n: 6, n2: 10, phase: 1.1, creases: 0.4 }), m.cloth, 0, 0, 0);
+        // Soft bunched sleeve fold around the elbow: it reads as cloth bunching at the joint and covers the join
+        // between the upper sleeve and the forearm sleeve so no seam shows.
+        fb.add(tor(0.058, 0.014, 20, 7), m.cloth, 0, 0.004, -0.004, Math.PI / 2, 0, 0, 1.02, 0.75, 1.12);
+        fb.add(tor(0.064, 0.01, 20, 6), m.cloth, 0, -0.022, 0.0, Math.PI / 2, 0, 0, 1.01, 0.8, 1.08);
+        // Thin rib-knit wrist cuff in the jacket cloth that wraps the wrist stub, with one thin gold cuff line.
+        fb.add(loftClothGeo([
+          [-0.395, 0.05, 0.05, 0, 0.042, 0.05], [-0.36, 0.056, 0.056, 0, 0.036, 0.056], [-0.325, 0.052, 0.052, 0, 0.028, 0.052],
+        ], 26, 3, { amp: 0.015, n: 20, n2: 8, phase: 0.3 }), m.cloth, 0, 0, 0);
+        fb.add(tor(0.054, 0.0045, 18, 5), m.armor, 0, -0.345, 0.032, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
       }
       // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
       // The weapon arm uses its weapon's hand frame (cocked wrist for swords); the left arm uses the off-hand blade's
@@ -1997,12 +2089,17 @@ export class HeroRig {
       this.body.add(leg);
       const lb = mk();
       {
-        // Loose jogger thigh in the darker trouser shade: cloth lofted from the hip to the knee with baggy drape folds.
-        // No thigh plate, no metal guard.
-        const segL = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
+        // Loose jogger thigh in the darker trouser shade, following a real thigh: wide at the hip, fuller quad in front
+        // and hamstring at the back, tapering down to the knee, and set slightly outward at the top so a clear gap opens
+        // between the thighs. No thigh plate, no metal guard.
+        const segL = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
         lb.add(loftClothGeo([
-          [-0.505, 0.1, 0.1], [-0.42, 0.112, 0.112], [-0.28, 0.124, 0.122], [-0.13, 0.132, 0.13], [-0.01, 0.122, 0.122], [0.045, 0.1, 0.1],
-        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 0.9, creases: 0.6 }), m.pants, 0, 0, 0);
+          [-0.5, 0.07, 0.072, 0, 0.008, 0.07], [-0.44, 0.08, 0.084, 0.002 * sx, 0.008, 0.078],
+          [-0.36, 0.094, 0.102, 0.004 * sx, 0.01, 0.088], [-0.27, 0.107, 0.114, 0.007 * sx, 0.01, 0.098],
+          [-0.16, 0.116, 0.118, 0.009 * sx, 0.01, 0.112], [-0.07, 0.112, 0.108, 0.011 * sx, 0.008, 0.124],
+          [0.0, 0.094, 0.098, 0.012 * sx, 0.006, 0.114], [0.06, 0.066, 0.072, 0.012 * sx, 0.004, 0.082],
+          [0.1, 0.05, 0.056, 0.012 * sx, 0.002, 0.066], [0.14, 0.034, 0.04, 0.012 * sx, 0.0, 0.048],
+        ], segL, this.detail === 'low' ? 8 : 12, { amp: 0.045, n: 6, n2: 10, phase: 0.9, creases: 0.3 }), m.pants, 0, 0, 0);
       }
       lb.build(leg);
 
@@ -2010,28 +2107,48 @@ export class HeroRig {
       leg.add(shin);
       const sb = mk();
       {
-        // Loose jogger shin in the darker trouser shade: cloth lofted from the knee to a tapered elastic cuff above the
-        // sneaker, with bunching folds above the cuff and ONE soft doubled-cloth knee patch. No metal greave.
-        const segL = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
+        // Loose jogger shin in the darker trouser shade, built as a real lower leg: the calf bulges high on the back
+        // of the shin and tapers to a slim ankle, while the knee cap reads as a joint with a soft crease above it and a
+        // slight indent below (no stuck-on round pad). Cloth folds bunch above the elastic ankle cuff.
+        const segL = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
         sb.add(loftClothGeo([
-          [-0.455, 0.06, 0.06], [-0.43, 0.068, 0.068], [-0.39, 0.082, 0.082], [-0.3, 0.096, 0.096], [-0.18, 0.104, 0.104], [-0.06, 0.112, 0.112], [0.03, 0.102, 0.102],
-        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 1.5, creases: 0.9 }), m.pants, 0, 0, 0);
-        sb.add(sph(14, 10), m.pants, 0, -0.02, 0.096, 0.04, 0, 0, 0.066, 0.075, 0.024);
+          [-0.46, 0.058, 0.058, 0, 0.0, 0.056], [-0.43, 0.062, 0.062, 0, 0.002, 0.06],
+          [-0.38, 0.07, 0.068, 0, 0.006, 0.076], [-0.31, 0.083, 0.078, 0, 0.008, 0.095],
+          [-0.24, 0.09, 0.082, 0, 0.004, 0.099], [-0.17, 0.09, 0.084, 0, 0.0, 0.089],
+          [-0.11, 0.088, 0.086, 0, 0.006, 0.082], [-0.055, 0.088, 0.088, 0, 0.008, 0.081],
+          [0.0, 0.086, 0.102, 0, 0.012, 0.08], [0.045, 0.081, 0.087, 0, 0.008, 0.074],
+          [0.08, 0.07, 0.072, 0, 0.006, 0.068],
+        ], segL, this.detail === 'low' ? 7 : 11, { amp: 0.04, n: 6, n2: 10, phase: 0.9, creases: 0.3 }), m.pants, 0, 0, 0);
       }
       {
-        // Chunky skater sneaker, all matte rubber and cloth (no metal): dark rubber outsole on the ground line, a fat
-        // cream sole, a coloured upper band, dark coloured upper panels, a cream rubber toe cap, padded cream tongue,
-        // three cream lace bars, a padded upper-colour ankle collar and a small cream rubber side clip.
-        sb.add(rbox(0.128, 0.03, 0.37, 0.012), m.matte, 0, -0.606, 0.065, 0, 0, 0, 1, 1, 1, soleDark);
-        sb.add(rbox(0.15, 0.06, 0.4, 0.024), m.matte, 0, -0.579, 0.068, 0, 0, 0, 1, 1, 1, rubberCream);
-        sb.add(rbox(0.136, 0.048, 0.36, 0.018), m.matte, 0, -0.55, 0.06, 0, 0, 0, 1, 1, 1, sneakerUp);
-        sb.add(sph(16, 12), m.matte, 0, -0.524, 0.14, 0, 0, 0, 0.114, 0.06, 0.132, sneakerUp);
-        sb.add(sph(14, 10), m.matte, 0, -0.528, 0.19, 0, 0, 0, 0.088, 0.05, 0.082, rubberCream);
-        sb.add(sph(14, 10), m.matte, 0, -0.5, -0.012, 0, 0, 0, 0.108, 0.1, 0.118, sneakerUp);
-        sb.add(rbox(0.1, 0.085, 0.03, 0.014), m.matte, 0, -0.462, 0.152, 0.32, 0, 0, 1, 1, 1, rubberCream);
-        for (let i = 0; i < 3; i++) sb.add(rbox(0.12, 0.016, 0.022, 0.007), m.matte, 0, -0.455 - i * 0.036, 0.185 - i * 0.022, 0.3, 0, 0, 1, 1, 1, rubberCream);
-        sb.add(tor(0.086, 0.028, 18, 8), m.matte, 0, -0.43, 0.0, Math.PI / 2, 0, 0, 1, 1.05, 1, sneakerUp);
-        sb.add(sphereGeo(8, 6), m.matte, sx * 0.122, -0.5, 0.028, 0, 0, 0, 0.024, 0.024, 0.014, rubberCream);
+        // Chunky skater sneaker built around a real foot last, all matte rubber and cloth (no metal): a smooth rounded
+        // sole (thin dark outsole under a cream midsole), a dark coloured upper with heel, ankle, instep slope and toe
+        // box, a thin cream rubber toe bumper, fine cream lace bars, a padded ankle collar and a slim cream side stripe.
+        const fSeg = Math.max(10, Math.round(16 * Math.max(0.55, cfg.seg)));
+        const fRows = this.detail === 'low' ? 5 : 8;
+        sb.add(loftFootGeo([
+          [-0.125, 0.014, 0.012, -0.609], [-0.095, 0.076, 0.017, -0.604], [-0.03, 0.09, 0.02, -0.601],
+          [0.05, 0.096, 0.02, -0.601], [0.115, 0.094, 0.019, -0.602], [0.172, 0.086, 0.017, -0.604],
+          [0.225, 0.07, 0.014, -0.607], [0.25, 0.05, 0.012, -0.609], [0.272, 0.02, 0.007, -0.614],
+        ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
+        sb.add(loftFootGeo([
+          [-0.1066, 0.014, 0.012, -0.585], [-0.0861, 0.08, 0.024, -0.584], [-0.0246, 0.1, 0.03, -0.581],
+          [0.0492, 0.108, 0.03, -0.581], [0.1148, 0.106, 0.028, -0.583], [0.1722, 0.096, 0.024, -0.583],
+          [0.2255, 0.076, 0.019, -0.586], [0.2583, 0.045, 0.013, -0.59], [0.2706, 0.012, 0.007, -0.595],
+        ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
+        sb.add(loftFootGeo([
+          [-0.0943, 0.034, 0.022, -0.562], [-0.0697, 0.078, 0.055, -0.529], [-0.0328, 0.082, 0.07, -0.512],
+          [0.0164, 0.088, 0.066, -0.516], [0.0697, 0.098, 0.058, -0.524], [0.1189, 0.104, 0.05, -0.532],
+          [0.1681, 0.099, 0.042, -0.539], [0.2132, 0.081, 0.034, -0.545], [0.246, 0.042, 0.02, -0.556],
+        ], fSeg, fRows), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, sneakerUp);
+        // Thin cream rubber toe bumper wrapped round the front of the toe box.
+        sb.add(loftFootGeo([
+          [0.2009, 0.09, 0.042, -0.54], [0.2255, 0.074, 0.034, -0.542], [0.2444, 0.047, 0.024, -0.549], [0.2567, 0.016, 0.012, -0.557],
+        ], fSeg, 4), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
+        // Fine cream lace bars across the instep.
+        for (let i = 0; i < 4; i++) sb.add(rbox(0.07, 0.006, 0.012, 0.003), m.matte, 0, -0.455 - i * 0.007, 0.045 + i * 0.0246, 0.26, 0, 0, 1, 1, 1, rubberCream);
+        // Padded ankle collar around the trouser cuff (no floating side tag).
+        sb.add(tor(0.07, 0.022, 18, 8), m.matte, 0, -0.43, -0.005, Math.PI / 2, 0, 0, 1, 1.05, 1, sneakerUp);
       }
       sb.build(shin);
     }
