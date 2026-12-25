@@ -386,8 +386,13 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
 
 // ---------------------------------------------------------------- hands (sculpted, posed around a grip pole)
 // Hand-local frame: +X = thumb side, +Y = fingers, +Z = back of the hand; the palm faces -Z (left-hand chirality,
-// so the -X arm uses the mirrored copy). The fist wraps a pole along X at (y 0.080, z -0.046), radius 0.035.
-const HAND_GRIP = { cy: 0.080, cz: -0.046, y: 0.062 };
+// so the -X arm uses the mirrored copy). The fist wraps a pole along X through (y 0.062, z -0.036), radius 0.035,
+// seated in the palm hollow so the shaft sits in the hand and the fingers close round its far side.
+const HAND_GRIP = { cy: 0.056, cz: -0.034, y: 0.062 };
+// Forearm/cuff distal axis (forearm space): the hand wrist axis follows it so the wrist stays straight and the cuff seam closes.
+const WRIST_AXIS = new THREE.Vector3(0, -0.108, 0.088).normalize();
+// Open off-hand curl: a few degrees per joint toward the palm (not a fist).
+const RELAX_TILT = 0.05, RELAX_CURL = 0.11;
 // Finger layout: x = root across the palm, y = knuckle line height (the middle knuckle is highest, the little finger
 // lowest, like a real hand), splay = outward fan at the knuckle, rc = curl radius of the relaxed hand (a tighter radius
 // curls the finger more; the little finger curls most).
@@ -410,13 +415,6 @@ const mirrorFrame = (f: HandFrame): HandFrame => {
     m.clone().multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(m));
   return { O: mir(f.O), ex: mir(f.ex), ey: mir(f.ey), ez: mir(f.ez), A: mir(f.A), pole: mir(f.pole), socket: mir(f.socket), euler: f.euler, quat: mirQ(f.quat) };
 };
-/** Turns a hand frame about the wrist point O (forearm space) by a wrist quaternion q. */
-const cockFrame = (f: HandFrame, q: THREE.Quaternion): HandFrame => {
-  const rotV = (v: THREE.Vector3): THREE.Vector3 => v.clone().applyQuaternion(q);
-  const pole = f.O.clone().add(f.pole.clone().sub(f.O).applyQuaternion(q));
-  const A = rotV(f.A);
-  return { O: f.O, ex: rotV(f.ex), ey: rotV(f.ey), ez: rotV(f.ez), A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: f.euler, quat: q.clone().multiply(f.quat) };
-};
 /** Builds a hand frame from a forearm-space basis: ex = thumb side, ey = fingers (wrist to knuckles), ez = back of hand. */
 const frameFromBasis = (O: THREE.Vector3, ex0: THREE.Vector3, ey0: THREE.Vector3): HandFrame => {
   const ex = ex0.clone().normalize();
@@ -428,26 +426,34 @@ const frameFromBasis = (O: THREE.Vector3, ex0: THREE.Vector3, ey0: THREE.Vector3
   const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ez, A, new THREE.Vector3().crossVectors(ez, A).normalize()));
   return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: new THREE.Euler().setFromQuaternion(quat), quat };
 };
+/** Orthonormal grip frame from the hilt axis H and the hand-up vector (wrist axis): ex = H (thumb and index side
+ * toward the guard), ey = hand-up perpendicular to H (fingers, wrist to knuckles), ez = back of the hand. The palm
+ * faces -ez, so the grip pole (ey*cy + ez*cz, cz < 0) sits in the palm hollow and the palm normal points at the shaft. */
+const gripFrameFromAxis = (O: THREE.Vector3, H: THREE.Vector3, handUp: THREE.Vector3): HandFrame => {
+  const ex = H.clone().normalize();
+  const ey = handUp.clone().addScaledVector(ex, -handUp.dot(ex)).normalize();
+  const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
+  const A = ex.clone();                               // blade axis (weapon +Y) along the hilt, toward the guard
+  const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ez, A, new THREE.Vector3().crossVectors(ez, A).normalize()));
+  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: new THREE.Euler().setFromQuaternion(quat), quat };
+};
 const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01, -0.40, 0.10);
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
 const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
-// Sword wrist, as three natural wrist motions from the grip frame: radial/ulnar deviation about the back-of-hand axis (beta)
-// aims the long blade down, forward and out; a sideways tilt about the finger axis (delta) keeps it clear of the legs; the
-// roll about the handle (alpha) turns the knuckles to the side instead of folding the wrist back.
-const BLADE_BETA = 0.55, BLADE_DELTA = -0.5, BLADE_ALPHA = -1.6;
-const bladeWrist = (beta: number, delta: number, alpha: number): THREE.Quaternion => {
-  const qz = new THREE.Quaternion().setFromAxisAngle(gripFrame.ez, beta);
-  const qy = new THREE.Quaternion().setFromAxisAngle(gripFrame.ey, delta);
-  const qx = new THREE.Quaternion().setFromAxisAngle(gripFrame.ex, alpha);
-  return qx.multiply(qz).multiply(qy);
-};
-const BLADE_WRIST = bladeWrist(BLADE_BETA, BLADE_DELTA, BLADE_ALPHA);
-const BLADE_R = cockFrame(gripFrame, BLADE_WRIST);
+// Greatsword hilt axis in forearm space: perpendicular to the wrist axis, aimed down, forward and out so the blade
+// clears the legs and floor. The wrist stays straight because the hand frame is built from this H and WRIST_AXIS.
+const BLADE_AXIS = new THREE.Vector3(0.734, -0.429, -0.527).normalize();
+const BLADE_R = gripFrameFromAxis(O_R, BLADE_AXIS, WRIST_AXIS);
 const BLADE_L = mirrorFrame(BLADE_R);
-// Relaxed off-hand (mirrored mesh on the -X arm): fingers hang down and slightly forward, palm faces the thigh, back of
-// the hand outward, thumb forward. The old free hand reused the grip frame and pointed its palm up and back.
-const RELAX_L = frameFromBasis(O_L, new THREE.Vector3(-0.242, -0.233, -0.941), new THREE.Vector3(0, -0.97, 0.24));
+// Relaxed off-hand (mirrored mesh on the -X arm): fingers hang straight down the cuff axis, palm faces the inner thigh
+// (+X forearm space), thumb forward, back of the hand outward. Built from the same wrist axis as the weapon hand.
+const RELAX_L = (() => {
+  const ez = new THREE.Vector3(-1, 0, 0);                 // back of hand outward (-X); palm normal = +X (inner thigh)
+  const ex = new THREE.Vector3().crossVectors(WRIST_AXIS, ez).normalize();
+  return frameFromBasis(O_L, ex, WRIST_AXIS);
+})();
 export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: gripFrame, L: RELAX_L };
 const BLADE_KINDS: readonly WeaponKind[] = ['vow', 'twin', 'sunblade'];
 /** Hand frame for a weapon kind and arm side: the cocked blade frame for swords, the base carry frame otherwise. */
@@ -587,30 +593,42 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
   const V = THREE.Vector3;
   const parts: THREE.BufferGeometry[] = [handHull(hRad)];
   const C0 = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
-  const R0 = Math.hypot(0.086 - C0.y, 0.002 - C0.z);
-  const dirY = (0.086 - C0.y) / R0, dirZ = (0.002 - C0.z) / R0;
-  // Thumb circle (relaxed): same as the old single relaxed circle.
-  const Ct = relaxed ? { y: 0.086 - 0.072 * dirY, z: 0.002 - 0.072 * dirZ } : C0;
   const bend = (g: THREE.BufferGeometry, p: THREE.Vector3, dir: THREE.Vector3): THREE.BufferGeometry => g.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), dir), new V(1, 1, 1)));
-  // Fingers: each phalanx follows the finger's circle (tight grip circle, or a wide relaxed one), so the knuckles bulge at the joints.
+  // Fingers: the fist lays each phalanx on a circle round the grip pole (C0), root on the back side and curling
+  // over the top to the far side so the shaft sits in the palm hollow. The open hand runs straight down the fingers
+  // with only a small equal curl per joint toward the palm, so it rests open rather than clawed.
   for (const f of HAND_FINGERS) {
     const P0 = new V(f.x, f.y, 0.002);
-    // Each finger has its own knuckle height and curl radius (the little finger curls more than the middle).
-    const Rc = relaxed ? f.rc : R0;
-    const C = relaxed ? { y: P0.y - Rc * dirY, z: P0.z - Rc * dirZ } : C0;
     const finger: THREE.BufferGeometry[] = [];
-    let phi = Math.atan2(P0.y - C.y, P0.z - C.z), J = P0.clone();
-    for (let s = 0; s < 3; s++) {
-      const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
-      const phi2 = phi + 2 * Math.asin(Math.min(0.98, L / (2 * Rc)));
-      const J2 = new V(f.x, C.y + Rc * Math.sin(phi2), C.z + Rc * Math.cos(phi2));
-      const dir = J2.clone().sub(J).normalize();
-      finger.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
-      if (s === 2) {
-        const out = new V(0, Math.sin(phi2), Math.cos(phi2));
-        finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+    let J = P0.clone();
+    if (relaxed) {
+      for (let s = 0; s < 3; s++) {
+        const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
+        const th = RELAX_TILT + RELAX_CURL * (s + 1);
+        const dir = new V(0, Math.cos(th), -Math.sin(th));
+        const J2 = J.clone().addScaledVector(dir, L);
+        finger.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
+        if (s === 2) {
+          const out = new V(0, Math.sin(th), Math.cos(th));
+          finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+        }
+        J = J2;
       }
-      J = J2; phi = phi2;
+    } else {
+      const Rc = Math.hypot(P0.y - C0.y, P0.z - C0.z);
+      let phi = Math.atan2(P0.y - C0.y, P0.z - C0.z);
+      for (let s = 0; s < 3; s++) {
+        const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
+        const phi2 = phi + 2 * Math.asin(Math.min(0.98, L / (2 * Rc)));
+        const J2 = new V(f.x, C0.y + Rc * Math.sin(phi2), C0.z + Rc * Math.cos(phi2));
+        const dir = J2.clone().sub(J).normalize();
+        finger.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
+        if (s === 2) {
+          const out = new V(0, Math.sin(phi2), Math.cos(phi2));
+          finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+        }
+        J = J2; phi = phi2;
+      }
     }
     // Fan the finger out from its own knuckle (turn about the palm normal through the root).
     if (Math.abs(f.splay) > 1e-4) {
@@ -619,11 +637,11 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
     }
     for (const g of finger) parts.push(g);
   }
-  // Thumb: metacarpal stub from the palm heel, then two phalanges. Grip: wraps the pole from the radial side.
-  // Relaxed: lies forward along the index finger.
-  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.032, -0.022);
-  const T1 = relaxed ? new V(0.052, 0.042, -0.040) : new V(0.050, 0.030, -0.051);
-  const T2 = relaxed ? new V(0.050, 0.080, -0.052) : new V(0.044, 0.050, -0.081);
+  // Thumb: metacarpal stub from the heel of the palm, then two phalanges. Grip: wraps from the radial side and lies
+  // over the fingers on the near side of the shaft. Open: rests alongside the index finger on the radial edge.
+  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.034, -0.018);
+  const T1 = relaxed ? new V(0.048, 0.056, -0.022) : new V(0.048, 0.050, -0.026);
+  const T2 = relaxed ? new V(0.044, 0.082, -0.020) : new V(0.016, 0.070, -0.020);
   const chain: [THREE.Vector3, THREE.Vector3, number, number, boolean][] = [
     [T0, TM, 0.0152, 0.0130, false], [TM, T1, 0.0128, 0.0112, false], [T1, T2, 0.0110, 0.0094, true]
   ];
@@ -631,7 +649,9 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
     const dir = p1.clone().sub(p0); const L = dir.length(); dir.normalize();
     parts.push(bend(handBone(L, r0, r1, radial + 1, rows), p0, dir));
     if (tip) {
-      const out = new V(0, T2.y - Ct.y, T2.z - Ct.z).normalize();
+      const out = relaxed
+        ? new V(0, Math.sin(RELAX_TILT + RELAX_CURL * 3), Math.cos(RELAX_TILT + RELAX_CURL * 3))
+        : new V(0, T2.y - C0.y, T2.z - C0.z).normalize();
       parts.push(handNail(p0.clone().addScaledVector(dir, L * 0.72).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.14));
     }
   }

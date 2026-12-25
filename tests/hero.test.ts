@@ -303,13 +303,14 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
         g.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
         g.computeBoundingBox(); const bb = g.boundingBox!;
         g.dispose();
-        // Thumb side reaches past the palm edge, fingertips curl toward the palm side (a tight wrap on the weapon fist,
-        // a relaxed half-curl on the empty off-hand), and the wrist stub runs up into the cuff.
+        // Thumb side reaches past the palm edge, the fist fingertips wrap to the far side of the grip while the empty
+        // off-hand stays open (only a small relaxed curl toward the palm), and the wrist stub runs up into the cuff.
         assert.ok(mir > 0 ? bb.max.x > 0.055 : bb.min.x < -0.055, `${d}/${line}: thumb missing (x ${(mir > 0 ? bb.max.x : bb.min.x).toFixed(3)})`);
         const fist = mir > 0 || !!rig.offhand;
-        assert.ok(bb.min.z < (fist ? -0.082 : -0.055), `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
+        assert.ok(bb.min.z < (fist ? -0.082 : -0.025), `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
+        if (!fist) assert.ok(bb.min.z > -0.05 && bb.max.y > 0.16, `${d}/${line}: empty hand must rest open, not clawed (min z ${bb.min.z.toFixed(3)}, max y ${bb.max.y.toFixed(3)})`);
         assert.ok(bb.max.z > 0.018, `${d}/${line}: back of hand missing (${bb.max.z.toFixed(3)})`);
-        assert.ok(bb.max.y > 0.12 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
+        assert.ok(bb.max.y > 0.11 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
         // Atlas usage: finger tubes, back of hand, palm and five nails (the nail tile is the bottom-right quarter).
         let nail = 0, finger = 0, back = 0, palm = 0;
         for (let i = 0; i < uv.count; i++) {
@@ -347,6 +348,41 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
   assert.ok(v(hero('high')) > v(hero('low')), 'high has denser hands than low');
   const counts = (detail: 'high' | 'low'): number => { const r = hero(detail); let n = 0; r.root.traverse((o: any) => { if (o.isMesh && o.material === r.mats.hand) n++; }); return n; };
   assert.ok(counts('high') <= 2 && counts('low') <= 2, 'hands add at most two draws');
+});
+
+test('hand frames: sword fingers run square to the hilt, the hilt runs through the palm centre, the off-hand hangs open at the cuff', () => {
+  const cuff = new THREE.Vector3(0, -0.108, 0.088).normalize();
+  for (const d of HERO_DETAILS) {
+    const rig = hero(d);
+    rig.update(1 / 60, 0.5, { state: 'idle', move: 0, attack: -1, cast: -1 }); rig.root.updateMatrixWorld(true);
+    const hfR = handFrameFor(rig.weaponKind, 'R');
+    // Right hand: finger direction is perpendicular to the hilt axis, and the wrist axis follows the cuff axis.
+    assert.ok(Math.abs(hfR.ey.dot(hfR.A)) < 0.01, `${d}: fingers are not square to the hilt (${hfR.ey.dot(hfR.A).toFixed(4)})`);
+    assert.ok(hfR.ey.dot(cuff) > 0.999, `${d}: sword wrist is not straight with the cuff (${hfR.ey.dot(cuff).toFixed(4)})`);
+    // Right hand mesh in its own frame: palm centre is the mean of the palm-side vertices across the palm region.
+    let hr: any = null;
+    rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand && o.parent === rig.foreR) hr = o; });
+    assert.ok(hr, `${d}: right hand mesh`);
+    const g = hr.geometry.clone();
+    g.applyMatrix4(new THREE.Matrix4().makeBasis(hfR.ex, hfR.ey, hfR.ez).setPosition(hfR.O).invert());
+    const p = g.attributes.position; let cx = 0, cy = 0, cz = 0, n = 0;
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+      if (y > 0.02 && y < 0.075 && Math.abs(x) < 0.04 && z < 0 && z > -0.06) { cx += x; cy += y; cz += z; n++; }
+    }
+    g.dispose();
+    assert.ok(n > 50, `${d}: palm region vertices (${n})`);
+    // Hilt axis in hand-local space runs along +X through the grip pole (y 0.056, z -0.034); distance is in the YZ plane.
+    const palm = new THREE.Vector3(cx / n, cy / n, cz / n);
+    const lineDist = Math.hypot(palm.y - 0.056, palm.z + 0.034);
+    assert.ok(lineDist < 0.02, `${d}: hilt axis is ${(lineDist * 100).toFixed(1)} cm from the palm centre (limit 2 cm)`);
+    // Left hand: wrist straight along the cuff, palm faces the inner thigh (+X), thumb forward (+Z after mirroring).
+    const hfL = HAND_FRAME.L;
+    assert.ok(hfL.ey.dot(cuff) > 0.999, `${d}: off-hand wrist is not straight with the cuff`);
+    assert.ok(-hfL.ez.x > 0.99, `${d}: off-hand palm does not face the inner thigh`);
+    assert.ok(-hfL.ex.z > 0.5, `${d}: off-hand thumb is not forward (${(-hfL.ex.z).toFixed(3)})`);
+    assert.ok(Math.abs(hfL.ey.dot(hfL.ex)) < 1e-6 && Math.abs(hfL.ex.dot(hfL.ez)) < 1e-6, `${d}: off-hand frame is orthonormal`);
+  }
 });
 
 test('face realism pass: 1024 atlas, sculpted planes, skin scatter, eye refraction and two-lobe hair per preset', () => {
