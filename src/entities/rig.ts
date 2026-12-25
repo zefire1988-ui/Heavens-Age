@@ -1798,8 +1798,8 @@ export class HeroRig {
     // ---------- Hair: dark scalp under-layer, alpha strand shell, swept crown, sides, fringe and long shoulder locks
     const hairRoot = new THREE.Group();
     headCore.add(hairRoot);
-    const scalpSeg = this.detail === 'low' ? 14 : this.detail === 'medium' ? 22 : 30;
-    const scalpRings = this.detail === 'high' ? 6 : 4;
+    const scalpSeg = this.detail === 'low' ? 12 : this.detail === 'medium' ? 22 : 26;
+    const scalpRings = this.detail === 'high' ? 5 : 4;
     const hb = mk();
     hb.add(makeScalpGeo(scalpSeg, scalpRings, 0.005, 1, 0, 0.02), m.hair, 0, 0, 0);
     const shell = new THREE.Mesh(makeScalpGeo(scalpSeg, Math.max(3, scalpRings - 1), 0.012, 2, Math.PI, 0.09), m.hairShell);
@@ -1945,7 +1945,7 @@ export class HeroRig {
           if (this.detail === 'low' && idx % 2 === 1) return;
           spKeep++;
           const k = 1 / Math.hypot(rx / HR.x, ry / HR.y, rz / HR.z);
-          const g = cone(w, len, 6);
+          const g = cone(w, len, 6).clone();
           g.translate(0, len * 0.5, 0);
           g.scale(1, 1, flat);
           const pa = g.attributes.position;
@@ -1956,11 +1956,66 @@ export class HeroRig {
           g.translate(rx * k * 0.96, ry * k * 0.96, rz * k * 0.96);
           hsp.add(g, m.hair, 0, 0, 0);
         };
-        // Fringe: broad tufts sweeping across the brow from the part on his right toward his left (+x).
-        spike(-0.5, 0.80, 0.78, -0.42, -0.52, 0.72, 0.085, 0.04, 0.40, 0.22);
-        spike(-0.18, 0.78, 0.86, -0.02, -0.56, 0.76, 0.092, 0.044, 0.40, 0.20);
-        spike(0.16, 0.76, 0.86, 0.36, -0.58, 0.62, 0.090, 0.042, 0.40, 0.18);
-        spike(0.48, 0.72, 0.74, 0.58, -0.58, 0.36, 0.085, 0.04, 0.40, 0.16);
+        // Soft fringe: short tapered 3D locks that sit on the forehead from under the hat rim to just above the brow
+        // line. Each lock follows the sculpted skull between two (azimuth, height) points and has an elliptical
+        // cross-section, wide across the forehead and thick along the skull normal, so it has real volume and rounded
+        // normals (soft shading and strand sheen) instead of a flat black card. The open root end stays buried in the
+        // scalp under the rim, so the fringe never crosses the eyes. Azimuth 0 is the face front, +x is his left.
+        let flAll = 0;
+        const fringeLock = (a0: number, ny0: number, a1: number, ny1: number, w0: number, w1: number, th0: number, th1: number): void => {
+          const idx = flAll++;
+          if (hoodUp) return;
+          // LOD: low keeps the three centre locks only (the outer locks are tiny at that distance).
+          if (this.detail === 'low' && (idx === 0 || idx === 4)) return;
+          spKeep++;
+          const segs = this.detail === 'high' ? 3 : 2;
+          const sides = this.detail === 'low' ? 4 : 5;
+          const spine: THREE.Vector3[] = [], nrms: THREE.Vector3[] = [];
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            const a = a0 + (a1 - a0) * t, ny = ny0 + (ny1 - ny0) * t;
+            const c = Math.sqrt(Math.max(0, 1 - ny * ny));
+            const nx = c * Math.sin(a), nz = c * Math.cos(a);
+            const sp = headSculpt(nx, ny, nz);
+            const n = new THREE.Vector3(nx / HR.x, ny / HR.y, nz / HR.z).normalize();
+            const lift = 0.005 + 0.004 * t + 0.005 * Math.sin(Math.PI * t);
+            spine.push(new THREE.Vector3(sp[0], sp[1], sp[2]).addScaledVector(n, lift));
+            nrms.push(n);
+          }
+          const pos: number[] = [], uv: number[] = [], idxs: number[] = [];
+          for (let i = 0; i < segs; i++) {
+            const t = i / segs;
+            const tan = spine[Math.min(segs, i + 1)].clone().sub(spine[Math.max(0, i - 1)]).normalize();
+            const side = new THREE.Vector3().crossVectors(nrms[i], tan).normalize();
+            const w = w0 + (w1 - w0) * Math.pow(t, 0.8), th = th0 + (th1 - th0) * Math.pow(t, 0.8);
+            for (let k = 0; k < sides; k++) {
+              const phi = (k / sides) * Math.PI * 2;
+              const cw = Math.cos(phi) * w, sw = Math.sin(phi) * th;
+              pos.push(spine[i].x + side.x * cw + nrms[i].x * sw, spine[i].y + side.y * cw + nrms[i].y * sw, spine[i].z + side.z * cw + nrms[i].z * sw);
+              uv.push(k / sides, 1 - t);
+            }
+          }
+          const tipI = segs * sides;
+          pos.push(spine[segs].x, spine[segs].y, spine[segs].z); uv.push(0.5, 0);
+          for (let i = 0; i < segs - 1; i++) for (let k = 0; k < sides; k++) {
+            const a = i * sides + k, b = (i + 1) * sides + k, a1 = i * sides + (k + 1) % sides, b1 = (i + 1) * sides + (k + 1) % sides;
+            idxs.push(a, a1, b, a1, b1, b);
+          }
+          const last = (segs - 1) * sides;
+          for (let k = 0; k < sides; k++) idxs.push(last + k, last + (k + 1) % sides, tipI);
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          g.setIndex(idxs); g.computeVertexNormals();
+          hsp.add(g, m.hair, 0, 0, 0);
+        };
+        // Fringe row, swept from the part on his right toward his left (+x). The roots sit at the hairline under any
+        // hat rim or circlet ring; the tips end around headCore y 0.09-0.10, above the brows and the eye tops.
+        fringeLock(-0.78, 0.61, -0.70, 0.545, 0.022, 0.006, 0.008, 0.0035);
+        fringeLock(-0.42, 0.625, -0.24, 0.455, 0.026, 0.007, 0.009, 0.004);
+        fringeLock(-0.10, 0.635, 0.10, 0.445, 0.027, 0.007, 0.009, 0.004);
+        fringeLock(0.24, 0.625, 0.40, 0.46, 0.026, 0.007, 0.009, 0.004);
+        fringeLock(0.62, 0.61, 0.72, 0.55, 0.022, 0.006, 0.008, 0.0035);
         // Side locks: longer, thicker tufts each side in front of the ear, pointing down and out.
         for (const sx of [-1, 1]) {
           // Side locks: soft strands that fall down along the temple and cheek hugging the head, not flat fins.

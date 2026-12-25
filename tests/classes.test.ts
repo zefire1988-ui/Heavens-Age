@@ -26,6 +26,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { HeroRig, handFrameFor } from '../src/entities/rig';
+import { FACE } from '../src/core/heroTex';
 import { CLASS_LOOKS, ADVENTURER_LOOK, classLookFor, cardBackground, lookById } from '../src/entities/classLook';
 import { JOB_LINES } from '../shared/constants';
 
@@ -341,5 +342,53 @@ test('every weapon piece is attached: weapon meshes are under the weapon root an
         assert.equal(c, 1, `${look.id}: ${w.name} has ${c} detached parts (a piece floats free of the weapon)`);
       }
     } finally { rig.dispose(); }
+  }
+});
+
+
+// Front fringe: no hair covers the eyes. The fringe locks sit on the forehead above the brow line; a ray from the
+// camera through the eye area (front, three-quarter or side) must never hit a visible hair mesh, and no front hair
+// vertex may drop below the brow line. This keeps the dark strands across the eyes from coming back.
+test('no hair mesh covers the eyes or drops below the brow line from the front, three-quarter or side view', () => {
+  const ALL = [{ ...ADVENTURER_LOOK }, ...CLASS_LOOKS];
+  // Head-local points across the visible eye opening: centre, inner/outer corner, upper/lower lid.
+  const eyePts: [number, number][] = [[0, 0], [0.018, 0], [-0.018, 0], [0, 0.018], [0, -0.014]];
+  // Camera directions: front, both three-quarter views and both side views (0 rad = straight in front of the face).
+  const yaws = [0, 0.6, -0.6, 1.0, -1.0];
+  for (const detail of ['high', 'low'] as const) {
+    for (const look of ALL) {
+      const rig = new HeroRig(look.lineId, look.tier, null, { detail });
+      try {
+        rig.root.updateMatrixWorld(true);
+        const hairMats = new Set([rig.mats.hair, rig.mats.hairShell, rig.mats.hairCard]);
+        const shown = (o: THREE.Object3D): boolean => { let p: THREE.Object3D | null = o; while (p) { if (!p.visible) return false; p = p.parent; } return true; };
+        const hair: THREE.Mesh[] = [];
+        rig.root.traverse((o: any) => { if (o.isMesh && hairMats.has(o.material) && shown(o)) hair.push(o); });
+        assert.ok(hair.length > 0, `${look.id} (${detail}): visible hair mesh`);
+        const core = rig.eyeGaze.parent!;
+        const rc = new THREE.Raycaster();
+        for (const sx of [-1, 1]) for (const [ox, oy] of eyePts) {
+          const p = new THREE.Vector3(sx * FACE.eyeX + ox, FACE.eyeY + oy, FACE.eyeZ).applyMatrix4(core.matrixWorld);
+          for (const yaw of yaws) {
+            const d = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+            rc.set(p.clone().addScaledVector(d, 1), d.clone().negate()); rc.far = 1;
+            const hit = rc.intersectObjects(hair, false);
+            assert.equal(hit.length, 0, `${look.id} (${detail}): hair covers the eye (side ${sx}, offset ${ox}, ${oy}) from view yaw ${yaw} rad`);
+          }
+        }
+        // Front hair (the fringe, in front of the face plane) stays at or above the brow line (brow cards top out at
+        // head-local y 0.072); hair further back on the sides and back of the head is not part of this check.
+        const inv = core.matrixWorld.clone().invert();
+        const v = new THREE.Vector3();
+        for (const h of hair) {
+          const pos = h.geometry.attributes.position as THREE.BufferAttribute;
+          const m = inv.clone().multiply(h.matrixWorld);
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m);
+            if (v.z > 0.10 && Math.abs(v.x) < 0.13) assert.ok(v.y >= 0.075, `${look.id} (${detail}): front hair drops to y ${v.y.toFixed(3)} in front of the face (brow line is 0.072)`);
+          }
+        }
+      } finally { rig.dispose(); }
+    }
   }
 });
