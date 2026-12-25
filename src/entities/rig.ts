@@ -85,9 +85,9 @@ class Bin {
     const byMat = new Map<THREE.Material, { g: THREE.BufferGeometry; tint?: THREE.Color }[]>();
     for (const it of this.items) { let a = byMat.get(it.m); if (!a) { a = []; byMat.set(it.m, a); } a.push(it); }
     for (const [mat, list] of byMat) {
-      if (mat === this.armorMat) {
+      if ((mat as THREE.MeshStandardMaterial).vertexColors === true) {
         for (const it of list) {
-          const n = it.g.attributes.position.count; const arr = new Float32Array(n * 3); const c = it.tint ?? this.pal.gold;
+          const n = it.g.attributes.position.count; const arr = new Float32Array(n * 3); const c = it.tint ?? (mat === this.armorMat ? this.pal.gold : new THREE.Color(0xffffff));
           for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
           it.g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
         }
@@ -761,22 +761,23 @@ let _tabardGeo: THREE.BufferGeometry | null = null;
 // Soft cloth garment surfaces: a lofted tube (jacket body, sleeve, trouser leg or coat skirt) with baked drape folds,
 // soft creases and an optional wavy hem. Knots are [y, rx, rz] from bottom to top; the vertex normals give the soft
 // cloth shading. thetaStart/thetaLen let the same loft make an open-front coat skirt or a back layer.
-type ClothKnot = [number, number, number];
+type ClothKnot = [number, number, number, number?];
 interface ClothFold { amp: number; n: number; n2: number; phase: number; creases?: number; hemWave?: number; }
 function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: ClothFold, thetaStart = Math.PI, thetaLen = Math.PI * 2): THREE.BufferGeometry {
   const y0 = knots[0][0], y1 = knots[knots.length - 1][0];
-  const knotAt = (y: number): [number, number] => {
+  const knotAt = (y: number): [number, number, number] => {
     let k = 0;
     while (k < knots.length - 2 && y > knots[k + 1][0]) k++;
     const a = knots[k], b = knots[k + 1];
     const t = Math.max(0, Math.min(1, (y - a[0]) / Math.max(1e-6, b[0] - a[0])));
     const s = t * t * (3 - 2 * t);
-    return [a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s];
+    const ax = a[3] ?? 0, bx = b[3] ?? 0;
+    return [a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s, ax + (bx - ax) * s];
   };
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
   for (let j = 0; j <= rows; j++) {
     const t = j / rows, y = y0 + (y1 - y0) * t;
-    const [rx, rz] = knotAt(y);
+    const [rx, rz, ox] = knotAt(y);
     const drape = Math.pow(1 - t, 1.25);
     for (let i = 0; i <= seg; i++) {
       const u = i / seg, th = thetaStart + thetaLen * u;
@@ -784,7 +785,7 @@ function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: Cloth
       const crease = fold.creases ? fold.amp * 0.5 * fold.creases * Math.sin(y * 34 + th * 2.0 + fold.phase) * Math.pow(1 - t, 0.5) : 0;
       const k = 1 + f + crease;
       const wy = fold.hemWave ? fold.hemWave * drape * Math.sin(fold.n * th + fold.phase + 0.7) : 0;
-      pos.push(rx * k * Math.sin(th), y + wy, rz * k * Math.cos(th));
+      pos.push(rx * k * Math.sin(th) + ox, y + wy, rz * k * Math.cos(th));
       uv.push(u * (thetaLen > Math.PI * 1.9 ? 3 : 1.2), t * 2.2);
     }
   }
@@ -1304,6 +1305,10 @@ export class HeroRig {
     const brightGold = new THREE.Color(look.colors.primary);
     const teal = new THREE.Color(look.colors.cloth);
     const slate = new THREE.Color(merc ? 0x56657c : look.colors.dark); // loose jogger colour per line
+    // Sneaker colours: a dark coloured upper (line dark shade), light cream rubber parts and sole, dark matte outsole.
+    const rubberCream = new THREE.Color(look.colors.accent);
+    const sneakerUp = new THREE.Color(look.colors.dark).lerp(new THREE.Color(0x17191f), 0.3);
+    const soleDark = new THREE.Color(0x1d2026);
     // Tier layers: tier 1 adds a cowl / capelet and extra trim, tier 2 adds the long coat tails and the full set.
     const rich = tClamped >= 1;
     const finalTier = tClamped >= 2;
@@ -1344,17 +1349,17 @@ export class HeroRig {
     pel.k(sph(14, 10), 0, 1.11, 0, 0, 0, 0, 0.19, 0.15, 0.1);
     pel.k(sph(12, 8), 0, 1.2, 0, 0, 0, 0, 0.178, 0.1, 0.145);
     {
-      // Streetwear hips: soft cloth jogger waist under the jacket hem with a slim gold belt line, a bright gold diamond
-      // buckle with a gem, a hanging cloth belt strap with a gold tip and a soft cloth back pocket. No hip plates.
-      pel.add(sph(18, 12), m.cape, 0, 1.1, 0.008, 0, 0, 0, 0.205, 0.16, 0.158);
-      pel.add(sph(16, 10), m.cape, 0, 1.1, 0.0, 0, 0, 0, 0.14, 0.11, 0.105);
-      pel.add(cyl(0.19, 0.202, 0.075, 24, true), m.cloth, 0, 1.238, 0, 0, 0, 0, 1, 1, 0.86);
-      pel.b(cyl(0.198, 0.198, 0.011, 24, true), 0, 1.272, 0, 0, 0, 0, 1, 1, 0.86);
-      pel.add(rbox(0.07, 0.07, 0.024, 0.01), m.armor, 0, 1.238, 0.168, 0, 0, Math.PI / 4, 1, 1, 1, brightGold);
+      // Streetwear hips: soft cloth jogger waist in the darker trouser shade under the jacket hem, a matte rubber belt
+      // band, a matte rubber diamond buckle with the belt gem and a soft cloth back pocket. No metal belt, no hip plates.
+      pel.add(sph(18, 12), m.pants, 0, 1.1, 0.008, 0, 0, 0, 0.205, 0.16, 0.158);
+      pel.add(sph(16, 10), m.pants, 0, 1.1, 0.0, 0, 0, 0, 0.14, 0.11, 0.105);
+      pel.add(cyl(0.19, 0.202, 0.075, 24, true), m.pants, 0, 1.238, 0, 0, 0, 0, 1, 1, 0.86);
+      pel.add(cyl(0.198, 0.198, 0.011, 24, true), m.matte, 0, 1.272, 0, 0, 0, 0, 1, 1, 0.86, soleDark);
+      pel.add(rbox(0.07, 0.07, 0.024, 0.01), m.matte, 0, 1.238, 0.168, 0, 0, Math.PI / 4, 1, 1, 1, rubberCream);
       if (trim) pel.add(octGeo, m.gem, 0, 1.238, 0.187, 0, 0, 0, 0.018, 0.022, 0.012);
-      pel.add(rbox(0.11, 0.075, 0.016, 0.008), m.cloth, 0, 1.08, -0.168, -0.06, 0, 0);
+      pel.add(rbox(0.11, 0.075, 0.016, 0.008), m.pants, 0, 1.08, -0.168, -0.06, 0, 0);
       // Jogger fly seam down the front of the trouser seat.
-      pel.add(rbox(0.009, 0.15, 0.012, 0.004), m.armor, 0.004, 1.135, 0.104, -0.03, 0, 0, 1, 1, 1, new THREE.Color(look.colors.cloth).multiplyScalar(0.68));
+      pel.add(rbox(0.009, 0.15, 0.012, 0.004), m.matte, 0.004, 1.135, 0.104, -0.03, 0, 0, 1, 1, 1, new THREE.Color(look.colors.cloth).multiplyScalar(0.45));
     }
     pel.build(this.body);
 
@@ -1375,27 +1380,18 @@ export class HeroRig {
         [0.035, 0.262, 0.194], [0.11, 0.258, 0.192], [0.24, 0.248, 0.185], [0.42, 0.252, 0.192],
         [0.56, 0.268, 0.19], [0.64, 0.252, 0.176], [0.688, 0.184, 0.142], [0.714, 0.118, 0.11],
       ], segT, rowsT, { amp: 0.07, n: 7, n2: 11, phase: 0.4, creases: 0.35, hemWave: 0.014 }), m.cloth, 0, 0, 0);
-      // Ribbed elastic hem sitting loose at the hips: accent rib-knit band with a slim gold stripe, tucked under the
-      // bloused jacket.
+      // Ribbed elastic hem sitting loose at the hips: rib-knit band with one thin gold line, tucked under the bloused
+      // jacket. This thin line is the only gold on the jacket body besides the chest emblem.
       t.add(loftClothGeo([[0.0, 0.226, 0.166], [0.03, 0.238, 0.178], [0.062, 0.24, 0.18], [0.085, 0.232, 0.172]], 40, 3, { amp: 0.035, n: 22, n2: 9, phase: 0.2 }), m.cloth, 0, 0, 0);
       t.add(tor(0.238, 0.005, 24, 6), m.armor, 0, 0.058, 0, Math.PI / 2, 0, 0, 1, 0.755, 1, brightGold);
-      // Slim gold shoulder yoke seam around the jacket at the shoulder line, and the knit neckline collar.
-      t.add(tor(0.214, 0.006, 26, 5), m.armor, 0, 0.662, 0.0, Math.PI / 2, 0, 0, 1, 0.73, 1, brightGold);
-      t.add(cyl(0.112, 0.122, 0.05, 22, true), m.armor, 0, 0.727, 0, 0, 0, 0, 1, 1, 0.9, cream);
-      t.add(tor(0.114, 0.005, 22, 6), m.armor, 0, 0.752, 0, Math.PI / 2, 0, 0, 1, 0.9, 1, brightGold);
-      // Gold zip along the front of the jacket with a pull tab, and two accent drawstrings with bronze tips.
-      t.add(rbox(0.014, 0.56, 0.012, 0.005), m.armor, 0, 0.36, 0.195, -0.01, 0, 0, 1, 1, 1, brightGold);
-      t.add(rbox(0.026, 0.036, 0.016, 0.006), m.armor, 0, 0.632, 0.183, -0.2, 0, 0, 1, 1, 1, brightGold);
-      for (const sx of [-1, 1]) {
-        t.add(rbox(0.008, 0.11, 0.008, 0.004), m.armor, sx * 0.047, 0.6, 0.193, -0.06, 0, sx * 0.1, 1, 1, 1, cream);
-        t.add(sphereGeo(6, 5), m.armor, sx * 0.052, 0.542, 0.199, 0, 0, 0, 0.009, 0.016, 0.009, brightGold);
-      }
-      // Subtle padded quilting seams down the jacket front in a darker shade of the line cloth, and the slim shoulder
-      // trim strap with a bronze tip over each shoulder (tier 1+ adds a second bronze piping line).
+      // Knit neckline collar in the accent cream and two short cream drawcords (no gold zip, no gold collar ring).
+      t.add(cyl(0.112, 0.122, 0.05, 22, true), m.matte, 0, 0.727, 0, 0, 0, 0, 1, 1, 0.9, cream);
+      for (const sx of [-1, 1]) t.add(rbox(0.008, 0.11, 0.008, 0.004), m.matte, sx * 0.047, 0.6, 0.193, -0.06, 0, sx * 0.1, 1, 1, 1, cream);
+      // Subtle padded quilting seams down the jacket front in a darker shade of the line cloth (matte cloth, not metal).
       const seam = new THREE.Color(look.colors.cloth).multiplyScalar(0.76);
       for (const sx of [-1, 1]) {
-        t.add(rbox(0.006, 0.47, 0.014, 0.004), m.armor, sx * 0.118, 0.35, 0.176, -0.03, sx * -0.06, sx * 0.05, 1, 1, 1, seam);
-        if (rich) t.add(rbox(0.006, 0.2, 0.014, 0.004), m.armor, sx * 0.152, 0.52, 0.158, -0.03, sx * -0.1, sx * 0.07, 1, 1, 1, seam);
+        t.add(rbox(0.006, 0.47, 0.014, 0.004), m.matte, sx * 0.118, 0.35, 0.176, -0.03, sx * -0.06, sx * 0.05, 1, 1, 1, seam);
+        if (rich) t.add(rbox(0.006, 0.2, 0.014, 0.004), m.matte, sx * 0.152, 0.52, 0.158, -0.03, sx * -0.1, sx * 0.07, 1, 1, 1, seam);
       }
       // Flat class emblem pressed into the chest cloth: a low gold disc, a line-shaped mark, a bronze ring and the chest
       // gem. Tier 2 adds an outer ring.
@@ -1421,17 +1417,15 @@ export class HeroRig {
       t.add(tor(0.06, 0.008, 20, 6), m.armor, 0, 0.50, 0.201, 0.15, 0, 0, 1, 1, 1, pal.bronze);
       if (finalTier) t.add(tor(0.072, 0.006, 20, 5), m.armor, 0, 0.50, 0.197, 0.15, 0, 0, 1, 1, 1, pal.gold);
       t.add(octGeo, m.gem, 0, 0.50, 0.207, 0, 0, 0, 0.028, 0.034, 0.018);
-      // Soft drooping hood: a padded hood bag hanging down the back from the collar, the cowl roll at the nape and an
-      // accent lining edge; tier 1+ adds a gold drawcord toggle and tier 2 a second soft fold roll.
+      // Soft drooping hood: a padded hood bag hanging down the back from the collar, the cowl roll at the nape and a
+      // cream accent edge on the hood; tier 2 adds a second soft fold roll. No gold toggle, no studs.
       t.add(sph(18, 14), m.cloth, 0, 0.505, -0.21, 0.3, 0, 0, 0.185, 0.2, 0.112);
       t.add(sph(14, 10), m.cloth, 0, 0.365, -0.222, 0.12, 0, 0, 0.132, 0.145, 0.078);
       t.add(tor(0.172, 0.055, 20, 8), m.cloth, 0, 0.655, -0.145, Math.PI / 2 - 0.36, 0, 0, 1.22, 0.8, 1.0);
-      t.add(tor(0.132, 0.016, 20, 6), m.armor, 0, 0.732, -0.138, Math.PI / 2 - 0.42, 0, 0, 1.22, 1.05, 1, cream);
-      if (rich) t.add(sph(8, 6), m.armor, 0, 0.706, -0.202, 0, 0, 0, 0.022, 0.022, 0.022, brightGold);
+      t.add(tor(0.132, 0.016, 20, 6), m.matte, 0, 0.732, -0.138, Math.PI / 2 - 0.42, 0, 0, 1.22, 1.05, 1, cream);
       if (finalTier) t.add(sph(14, 10), m.cloth, 0, 0.3, -0.228, 0.05, 0, 0, 0.1, 0.085, 0.05);
-      // Cream cloth back yoke stripe with two gold studs.
-      t.add(rbox(0.24, 0.07, 0.022, 0.01), m.armor, 0, 0.44, -0.196, 0.06, 0, 0, 1, 1, 1, cream);
-      for (const sx of [-1, 1]) t.add(sphereGeo(8, 6), m.armor, sx * 0.055, 0.37, -0.204, 0, 0, 0, 0.018, 0.018, 0.018, brightGold);
+      // Cream cloth back yoke band (cloth, no gold studs).
+      t.add(rbox(0.24, 0.07, 0.022, 0.01), m.matte, 0, 0.44, -0.196, 0.06, 0, 0, 1, 1, 1, cream);
     }
     // Neck: one smooth lathe that flares from the jaw into the shoulders, with its top buried inside the head, so the
     // head-to-neck join has no ring or step.
@@ -1446,9 +1440,38 @@ export class HeroRig {
     }
     // Class mantle: fur (Mercenary, Beastmaster), the cloth half-mantle, or the collar / leaf / cowl kit.
     if (look.mantle === 'fur') {
-      // Fur mantle across the shoulders (kept low so it never reads as a beard).
-      t.add(tor(0.23, 0.05, 30, 8), m.fur, 0, 0.675, -0.075, Math.PI / 2, 0, 0.04, 1.28, 0.72, 0.95);
-      t.add(tor(0.2, 0.038, 26, 7), m.fur, 0, 0.7, -0.12, Math.PI / 2, 0, -0.05, 1.3, 0.7, 0.9);
+      // Beastmaster: real fur collar shape. A tall soft fur roll around the neck and a layered shawl roll over the
+      // shoulders (both open at the front so the face stays clear), covered with rows of uneven shaggy tufts.
+      const furSeg = Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg)));
+      const furRows = this.detail === 'low' ? 4 : 6;
+      const rnd = (i: number, k: number): number => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+      t.add(loftClothGeo([
+        [0.655, 0.212, 0.19], [0.705, 0.238, 0.208], [0.755, 0.216, 0.194], [0.8, 0.162, 0.15],
+      ], furSeg, furRows, { amp: 0.2, n: 12, n2: 19, phase: 0.4, hemWave: 0.03 }, 0.62, Math.PI * 2 - 1.24), m.fur, 0, 0, -0.022);
+      t.add(loftClothGeo([
+        [0.585, 0.258, 0.214], [0.63, 0.298, 0.244], [0.675, 0.302, 0.25], [0.72, 0.238, 0.208],
+      ], furSeg, furRows, { amp: 0.22, n: 9, n2: 15, phase: 1.3, hemWave: 0.036 }, 0.5, Math.PI * 2 - 1.0), m.fur, 0, 0, -0.036);
+      // Uneven shaggy tufts: four staggered rows from the neck down over the shoulders with jittered size, position
+      // and tilt, so the silhouette is ragged instead of a flat band.
+      const furRings: [number, number, number, number, number][] = [
+        [this.detail === 'low' ? 8 : 18, 0.198, 0.178, 0.762, 0.85],
+        [this.detail === 'low' ? 8 : 16, 0.236, 0.204, 0.708, 1.25],
+        [this.detail === 'low' ? 9 : 16, 0.282, 0.234, 0.662, 1.4],
+        [this.detail === 'low' ? 7 : 14, 0.315, 0.258, 0.62, 1.1],
+      ];
+      furRings.forEach(([count, rx, rz, cy, sc], row) => {
+        for (let i = 0; i < count; i++) {
+          const u = (i + 0.5 + (rnd(i, row) - 0.5) * 0.7) / count;
+          const a = 0.5 + u * (Math.PI * 2 - 1.0);
+          const jr = 0.92 + rnd(i, row + 5) * 0.18;
+          const jy = (rnd(i, row + 9) - 0.5) * 0.045;
+          const size = sc * (0.7 + rnd(i, row + 13) * 0.75);
+          const slim = 0.72 + rnd(i, row + 25) * 0.56; // some tufts are longer and thinner, some fluffier
+          t.add(sphereGeo(8, 5), m.fur, Math.sin(a) * rx * jr, cy + jy, Math.cos(a) * rz * jr - 0.036,
+            2.15 + (rnd(i, row + 17) - 0.5) * 0.8, a, (rnd(i, row + 21) - 0.5) * 0.9,
+            0.032 * size / slim, 0.088 * size * slim, 0.028 * size / slim);
+        }
+      });
     }
     if (look.mantle === 'fur' || look.mantle === 'cloth' || look.mantle === 'leaf') {
       // Cloth half-mantle with baked folds pinned by two gold clasps, over the fur (merged into the torso bins).
@@ -1466,13 +1489,11 @@ export class HeroRig {
       t.add(loftClothGeo([
         [-0.86, 0.36, 0.3], [-0.62, 0.335, 0.278], [-0.36, 0.3, 0.248], [-0.14, 0.262, 0.214], [0.06, 0.228, 0.186],
       ], segC, this.detail === 'low' ? 5 : 7, { amp: 0.075, n: 7, n2: 12, phase: 0.3, creases: 0.2, hemWave: 0.022 }, 0.28, Math.PI * 2 - 0.56), m.cloth, 0, 0, 0);
-      t.add(new THREE.CylinderGeometry(0.368, 0.368, 0.026, 22, 1, true, 0.28, Math.PI * 2 - 0.56), m.armor, 0, -0.866, 0.005, 0, 0, 0, 1, 1, 0.84, cream);
-      for (const sx of [-1, 1]) t.add(rbox(0.016, 0.93, 0.018, 0.007), m.armor, sx * 0.081, -0.405, 0.234, -0.117, 0, sx * -0.039, 1, 1, 1, brightGold);
+      t.add(new THREE.CylinderGeometry(0.368, 0.368, 0.026, 22, 1, true, 0.28, Math.PI * 2 - 0.56), m.matte, 0, -0.866, 0.005, 0, 0, 0, 1, 1, 0.84, cream);
       if (finalTier) {
         t.add(loftClothGeo([
           [-0.68, 0.32, 0.28], [-0.46, 0.29, 0.25], [-0.24, 0.25, 0.215], [-0.04, 0.205, 0.175],
         ], Math.max(10, Math.round(16 * Math.max(0.55, cfg.seg))), 5, { amp: 0.06, n: 5, n2: 9, phase: 1.2, hemWave: 0.018 }, Math.PI * 0.62, Math.PI * 0.76), m.cloth, 0, 0, -0.03);
-        for (const sx of [-1, 1]) t.add(rbox(0.016, 0.62, 0.018, 0.007), m.armor, sx * 0.145, -0.36, -0.176, -0.08, 0, sx * 0.3, 1, 1, 1, pal.bronze);
       }
     }
     t.build(this.torso);
@@ -1899,9 +1920,8 @@ export class HeroRig {
       hk.add(sph(24, 16), m.cloth, 0, 0.215, -0.006, 0.06, 0, 0, 0.126, 0.092, 0.145);
       hk.add(cyl(0.121, 0.131, 0.055, 22, true), m.cloth, 0, 0.162, -0.006, 0.06, 0, 0, 1, 1, 1.14);
       if (trim && !rich) {
-        hk.add(tor(0.124, 0.025, 26, 8), m.armor, 0, 0.178, -0.006, Math.PI / 2 + 0.06, 0, 0, 1.0, 1.16, 1.0, cream);
-        hk.add(tor(0.129, 0.009, 26, 6), m.armor, 0, 0.197, -0.006, Math.PI / 2 + 0.06, 0, 0, 1.0, 1.15, 1.0, brightGold);
-        if (rich) hk.add(tor(0.125, 0.010, 22, 6), m.armor, 0, 0.166, -0.006, Math.PI / 2 + 0.08, 0, 0, 1.0, 1.15, 1.0, cream);
+        // Cream knit beanie cuff in matte cloth; no gold stripe.
+        hk.add(tor(0.124, 0.025, 26, 8), m.matte, 0, 0.178, -0.006, Math.PI / 2 + 0.06, 0, 0, 1.0, 1.16, 1.0, cream);
       }
       hk.build(this.head, false);
     }
@@ -1916,31 +1936,35 @@ export class HeroRig {
     for (const [arm, fore, sx] of [[this.armL, this.foreL, -1], [this.armR, this.foreR, 1]] as [THREE.Group, THREE.Group, number][]) {
       const ab = mk();
       {
-        // Soft cloth sleeve: one lofted shoulder-to-elbow tube with a rounded shoulder puff, elbow bunching and drape
-        // folds. The only armor is a slim gold shoulder strap with a bronze tip and a knit accent band at the elbow.
-        const segS = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
+        // One smooth jacket sleeve from the shoulder seam down to the elbow: a soft cloth shoulder slope that leans
+        // inward over the shoulder line (no puff cap, no round shoulder ball), then a gently tapering tube with only
+        // light fold creases near the elbow. No armor on the upper sleeve.
+        const segS = Math.max(12, Math.round(16 * Math.max(0.55, cfg.seg)));
+        const sl = sx; // lean direction: the sleeve top tucks inward toward the neck on each side
         ab.add(loftClothGeo([
-          [-0.448, 0.092, 0.094], [-0.36, 0.094, 0.096], [-0.22, 0.104, 0.106], [-0.06, 0.112, 0.114],
-          [0.018, 0.104, 0.106], [0.045, 0.098, 0.1], [0.068, 0.082, 0.084], [0.084, 0.056, 0.058], [0.095, 0.026, 0.027], [0.1, 0.005, 0.005],
-        ], segS, this.detail === 'low' ? 5 : 7, { amp: 0.075, n: 5, n2: 9, phase: 0.6, creases: 0.7 }), m.cloth, 0, 0, 0);
-        // Soft elbow fold roll in the same cloth (no metal band on the upper sleeve).
+          [-0.452, 0.083, 0.085, 0], [-0.4, 0.085, 0.087, 0], [-0.3, 0.089, 0.091, -0.003 * sl],
+          [-0.18, 0.095, 0.097, -0.010 * sl], [-0.06, 0.101, 0.103, -0.020 * sl], [0.005, 0.101, 0.102, -0.025 * sl],
+          [0.028, 0.094, 0.094, -0.048 * sl], [0.048, 0.08, 0.08, -0.082 * sl], [0.066, 0.062, 0.062, -0.13 * sl],
+          [0.08, 0.04, 0.04, -0.175 * sl], [0.09, 0.016, 0.016, -0.21 * sl],
+        ], segS, this.detail === 'low' ? 6 : 9, { amp: 0.035, n: 6, n2: 10, phase: 0.6, creases: 0.45 }), m.cloth, 0, 0, 0);
       }
-      ab.build(arm);
       ab.build(arm);
 
       fore.position.set(0, -0.44, 0);
       arm.add(fore);
       const fb = mk();
       {
-        // Cloth forearm sleeve with bunched folds and a tapered gather into the cloth glove: a ribbed accent cuff and one
-        // slim gold cuff ring are the only armor (no forearm bracer plate).
-        const segF = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
+        // One smooth forearm sleeve that continues the upper sleeve at the elbow and narrows down to the wrist, with
+        // only light fold creases near the elbow. A thin rib-knit wrist cuff and one thin gold cuff line are the only
+        // trim (no forearm bracer plate).
+        const segF = Math.max(12, Math.round(16 * Math.max(0.55, cfg.seg)));
         fb.add(loftClothGeo([
-          [-0.315, 0.064, 0.064], [-0.27, 0.082, 0.082], [-0.18, 0.092, 0.092], [-0.08, 0.098, 0.098], [-0.01, 0.082, 0.082], [0.045, 0.07, 0.07],
-        ], segF, this.detail === 'low' ? 4 : 6, { amp: 0.08, n: 6, n2: 10, phase: 1.1, creases: 0.8 }), m.cloth, 0, 0, 0);
-        // Rib-knit wrist cuff in the jacket cloth with one slim gold cuff ring.
-        fb.add(loftClothGeo([[-0.336, 0.066, 0.066], [-0.3, 0.081, 0.081], [-0.258, 0.073, 0.073]], 26, 3, { amp: 0.03, n: 20, n2: 8, phase: 0.3 }), m.cloth, 0, 0, 0);
-        fb.add(tor(0.083, 0.006, 18, 5), m.armor, 0, -0.264, 0.002, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
+          [0.03, 0.07, 0.072], [0.0, 0.084, 0.086], [-0.07, 0.084, 0.085], [-0.15, 0.079, 0.08], [-0.22, 0.072, 0.073],
+          [-0.285, 0.064, 0.065], [-0.325, 0.06, 0.06],
+        ], segF, this.detail === 'low' ? 5 : 8, { amp: 0.045, n: 6, n2: 10, phase: 1.1, creases: 0.5 }), m.cloth, 0, 0, 0);
+        // Thin rib-knit wrist cuff in the jacket cloth with one thin gold cuff line.
+        fb.add(loftClothGeo([[-0.35, 0.062, 0.062], [-0.32, 0.068, 0.068], [-0.285, 0.062, 0.062]], 26, 3, { amp: 0.02, n: 20, n2: 8, phase: 0.3 }), m.cloth, 0, 0, 0);
+        fb.add(tor(0.063, 0.0045, 18, 5), m.armor, 0, -0.302, 0.002, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
       }
       // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
       // The weapon arm uses its weapon's hand frame (cocked wrist for swords); the left arm uses the off-hand blade's
@@ -1954,9 +1978,6 @@ export class HeroRig {
       fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, hMat);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
       const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
-      const plate = (g: THREE.BufferGeometry, tint: THREE.Color, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): void => {
-        fb.addM(g, m.armor, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s))), tint);
-      };
       if (skater) {
         // Fingerless glove: dark cloth wraps over the palm, back of the hand and knuckles; the fingers stay bare skin,
         // so the glove reads as fingerless. The armor hand plates sit over it.
@@ -1967,11 +1988,6 @@ export class HeroRig {
         glove(rbox(0.068, 0.022, 0.05, 0.014), 0, 0.058, 0.008, -0.12);
         glove(rbox(0.024, 0.042, 0.03, 0.01), 0.036, 0.022, -0.004, 0.3, 0.2, -0.3);
       }
-      plate(rbox(0.058, 0.044, 0.014, 0.010), pal.gold, 0, 0.040, 0.026);                    // back-of-hand plate
-      plate(rbox(0.090, 0.013, 0.014, 0.005), pal.bronze, 0, 0.091, 0.018, -0.18, 0, 0);      // knuckle bar
-      plate(tor(0.040, 0.013, 12, 5), pal.gold, 0, -0.004, 0.002, Math.PI / 2, 0, 0);          // wrist collar at the cuff mouth
-      for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(6, 4), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0056);
-      plate(rbox(0.024, 0.030, 0.012, 0.006), pal.gold, 0.043, 0.026, -0.004, 0.30, 0.20, -0.30); // thumb plate
       fb.build(fore);
     }
 
@@ -1981,41 +1997,41 @@ export class HeroRig {
       this.body.add(leg);
       const lb = mk();
       {
-        // Loose jogger thigh: cloth lofted from the hip to the knee with baggy drape folds. No thigh plate, no metal guard.
+        // Loose jogger thigh in the darker trouser shade: cloth lofted from the hip to the knee with baggy drape folds.
+        // No thigh plate, no metal guard.
         const segL = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
         lb.add(loftClothGeo([
           [-0.505, 0.1, 0.1], [-0.42, 0.112, 0.112], [-0.28, 0.124, 0.122], [-0.13, 0.132, 0.13], [-0.01, 0.122, 0.122], [0.045, 0.1, 0.1],
-        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 0.9, creases: 0.6 }), m.cape, 0, 0, 0);
+        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 0.9, creases: 0.6 }), m.pants, 0, 0, 0);
       }
-      lb.build(leg);
       lb.build(leg);
 
       shin.position.set(0, -0.5, 0);
       leg.add(shin);
       const sb = mk();
       {
-        // Loose jogger shin: cloth lofted from the knee to a tapered elastic cuff above the sneaker, with bunching folds
-        // above the cuff and ONE soft doubled-cloth knee patch. No metal greave.
+        // Loose jogger shin in the darker trouser shade: cloth lofted from the knee to a tapered elastic cuff above the
+        // sneaker, with bunching folds above the cuff and ONE soft doubled-cloth knee patch. No metal greave.
         const segL = Math.max(10, Math.round(14 * Math.max(0.55, cfg.seg)));
         sb.add(loftClothGeo([
           [-0.455, 0.06, 0.06], [-0.43, 0.068, 0.068], [-0.39, 0.082, 0.082], [-0.3, 0.096, 0.096], [-0.18, 0.104, 0.104], [-0.06, 0.112, 0.112], [0.03, 0.102, 0.102],
-        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 1.5, creases: 0.9 }), m.cape, 0, 0, 0);
-        sb.add(sph(14, 10), m.cape, 0, -0.02, 0.096, 0.04, 0, 0, 0.066, 0.075, 0.024);
+        ], segL, this.detail === 'low' ? 5 : 7, { amp: 0.085, n: 6, n2: 10, phase: 1.5, creases: 0.9 }), m.pants, 0, 0, 0);
+        sb.add(sph(14, 10), m.pants, 0, -0.02, 0.096, 0.04, 0, 0, 0.066, 0.075, 0.024);
       }
       {
-        // Chunky skater sneaker        // Chunky skater sneaker: dark outsole (the lowest part, on the ground line), a fat cream midsole and gold foxing
-        // stripe, a teal toe box with a cream rubber toe cap, a teal heel quarter, a padded tongue, three bright gold
-        // lace bars, a padded cream ankle collar and an aqua gem clip on the side.
-        sb.k(rbox(0.128, 0.03, 0.37, 0.012), 0, -0.606, 0.065);
-        sb.add(rbox(0.15, 0.06, 0.4, 0.024), m.armor, 0, -0.579, 0.068, 0, 0, 0, 1, 1, 1, cream);
-        sb.add(rbox(0.136, 0.048, 0.36, 0.018), m.armor, 0, -0.55, 0.06, 0, 0, 0, 1, 1, 1, brightGold);
-        sb.add(sph(16, 12), m.cape, 0, -0.524, 0.14, 0, 0, 0, 0.114, 0.06, 0.132);
-        sb.add(sph(14, 10), m.armor, 0, -0.528, 0.19, 0, 0, 0, 0.088, 0.05, 0.082, cream);
-        sb.add(sph(14, 10), m.cape, 0, -0.5, -0.012, 0, 0, 0, 0.108, 0.1, 0.118);
-        sb.add(rbox(0.1, 0.085, 0.03, 0.014), m.armor, 0, -0.462, 0.152, 0.32, 0, 0, 1, 1, 1, cream);
-        for (let i = 0; i < 3; i++) sb.add(rbox(0.12, 0.016, 0.022, 0.007), m.armor, 0, -0.455 - i * 0.036, 0.185 - i * 0.022, 0.3, 0, 0, 1, 1, 1, brightGold);
-        sb.add(tor(0.086, 0.028, 18, 8), m.cape, 0, -0.43, 0.0, Math.PI / 2, 0, 0, 1, 1.05, 1);
-        sb.add(sphereGeo(8, 6), m.armor, sx * 0.122, -0.5, 0.028, 0, 0, 0, 0.024, 0.024, 0.014, cream);
+        // Chunky skater sneaker, all matte rubber and cloth (no metal): dark rubber outsole on the ground line, a fat
+        // cream sole, a coloured upper band, dark coloured upper panels, a cream rubber toe cap, padded cream tongue,
+        // three cream lace bars, a padded upper-colour ankle collar and a small cream rubber side clip.
+        sb.add(rbox(0.128, 0.03, 0.37, 0.012), m.matte, 0, -0.606, 0.065, 0, 0, 0, 1, 1, 1, soleDark);
+        sb.add(rbox(0.15, 0.06, 0.4, 0.024), m.matte, 0, -0.579, 0.068, 0, 0, 0, 1, 1, 1, rubberCream);
+        sb.add(rbox(0.136, 0.048, 0.36, 0.018), m.matte, 0, -0.55, 0.06, 0, 0, 0, 1, 1, 1, sneakerUp);
+        sb.add(sph(16, 12), m.matte, 0, -0.524, 0.14, 0, 0, 0, 0.114, 0.06, 0.132, sneakerUp);
+        sb.add(sph(14, 10), m.matte, 0, -0.528, 0.19, 0, 0, 0, 0.088, 0.05, 0.082, rubberCream);
+        sb.add(sph(14, 10), m.matte, 0, -0.5, -0.012, 0, 0, 0, 0.108, 0.1, 0.118, sneakerUp);
+        sb.add(rbox(0.1, 0.085, 0.03, 0.014), m.matte, 0, -0.462, 0.152, 0.32, 0, 0, 1, 1, 1, rubberCream);
+        for (let i = 0; i < 3; i++) sb.add(rbox(0.12, 0.016, 0.022, 0.007), m.matte, 0, -0.455 - i * 0.036, 0.185 - i * 0.022, 0.3, 0, 0, 1, 1, 1, rubberCream);
+        sb.add(tor(0.086, 0.028, 18, 8), m.matte, 0, -0.43, 0.0, Math.PI / 2, 0, 0, 1, 1.05, 1, sneakerUp);
+        sb.add(sphereGeo(8, 6), m.matte, sx * 0.122, -0.5, 0.028, 0, 0, 0, 0.024, 0.024, 0.014, rubberCream);
       }
       sb.build(shin);
     }

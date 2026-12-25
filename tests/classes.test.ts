@@ -198,22 +198,25 @@ test('adventurer skater light-armor look: taller hero, teal hooded jacket, separ
       // Direct child meshes only: each body part's merged bins, without the child groups (head, arms, weapon).
       const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
       const tm = matsIn(rig.torso), am = matsIn(rig.armR), fm = matsIn(rig.foreR), lm = matsIn(rig.legR), sm = matsIn(rig.shinR);
-      for (const [name, set] of [['torso', tm], ['forearm', fm], ['shin', sm]] as [string, Set<any>][]) {
+      for (const [name, set] of [['torso', tm], ['forearm', fm]] as [string, Set<any>][]) {
         assert.ok(set.has(rig.mats.armor), `${detail}: ${name} carries small flat armor trim`);
       }
       assert.ok(!am.has(rig.mats.armor), `${detail}: plain cloth upper sleeve carries no armor plate`);
       assert.ok(!lm.has(rig.mats.armor), `${detail}: loose cloth jogger thigh carries no armor`);
+      assert.ok(!sm.has(rig.mats.armor), `${detail}: sneakers and shin carry no metal`);
       for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm]] as [string, Set<any>][]) {
         assert.ok(set.has(rig.mats.cloth), `${detail}: ${name} carries the teal cloth`);
       }
-      // Joggers and sneaker upper use the darker cloth copy (the cape material carries the cloth maps and sheen).
-      assert.ok(lm.has(rig.mats.cape), `${detail}: jogger trousers use the cloth (cape) material`);
-      assert.ok(sm.has(rig.mats.cape), `${detail}: jogger shin uses the cloth (cape) material`);
+      // Joggers use the darker, cooler trouser shade; the sneakers are matte rubber (cream soles, coloured upper).
+      assert.ok(lm.has(rig.mats.pants), `${detail}: jogger trousers use the darker pants material`);
+      assert.ok(sm.has(rig.mats.pants), `${detail}: jogger shin uses the darker pants material`);
+      assert.ok(sm.has(rig.mats.matte), `${detail}: sneaker rubber parts are matte`);
+      assert.ok(rig.mats.pants.color.getHSL({ h: 0, s: 0, l: 0 }).l < rig.mats.cloth.color.getHSL({ h: 0, s: 0, l: 0 }).l, `${detail}: trousers are darker than the jacket`);
       assert.ok(tm.has(rig.mats.gem), `${detail}: chest gem on the chest plate`);
       // Beanie: a teal cloth cap with a cream cuff sits on the head above the brow.
       const hm = matsIn(rig.head);
       assert.ok(hm.has(rig.mats.cloth), `${detail}: beanie knit cap on the head`);
-      if (detail === 'high') assert.ok(hm.has(rig.mats.armor), `${detail}: beanie cuff trim on the head`);
+      if (detail === 'high') assert.ok(hm.has(rig.mats.matte), `${detail}: cream beanie cuff trim on the head`);
       // Clothes over plate: the torso has no fur mantle and no leather belt / tasset band (the old full plate kit).
       assert.ok(!tm.has(rig.mats.fur) && !tm.has(rig.mats.leather), `${detail}: no fur mantle or leather plate belt on the skater jacket`);
       const torsoMats = [...tm].length;
@@ -243,14 +246,16 @@ test('every class wears the streetwear-as-armor kit: same tall skater body, clot
       for (const [name, part] of [['torso', rig.torso], ['arm', rig.armR], ['fore', rig.foreR]] as [string, any][]) {
         assert.ok(matsIn(part).has(rig.mats.cloth), `${look.id}: ${name} carries cloth`);
       }
-      for (const [name, part] of [['torso', rig.torso], ['fore', rig.foreR], ['shin', rig.shinR]] as [string, any][]) {
+      for (const [name, part] of [['torso', rig.torso], ['fore', rig.foreR]] as [string, any][]) {
         assert.ok(matsIn(part).has(rig.mats.armor), `${look.id}: ${name} carries small armor accents`);
       }
       assert.ok(!matsIn(rig.armR).has(rig.mats.armor), `${look.id}: plain cloth upper sleeve carries no armor plate`);
-      // Loose joggers and sneaker upper are the darker cloth copy; the thigh carries no armor mesh at all.
+      // Loose joggers are the darker trouser shade and the sneakers are matte rubber; the thigh carries no armor at all.
       for (const [name, part] of [['thigh', rig.legR], ['shin', rig.shinR]] as [string, any][]) {
-        assert.ok(matsIn(part).has(rig.mats.cape), `${look.id}: ${name} carries cloth joggers`);
+        assert.ok(matsIn(part).has(rig.mats.pants), `${look.id}: ${name} carries darker cloth joggers`);
       }
+      assert.ok(matsIn(rig.shinR).has(rig.mats.matte), `${look.id}: sneakers are matte rubber`);
+      assert.ok(!matsIn(rig.shinR).has(rig.mats.armor), `${look.id}: no metal on the shin or sneaker`);
       assert.ok(!matsIn(rig.legR).has(rig.mats.armor), `${look.id}: no armor mesh on the loose jogger thigh`);
       assert.ok(matsIn(rig.torso).has(rig.mats.gem), `${look.id}: chest gem`);
       // No fur mantle and no leather belt on the streetwear (leather is only the weapon grip on medium/high); the one

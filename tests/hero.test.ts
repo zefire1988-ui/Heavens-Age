@@ -115,8 +115,9 @@ test('hero material set is complete and used on every preset', () => {
     // The plate mesh carries per-vertex colour tints (gold, bronze, dark steel all in one draw).
     let plateColors = 0;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.armor && o.geometry.attributes.color) plateColors++; });
-    // Cloth-first kit: the tinted plate meshes are the small accents (emblem, belt, cuff, sneaker parts), not full plates.
-    assert.ok(plateColors >= 6, `${q}: plate meshes with tint colours: ${plateColors}`);
+    // Cloth-first kit: the tinted plate meshes are only the few small metal accents (chest emblem, cuff lines, weapon
+    // fittings), not full plates; sneakers, belt and trims are matte rubber/cloth.
+    assert.ok(plateColors >= 4, `${q}: plate meshes with tint colours: ${plateColors}`);
     assert.ok(rig.gemGlow.length >= 1, `${q}: expected the chest gem glow (no shield by default)`);
   }
 });
