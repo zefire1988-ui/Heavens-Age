@@ -274,3 +274,72 @@ test('every class wears the streetwear-as-armor kit: same tall skater body, clot
     } finally { rig.dispose(); }
   }
 });
+
+// Weapon attachment: every weapon piece stays on its weapon root and touches the rest of the weapon.
+// A piece parented elsewhere (stray mesh in another bin) or placed at a distance from the shaft (a floating ornament,
+// a loose spike) fails here, so the detached-head look cannot come back.
+test('every weapon piece is attached: weapon meshes are under the weapon root and every part touches the weapon body', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  const weaponMats = (rig: HeroRig): Set<any> => new Set([rig.mats.blade, rig.mats.bladeCore]);
+  // Sample every triangle edge of a group at 2 cm spacing (group-local space) and cluster points within 6 cm.
+  const clusters = (g: THREE.Group): number => {
+    g.updateMatrixWorld(true);
+    const inv = g.matrixWorld.clone().invert();
+    const pts: number[] = [];
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    g.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry.attributes.position) return;
+      const p = o.geometry.attributes.position; const idx = o.geometry.index;
+      const m = inv.clone().multiply(o.matrixWorld);
+      const tri = idx ? idx.count / 3 : p.count / 3;
+      const P = (k: number, out: THREE.Vector3): void => { out.fromBufferAttribute(p, idx ? idx.getX(k) : k).applyMatrix4(m); };
+      for (let t = 0; t < tri; t++) {
+        P(t * 3, a); P(t * 3 + 1, b); P(t * 3 + 2, c);
+        for (const [p0, p1] of [[a, b], [b, c], [c, a]] as [THREE.Vector3, THREE.Vector3][]) {
+          const len = p0.distanceTo(p1); const n = Math.max(1, Math.ceil(len / 0.02));
+          for (let i = 0; i <= n; i++) { const u = i / n; pts.push(p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u, p0.z + (p1.z - p0.z) * u); }
+        }
+      }
+    });
+    const n = pts.length / 3; const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const cell = 0.06; const grid = new Map<string, number[]>();
+    const key = (x: number, y: number, z: number): string => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+    for (let i = 0; i < n; i++) { const k = key(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]); const list = grid.get(k); if (list) list.push(i); else grid.set(k, [i]); }
+    for (let i = 0; i < n; i++) {
+      const x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2];
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const list = grid.get(`${cx + dx},${cy + dy},${cz + dz}`); if (!list) continue;
+        for (const j of list) {
+          if (j <= i) continue;
+          const ddx = pts[j * 3] - x, ddy = pts[j * 3 + 1] - y, ddz = pts[j * 3 + 2] - z;
+          if (ddx * ddx + ddy * ddy + ddz * ddz <= cell * cell) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb; }
+        }
+      }
+    }
+    const roots = new Set<number>(); for (let i = 0; i < n; i++) roots.add(find(i));
+    return roots.size;
+  };
+  for (const look of CLASS_LOOKS) {
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      rig.update(1 / 60, 0.5, IDLE);
+      rig.root.updateMatrixWorld(true);
+      const weapons = [rig.weapon, rig.offhand].filter(Boolean) as THREE.Group[];
+      // Every blade / blade-core mesh in the whole rig lives under a weapon root, never on the body or a limb.
+      const inWeapon = new Set<any>();
+      for (const w of weapons) w.traverse((o: any) => { if (o.isMesh) inWeapon.add(o); });
+      const wm = weaponMats(rig);
+      rig.root.traverse((o: any) => {
+        if (o.isMesh && wm.has(o.material)) assert.ok(inWeapon.has(o), `${look.id}: ${o.material.name || 'blade'} mesh is not under the weapon root`);
+      });
+      // Each weapon (and the off-hand blade) is one connected object: shaft, collar, head and finial all touch.
+      for (const w of weapons) {
+        assert.equal(w.parent!.parent === rig.foreR || w.parent!.parent === rig.foreL, true, `${look.id}: ${w.name} rides a forearm socket`);
+        const c = clusters(w);
+        assert.equal(c, 1, `${look.id}: ${w.name} has ${c} detached parts (a piece floats free of the weapon)`);
+      }
+    } finally { rig.dispose(); }
+  }
+});

@@ -447,7 +447,7 @@ const gripFrameFromAxis = (O: THREE.Vector3, H: THREE.Vector3, handUp: THREE.Vec
 const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01, -0.40, 0.10);
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
-const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
+const gripFrame = frameFromBasis(O_R, new THREE.Vector3(0.30, 0.955, -0.18), new THREE.Vector3(0.185, 0.278, 0.944));
 // Greatsword hilt axis in forearm space: aimed up along the forearm (the arm hangs down, so the blade stands upright at
 // the right hip, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward the
 // thigh; the crossguard sits just above the fist because weaponMount grips under the guard and the hilt below the fist
@@ -1040,19 +1040,21 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       // (Master Swordsman carries the same sword in each hand; see the off-hand mount in the constructor.)
     }
     case 'crook': {
-      // Ember Crook: dark staff, crescent hook cradling a big ember gem.
-      const len = 1.9, top = len * 0.3 + len / 2;
-      wb.k(cyl(0.04, 0.046, len + 0.36, 12), 0, len * 0.3 - 0.18, 0);
-      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      // Ember Crook: dark staff, bronze collar on the shaft top, crescent hook cradling a big ember gem.
+      // One object: shaft (grip to y 0.62), collar, short neck, crescent head centred on the shaft axis, finial spike.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
       wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
-      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
-      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
-      wb.b(tor(0.062, 0.016, 16, 6), 0, top - 0.05, 0, Math.PI / 2, 0, 0);
-      wb.g(torArc(0.2, 0.034, 22, 8, Math.PI * 1.35, -Math.PI * 0.3), 0, top + 0.16, 0);
-      wb.g(cone(0.04, 0.16, 7), 0.16, top + 0.4, 0, 0, 0, -0.5);
-      wb.add(octGeo, m.gem, 0, top + 0.14, 0.02, 0, 0, 0, 0.12, 0.16, 0.12);
-      wb.add(sph(10, 8), m.bladeCore, 0, top + 0.14, 0.02, 0, 0, 0, 0.05);
-      if (trim) addGemGlow(wgroup, 0, top + 0.14, 0.16, 0.46);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      wb.g(torArc(0.16, 0.03, 22, 8, Math.PI * 1.3, -Math.PI * 0.3), 0, top + 0.27, 0);
+      wb.g(cone(0.034, 0.13, 7), 0.132, top + 0.45, 0, 0, 0, -0.5);
+      wb.add(octGeo, m.gem, 0, top + 0.25, 0.02, 0, 0, 0, 0.09, 0.13, 0.09);
+      wb.add(sph(10, 8), m.bladeCore, 0, top + 0.25, 0.02, 0, 0, 0, 0.045);
+      if (trim) addGemGlow(wgroup, 0, top + 0.25, 0.13, 0.4);
       break;
     }
     case 'fork': {
@@ -1065,9 +1067,11 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.g(rbox(0.34, 0.075, 0.09, 0.022), 0, top + 0.03, 0);
       wb.add(octGeo, m.gem, 0, top + 0.03, 0.058, 0, 0, 0, 0.05, 0.06, 0.04);
       if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.1, 0.3);
+      // Side prongs grow out of the crossbar ends (no floating spikes): each prong base meets the guard bar, its
+      // tip cone sits on the prong tip.
       for (const sx of [-1, 1]) {
-        wb.add(rbox(0.055, 0.36, 0.05, 0.02), m.blade, sx * 0.24, top + 0.34, 0, 0, 0, sx * -0.32);
-        wb.b(cone(0.036, 0.18, 7), sx * 0.31, top + 0.57, 0, 0, 0, sx * -0.32);
+        wb.add(rbox(0.055, 0.36, 0.05, 0.02), m.blade, sx * 0.227, top + 0.22, 0, 0, 0, sx * -0.32);
+        wb.b(cone(0.036, 0.18, 7), sx * 0.305, top + 0.43, 0, 0, 0, sx * -0.32);
         wb.g(rbox(0.07, 0.05, 0.07, 0.02), sx * 0.16, top + 0.03, 0);
       }
       wb.add(rbox(0.085, 0.72, 0.055, 0.022), m.blade, 0, top + 0.42, 0);
@@ -1076,18 +1080,21 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'sunstaff': {
-      // Sun-bloom staff: tall staff, golden sun disc with ten leaf rays.
-      const len = 2.1, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * 0.3, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.34, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.15, 7), 0, -0.48, 0, Math.PI, 0, 0);
-      wb.g(tor(0.21, 0.035, 24, 8), 0, top + 0.24, 0);
-      wb.g(sph(16, 12), 0, top + 0.24, 0, 0, 0, 0, 0.115);
-      wb.b(tor(0.1, 0.016, 16, 6), 0, top + 0.24, 0.03);
-      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; wb.g(rbox(0.065, i % 2 ? 0.17 : 0.22, 0.03, 0.012), Math.cos(a) * 0.36, top + 0.24 + Math.sin(a) * 0.36, 0, 0, 0, a - Math.PI / 2); }
-      wb.add(octGeo, m.gem, 0, top + 0.24, 0.1, 0, 0, 0, 0.07, 0.085, 0.055);
-      if (trim) addGemGlow(wgroup, 0, top + 0.24, 0.16, 0.44);
+      // Sun-bloom staff: dark staff, bronze collar, golden sun disc with ten leaf rays seated on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.29;
+      wb.g(tor(0.18, 0.032, 22, 8), 0, cy, 0);
+      wb.g(sph(16, 12), 0, cy, 0, 0, 0, 0, 0.1);
+      wb.b(tor(0.09, 0.015, 16, 6), 0, cy, 0.03);
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; wb.g(rbox(0.06, i % 2 ? 0.14 : 0.18, 0.03, 0.012), Math.cos(a) * 0.27, cy + Math.sin(a) * 0.27, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, cy, 0.09, 0, 0, 0, 0.07, 0.085, 0.055);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.15, 0.44);
       break;
     }
     case 'longbow': {
@@ -1099,8 +1106,9 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, 0, 0, 0);
       wb.add(sph(12, 8), m.gem, 0.035, 0, 0.042, 0, 0, 0, 0.055);
       addGemGlow(wgroup, 0.035, 0, 0.085, 0.24);
+      // String ends pierce the limb tips (extra length tucked into the thick limb ends) so it never floats free.
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX + 0.012, 0, 0);
       break;
     }
     case 'eaglebow': {
@@ -1116,7 +1124,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(sph(12, 8), m.gem, 0.035, 0, 0.044, 0, 0, 0, 0.06);
       addGemGlow(wgroup, 0.035, 0, 0.09, 0.26);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX - 0.02, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX - 0.01, 0, 0);
       break;
     }
     case 'grovebow': {
@@ -1129,23 +1137,26 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(sph(12, 9), m.gem, 0.03, 0, 0.055, 0, 0, 0, 0.065);
       addGemGlow(wgroup, 0.03, 0, 0.105, 0.3);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX + 0.01, 0, 0);
       break;
     }
     case 'cross': {
-      // Light-cross scepter: short staff topped by a gold sun cross with a blue gem.
-      const len = 1.5, top = len * 0.78;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * (len * 0.17), 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.25, 0, 0, 0, 0, 0.075);
-      wb.add(octGeo, m.gem, 0, -0.33, 0, 0, 0, 0, 0.03, 0.04, 0.03);
-      wb.b(tor(0.062, 0.016, 16, 6), 0, top + 0.02, 0, Math.PI / 2, 0, 0);
-      wb.g(rbox(0.075, 0.56, 0.065, 0.022), 0, top + 0.34, 0);
-      wb.g(rbox(0.4, 0.075, 0.065, 0.022), 0, top + 0.38, 0);
-      wb.g(tor(0.135, 0.03, 22, 8), 0, top + 0.38, 0);
-      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; wb.b(cone(0.03, 0.12, 6), Math.cos(a) * 0.24, top + 0.38 + Math.sin(a) * 0.24, 0, 0, 0, a - Math.PI / 2); }
-      wb.add(octGeo, m.gem, 0, top + 0.38, 0.05, 0, 0, 0, 0.065, 0.08, 0.05);
-      if (trim) addGemGlow(wgroup, 0, top + 0.38, 0.1, 0.34);
+      // Light-cross scepter: short staff, bronze collar, gold sun cross with a blue gem seated on the shaft top.
+      const top = 0.74;
+      wb.k(cyl(0.04, 0.046, 1.48, 12), 0, 0.0, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.36, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.add(octGeo, m.gem, 0, -0.68, 0.06, 0, 0, 0, 0.03, 0.04, 0.03);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.31;
+      wb.g(rbox(0.07, 0.42, 0.062, 0.022), 0, cy, 0);
+      wb.g(rbox(0.31, 0.07, 0.062, 0.022), 0, cy, 0);
+      wb.g(tor(0.108, 0.026, 20, 8), 0, cy, 0);
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; wb.b(cone(0.028, 0.1, 6), Math.cos(a) * 0.19, cy + Math.sin(a) * 0.19, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, cy, 0.05, 0, 0, 0, 0.06, 0.075, 0.045);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.32);
       break;
     }
     case 'glaive': {
@@ -1159,8 +1170,13 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, top + 0.06, 0.035, 0, 0, Math.PI / 4);
       wb.add(octGeo, m.gem, 0, top + 0.06, 0.06, 0, 0, 0, 0.045, 0.055, 0.035);
       if (trim) addGemGlow(wgroup, 0, top + 0.06, 0.1, 0.3);
+      // Two swept wing blades per side. Each wing blade grows out of the collar ring / central blade base (no
+      // floating pieces): lower end seated at the guard, tip leaning up and out, finial cone seated on the tip.
       for (const sx of [-1, 1]) {
-        for (let i = 0; i < 2; i++) { wb.add(rbox(0.04, 0.42 - i * 0.08, 0.05, 0.02), m.blade, sx * (0.15 + i * 0.08), top + 0.26 + i * 0.04, 0, 0, 0, sx * (0.52 + i * 0.3)); wb.b(cone(0.03, 0.12, 6), sx * (0.28 + i * 0.14), top + 0.47 + i * 0.02, 0, 0, 0, sx * (0.52 + i * 0.3)); }
+        wb.add(rbox(0.045, 0.46, 0.055, 0.02), m.blade, sx * 0.17, top + 0.30, 0, 0, 0, -sx * 0.5);
+        wb.b(cone(0.032, 0.14, 6), sx * 0.30, top + 0.535, 0, 0, 0, -sx * 0.5);
+        wb.add(rbox(0.038, 0.30, 0.05, 0.018), m.blade, sx * 0.115, top + 0.19, 0, 0, 0, -sx * 0.75);
+        wb.b(cone(0.027, 0.11, 6), sx * 0.235, top + 0.325, 0, 0, 0, -sx * 0.75);
       }
       wb.add(rbox(0.09, 0.86, 0.05, 0.02), m.blade, 0, top + 0.5, 0);
       wb.add(cone(0.065, 0.3, 6), m.blade, 0, top + 1.06, 0);
@@ -1186,56 +1202,64 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'lantern': {
-      // Soul lantern: dark staff with a ring crook and a caged violet orb.
-      const len = 1.9, top = len * 0.3 + len / 2;
-      wb.k(cyl(0.04, 0.046, len + 0.36, 12), 0, len * 0.3 - 0.18, 0);
-      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      // Soul lantern: dark staff, bronze collar, ring lantern with a caged violet orb seated on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
       wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
-      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
-      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
-      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.06, 0, Math.PI / 2, 0, 0);
-      wb.g(tor(0.18, 0.032, 22, 8), 0, top + 0.16, 0);
-      for (const [bx, bz] of [[0.11, 0.09], [-0.11, 0.09], [0.11, -0.09], [-0.11, -0.09]]) wb.g(cyl(0.014, 0.014, 0.36, 5), bx, top + 0.16, bz);
-      wb.g(sph(10, 8), 0, top + 0.36, 0, 0, 0, 0, 0.05, 0.035, 0.05);
-      wb.add(octGeo, m.blade, 0, top + 0.16, 0, 0, 0, 0, 0.15, 0.18, 0.15);
-      wb.add(octGeo, m.gem, 0, top + 0.16, 0.03, 0, 0, 0, 0.085, 0.1, 0.07);
-      if (trim) addGemGlow(wgroup, 0, top + 0.16, 0.14, 0.5);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.25;
+      wb.g(tor(0.15, 0.028, 22, 8), 0, cy, 0);
+      for (const [bx, bz] of [[0.092, 0.075], [-0.092, 0.075], [0.092, -0.075], [-0.092, -0.075]]) wb.g(cyl(0.013, 0.013, 0.27, 5), bx, cy, bz);
+      wb.g(sph(10, 8), 0, cy + 0.17, 0, 0, 0, 0, 0.048, 0.032, 0.048);
+      wb.b(tor(0.06, 0.014, 14, 6), 0, cy - 0.15, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0, 0, 0.125, 0.15, 0.125);
+      wb.add(octGeo, m.gem, 0, cy, 0.03, 0, 0, 0, 0.075, 0.09, 0.065);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.13, 0.46);
       break;
     }
     case 'fang': {
-      // Beast-fang totem: wrapped shaft, bronze paw plate and three long curved fangs.
-      const len = 2.0, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.014, 16, 6), 0, -0.1 + i * 0.36, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.44, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.16, 7), 0, -0.58, 0, Math.PI, 0, 0);
-      wb.g(rbox(0.34, 0.13, 0.13, 0.035), 0, top + 0.03, 0);
-      wb.g(sph(10, 8), 0, top + 0.1, 0, 0, 0, 0, 0.06, 0.05, 0.06);
-      wb.add(octGeo, m.gem, 0, top + 0.03, 0.075, 0, 0, 0, 0.045, 0.055, 0.035);
-      if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.11, 0.3);
-      for (const [sx, lean, lenF] of [[0, 0, 0.78], [-1, -0.42, 0.58], [1, 0.42, 0.58]] as [number, number, number][]) {
-        wb.add(rbox(0.085, lenF * 0.62, 0.075, 0.03), m.blade, sx * 0.17, top + 0.12 + lenF * 0.26, 0, 0, 0, lean);
-        wb.add(cone(0.05, lenF * 0.52, 6), m.blade, sx * (0.17 + Math.sin(-lean) * lenF * 0.62), top + 0.16 + lenF * 0.68, 0, 0, 0, lean + 0.15 * (sx === 0 ? 1 : sx));
-        wb.add(rbox(0.022, lenF * 0.5, 0.08, 0.006), m.bladeCore, sx * 0.17, top + 0.14 + lenF * 0.28, 0, 0, 0, lean);
+      // Beast-fang totem: dark wrapped shaft, bronze paw plate and three curved fangs seated on the plate.
+      const top = 0.82;
+      wb.k(cyl(0.042, 0.048, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.06, 0.014, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.15, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.066, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.g(rbox(0.30, 0.13, 0.13, 0.032), 0, top + 0.05, 0);
+      wb.g(sph(10, 8), 0, top + 0.12, 0, 0, 0, 0, 0.06, 0.05, 0.06);
+      wb.add(octGeo, m.gem, 0, top + 0.05, 0.07, 0, 0, 0, 0.04, 0.05, 0.032);
+      if (trim) addGemGlow(wgroup, 0, top + 0.05, 0.1, 0.28);
+      for (const [sx, lean, lenF] of [[0, 0, 0.5], [-1, -0.38, 0.38], [1, 0.38, 0.38]] as [number, number, number][]) {
+        // Fang blade seated in the paw plate, with its tip cone seated on the blade tip along the same lean axis.
+        const hb = lenF * 0.6, dirx = -Math.sin(lean), diry = Math.cos(lean);
+        const cx0 = sx * 0.13, cy0 = top + 0.12 + lenF * 0.28;
+        wb.add(rbox(0.075, hb, 0.07, 0.026), m.blade, cx0, cy0, 0, 0, 0, lean);
+        wb.add(cone(0.045, lenF * 0.5, 6), m.blade, cx0 + dirx * (hb * 0.5 + lenF * 0.1), cy0 + diry * (hb * 0.5 + lenF * 0.1), 0, 0, 0, lean);
+        wb.add(rbox(0.02, lenF * 0.45, 0.074, 0.005), m.bladeCore, cx0, cy0 + lenF * 0.02, 0, 0, 0, lean);
       }
       break;
     }
     case 'armillary': {
-      // Armillary staff: tall staff carrying three tilted star rings around a bright star.
-      const len = 2.2, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.2 + i * 0.42, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.56, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.16, 7), 0, -0.7, 0, Math.PI, 0, 0);
-      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.02, 0, Math.PI / 2, 0, 0);
-      const cy = top + 0.24;
-      wb.g(tor(0.25, 0.022, 26, 7), 0, cy, 0, 0.35, 0, 0);
-      wb.g(tor(0.2, 0.017, 22, 6), 0, cy, 0, 1.05, 0.9, 0);
-      wb.b(tor(0.15, 0.014, 20, 6), 0, cy, 0, 0.2, 0.5, 0.9);
-      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; wb.g(octGeo, Math.cos(a) * 0.25, cy + Math.sin(a) * 0.25 * 0.94, Math.sin(a) * 0.09, 0, 0.4, 0, 0.036, 0.05, 0.036); }
-      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0.4, 0, 0.1, 0.13, 0.1);
-      wb.add(octGeo, m.gem, 0, cy, 0, 0, 0.4, 0, 0.055, 0.07, 0.055);
-      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.46);
+      // Armillary staff: dark staff, bronze collar, three tilted star rings around a bright star, on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.22, 10), 0, top + 0.09, 0);
+      const cy = top + 0.33;
+      wb.g(tor(0.22, 0.022, 26, 7), 0, cy, 0, 0.35, 0, 0);
+      wb.g(tor(0.18, 0.017, 22, 6), 0, cy, 0, 1.05, 0.9, 0);
+      wb.b(tor(0.135, 0.014, 20, 6), 0, cy, 0, 0.2, 0.5, 0.9);
+      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; wb.g(octGeo, Math.cos(a) * 0.22, cy + Math.sin(a) * 0.22 * 0.94, Math.sin(a) * 0.08, 0, 0.4, 0, 0.034, 0.048, 0.034); }
+      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0.4, 0, 0.095, 0.125, 0.095);
+      wb.add(octGeo, m.gem, 0, cy, 0, 0, 0.4, 0, 0.05, 0.066, 0.05);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.44);
       break;
     }
   }
@@ -1454,7 +1478,6 @@ export class HeroRig {
       t.add(tor(0.238, 0.005, 24, 6), m.armor, 0, 0.058, 0, Math.PI / 2, 0, 0, 1, 0.755, 1, brightGold);
       // Knit neckline collar in the accent cream and two short cream drawcords (no gold zip, no gold collar ring).
       t.add(cyl(0.112, 0.122, 0.05, 22, true), m.matte, 0, 0.727, 0, 0, 0, 0, 1, 1, 0.9, cream);
-      for (const sx of [-1, 1]) t.add(rbox(0.008, 0.11, 0.008, 0.004), m.matte, sx * 0.047, 0.6, 0.208, -0.06, 0, sx * 0.1, 1, 1, 1, cream);
       // Subtle padded quilting seams down the jacket front in a darker shade of the line cloth (matte cloth, not metal).
       const seam = new THREE.Color(look.colors.cloth).multiplyScalar(0.76);
       for (const sx of [-1, 1]) {
@@ -1490,7 +1513,8 @@ export class HeroRig {
       t.add(sph(18, 14), m.cloth, 0, 0.505, -0.21, 0.3, 0, 0, 0.185, 0.2, 0.112);
       t.add(sph(14, 10), m.cloth, 0, 0.365, -0.222, 0.12, 0, 0, 0.132, 0.145, 0.078);
       t.add(tor(0.172, 0.055, 20, 8), m.cloth, 0, 0.655, -0.145, Math.PI / 2 - 0.36, 0, 0, 1.22, 0.8, 1.0);
-      t.add(tor(0.132, 0.016, 20, 6), m.matte, 0, 0.732, -0.138, Math.PI / 2 - 0.42, 0, 0, 1.22, 1.05, 1, cream);
+      // Hood roll seam in the same jacket cloth (tucked on the roll, not a pale band across the back of the neck).
+      t.add(tor(0.128, 0.013, 20, 6), m.cloth, 0, 0.706, -0.136, Math.PI / 2 - 0.42, 0, 0, 1.18, 1.0, 1);
       if (finalTier) t.add(sph(14, 10), m.cloth, 0, 0.3, -0.228, 0.05, 0, 0, 0.1, 0.085, 0.05);
       // Cream cloth back yoke band (cloth, no gold studs).
       t.add(rbox(0.24, 0.07, 0.022, 0.01), m.matte, 0, 0.44, -0.152, 0.06, 0, 0, 1, 1, 1, cream);
@@ -1939,13 +1963,14 @@ export class HeroRig {
         spike(0.48, 0.72, 0.74, 0.58, -0.58, 0.36, 0.085, 0.04, 0.40, 0.16);
         // Side locks: longer, thicker tufts each side in front of the ear, pointing down and out.
         for (const sx of [-1, 1]) {
-          spike(sx * 0.86, 0.46, 0.36, sx * 0.44, -0.86, 0.16, 0.190, 0.046, 0.46, 0.30);
-          spike(sx * 0.92, 0.40, -0.04, sx * 0.40, -0.88, -0.12, 0.195, 0.046, 0.46, 0.32);
-          spike(sx * 0.84, 0.42, -0.42, sx * 0.36, -0.86, -0.30, 0.150, 0.042, 0.46, 0.28);
+          // Side locks: soft strands that fall down along the temple and cheek hugging the head, not flat fins.
+          spike(sx * 0.86, 0.46, 0.36, sx * 0.13, -0.96, 0.22, 0.135, 0.032, 0.56, 0.30);
+          spike(sx * 0.92, 0.40, -0.04, sx * 0.09, -0.97, -0.10, 0.130, 0.030, 0.56, 0.26);
+          spike(sx * 0.84, 0.42, -0.42, sx * 0.08, -0.94, -0.28, 0.115, 0.028, 0.56, 0.24);
           // Back-of-head flips below the beanie and short tufts at the temples.
           spike(sx * 0.62, 0.46, -0.64, sx * 0.36, -0.70, -0.62, 0.130, 0.038, 0.5, 0.24);
           spike(sx * 0.28, 0.44, -0.88, sx * 0.10, -0.80, -0.60, 0.140, 0.038, 0.5, 0.22);
-          spike(sx * 0.80, 0.62, -0.26, sx * 0.80, -0.30, -0.42, 0.105, 0.032, 0.5, 0.18);
+          spike(sx * 0.80, 0.62, -0.26, sx * 0.28, -0.76, -0.36, 0.085, 0.026, 0.56, 0.20);
         }
         // Nape centre flip.
         spike(0.0, 0.40, -0.92, 0.04, -0.86, -0.50, 0.115, 0.036, 0.5, 0.20);
