@@ -950,6 +950,45 @@ const BOW_MOUNT = (() => {
 // Boot sole plane in shin space (the flat sole box bottom) and the sole's heel / toe contact corners along z.
 const SOLE_Y = -0.621;
 const SOLE_Z = [-0.125, 0.272];  // extreme heel and toe contact points of the rounded sneaker sole
+// ---------------------------------------------------------------- ANIMATION (Flyff-like organic motion)
+// Leg geometry for the two-bone IK gait: hip pivot height, thigh length and sole corners in shin space.
+const ROOT_SZ = 1.035; // root z scale (set in the constructor); stride targets are divided by it so world speed matches
+const HIP_Y = 1.12, THIGH_L = 0.5, SHIN_L = -SOLE_Y; // 0.621 from knee pivot to the under-ankle sole point
+const TOE_OFF = 0.272, HEEL_OFF = 0.125; // sole corner offsets in shin space
+// Gait tuning. step = distance the stance foot covers under the body (m), duty = share of the cycle a foot is planted,
+// lift = swing foot clearance (m), vNom = nominal ground speed (m/s) when the owner does not pass one.
+const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, vNom: 1.5 };
+const GAIT_R = { step: 1.05, duty: 0.5, lift: 0.24, bob: 0.05, hipDrop: 0.195, vNom: 6.5 };
+// Weapon-arm key tables over clip progress 0..1, stored as offsets from the rest pose so every clip starts and ends on
+// the idle pose. Module-level: update() never allocates.
+const ATK_T = [0, 0.26, 0.46, 0.66, 0.8, 1];
+const ATK_BL_RX = [0, -0.7, -1.38, -0.98, -0.72, 0];
+const ATK_BL_RZ = [0, 0.24, 0.52, 0.4, 0.26, 0];
+const ATK_BL_FX = [0, 0.85, 2.2, 1.62, 1.05, 0];
+const ATK_BL_LA = [0, 0.22, -0.55, -0.4, -0.2, 0];
+const ATK_BL_LF = [0, -0.2, -0.55, -0.4, -0.15, 0];
+const CAST_T = [0, 0.25, 0.55, 0.72, 0.85, 1];
+const CAST_BL_RX = [0, -1.45, -1.7, -1.2, -1.0, 0];
+const CAST_BL_RZ = [0, 0.24, 0.3, 0.2, 0.15, 0];
+const CAST_BL_FX = [0, 1.8, 2.05, 1.35, 1.1, 0];
+const CAST_R_RX = [0, -1.1, -1.35, -1.75, -1.35, 0];
+const CAST_R_RZ = [0, 0.14, 0.18, 0.28, 0.2, 0];
+const CAST_R_FX = [0, -0.15, -0.25, -0.35, -0.2, 0];
+const CAST_LA = [0, -0.35, -0.55, -1.25, -0.65, 0];
+const CAST_LZ = [0, 0.1, 0.14, 0.22, 0.12, 0];
+const CAST_LF = [0, -0.3, -0.5, -0.95, -0.45, 0];
+const CAST_BZ = [0, 0.045, 0.07, 0.085, 0.02, 0];
+const CAST_PITCH = [0, 0.06, 0.1, 0.17, 0.03, 0];
+const CAST_YAW = [0, 0.22, 0.3, -0.26, -0.16, 0];
+const CAST_STANCE = [0, 1, 1, 1, 0.85, 0];
+function smooth01(k: number): number { if (k <= 0) return 0; if (k >= 1) return 1; return k * k * (3 - 2 * k); }
+/** Smooth key-frame sample over a shared progress table (arrays are module constants, no allocation). */
+function key(ts: number[], vs: number[], p: number): number {
+  const n = ts.length;
+  if (p <= ts[0]) return vs[0];
+  for (let i = 1; i < n; i++) if (p <= ts[i]) return vs[i - 1] + (vs[i] - vs[i - 1]) * smooth01((p - ts[i - 1]) / (ts[i] - ts[i - 1]));
+  return vs[n - 1];
+}
 const IDENTITY_MOUNT = new THREE.Quaternion();
 // Swords are carried upright with the flat of the blade facing sideways (out from the body) and the cutting edge
 // forward: a quarter turn about the hilt compared with the fist frame. The fist grips a round handle, so the blade
@@ -1270,6 +1309,14 @@ export interface RigAnim {
   move: number; // 0..1 blend weight (speed / run speed)
   attack: number; // 0..1 progress, -1 if inactive
   cast: number; // 0..1 progress, -1 if inactive
+  /** Ground speed in m/s; drives stride length and cadence so the planted foot matches the floor. Optional. */
+  speed?: number;
+  /** 0..1 progress of the hit flinch, -1 or omitted when inactive. Optional. */
+  hit?: number;
+  /** 0..1 progress of the dodge roll and settle, -1 or omitted when inactive. Optional. */
+  dodge?: number;
+  /** 0..1 progress of the jump / fall / landing clip, -1 or omitted when inactive. Optional. */
+  jump?: number;
 }
 export interface HeroStats { detail: HeroDetail; triangles: number; meshDraws: number; sprites: number; materials: string[] }
 export interface HeroSockets { handR: THREE.Group; handL: THREE.Group; back: THREE.Group }
@@ -1335,8 +1382,18 @@ export class HeroRig {
   private tabard = new THREE.Group();
   private capeMesh: THREE.Mesh | null = null;
   private capeBase: Float32Array | null = null;
+  private capeGW = 0;
+  private capeGH = 0;
   private torsoBaseY = 1.28;
   private tPose = { walkK: 0, runK: 0 };
+  // Animation state (all scalars, so update() allocates nothing).
+  private gPhase = 0; // stride phase, 2*PI per full cycle (two steps)
+  private gWalk = 0; // smoothed walk blend weight
+  private gRun = 0; // smoothed run blend weight
+  private ikA = 0; private ikB = 0; // two-bone leg IK output: hip rotation, knee rotation
+  private capeSX = 0.08; private capeSVX = 0; // cape lag spring
+  private tabSX = 0.05; private tabSVX = 0; // tabard lag spring
+  private hairSX = 0.03; private hairSVX = 0; // back hair lag spring
 
   constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean } = {}) {
     this.lineId = lineId;
@@ -2261,6 +2318,8 @@ export class HeroRig {
       this.cape.add(cm);
       this.capeMesh = cm;
       this.capeBase = new Float32Array(cg.attributes.position.array);
+      this.capeGW = cfg.capeW;
+      this.capeGH = shortCape ? Math.max(6, Math.round(cfg.capeH * 0.5)) : cfg.capeH;
       if (trim && !dualBlade) {
         const cb = mk();
         // Bronze clasp bar across the shoulders. No separate hem bars: the tail hems are cloth only.
@@ -2390,162 +2449,401 @@ export class HeroRig {
   /** Starts a blink on the next frame (the lids close and open over about 0.26 s). */
   triggerBlink(): void { this.blink = 1; this.blinkT = 2.6 + Math.random() * 2.0; }
 
+  // ---------------------------------------------------------------- animation helpers
+  /** Lowest sole corner height (body-local) for one leg posed with hip rotation legX and knee rotation shinX. */
+  private soleMinY(legX: number, shinX: number): number {
+    const cs = Math.cos(shinX), ss = Math.sin(shinX), cl = Math.cos(legX), sl = Math.sin(legX);
+    // Heel corner (z = -0.125) and toe corner (z = +0.272), unrolled so no array or iterator is created.
+    let y1 = SOLE_Y * cs + HEEL_OFF * ss - 0.5, z1 = SOLE_Y * ss - HEEL_OFF * cs;
+    const heel = HIP_Y + y1 * cl - z1 * sl;
+    y1 = SOLE_Y * cs - TOE_OFF * ss - 0.5; z1 = SOLE_Y * ss + TOE_OFF * cs;
+    const toe = HIP_Y + y1 * cl - z1 * sl;
+    return heel < toe ? heel : toe;
+  }
+
+  /**
+   * Two-bone leg IK in the sagittal plane. cornerZ selects the sole point that must reach the target: 0 = the
+   * under-ankle reference point, TOE_OFF = toe corner. (tz, ty) is the target in body space, hip pivot at (0, HIP_Y).
+   * Writes the hip rotation to ikA and the knee rotation to ikB.
+   */
+  private solveLeg(cornerZ: number, tz: number, ty: number): void {
+    const L1 = THIGH_L, L2 = Math.hypot(SOLE_Y, cornerZ), b0 = Math.atan2(cornerZ, SHIN_L);
+    const dy = HIP_Y - ty;
+    let d = Math.hypot(tz, dy);
+    const dMax = L1 + L2 - 0.0005, dMin = Math.abs(L1 - L2) + 0.01;
+    if (d > dMax) d = dMax; else if (d < dMin) d = dMin;
+    const betaD = Math.atan2(tz, dy);
+    let cg = (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d); cg = cg > 1 ? 1 : cg < -1 ? -1 : cg;
+    const gam = Math.acos(cg);
+    let cd = (L2 * L2 + d * d - L1 * L1) / (2 * L2 * d); cd = cd > 1 ? 1 : cd < -1 ? -1 : cd;
+    const del = Math.acos(cd);
+    // Two circle intersections: A has the knee forward of the hip-target line, B is the folded alternative.
+    const aA = -(betaD + gam), cA = b0 - (betaD - del), bA = cA - aA;
+    const aB = -(betaD - gam), cB = b0 - (betaD + del), bB = cB - aB;
+    const okA = bA >= -0.02, okB = bB >= -0.02;
+    if (okA && (!okB || bA <= bB)) { this.ikA = aA; this.ikB = bA; }
+    else { this.ikA = aB; this.ikB = bB; }
+  }
+
+  /** Gait body-height guess (body-local units, negative = hips lower) at stride phase p for a walk/run blend rk. */
+  private gaitBodyY(p: number, rk: number): number {
+    const sp = Math.sin(p);
+    return rk * (-GAIT_R.hipDrop + GAIT_R.bob * sp * sp) + (1 - rk) * (-0.07 - 0.022 * Math.cos(2 * p));
+  }
+
   update(dt: number, time: number, anim: RigAnim): void {
+    const sdt = dt > 0 ? Math.min(dt, 0.05) : 0;
     const idleState = anim.state === 'idle' || anim.state === 'attack' || anim.state === 'cast' || anim.state === 'dead';
     const mv = anim.move > 0 ? anim.move : (idleState ? 0 : 1);
-    let walkK = anim.state === 'walk' ? Math.min(1, mv) : 0;
-    let runK = anim.state === 'run' ? Math.min(1, mv) : 0;
-    if (walkK + runK > 1) { const s = walkK + runK; walkK /= s; runK /= s; }
-    this.tPose = { walkK, runK };
-    const gait = Math.max(walkK, runK);
+    const walkT = anim.state === 'walk' ? Math.min(1, mv) : 0;
+    const runT = anim.state === 'run' ? Math.min(1, mv) : 0;
+    // Smooth the gait weights so idle, walk and run flow into each other without a pop.
+    const gb = sdt > 0 ? Math.min(1, sdt * 14) : 1;
+    this.gWalk += (walkT - this.gWalk) * gb;
+    this.gRun += (runT - this.gRun) * gb;
+    if (this.gWalk < 0.0005) this.gWalk = 0;
+    if (this.gRun < 0.0005) this.gRun = 0;
+    const wW = this.gWalk, wR = this.gRun, wSum = wW + wR;
+    const gait = wSum > 1 ? 1 : wSum;
+    const idleW = 1 - gait;
+    this.tPose.walkK = wW; this.tPose.runK = wR;
 
-    // Idle breathing lifts the chest only (torso below); the feet stay planted on the ground line.
-    const breath = Math.sin(time * 1.5);
-    // Walk: 1.9 steps a second. Run: 3.3 steps a second. The body height comes from the ground contact below.
-    const walkPh = time * 6.4, runPh = time * 10.4;
-    // Idle weight shift and walk hip sway.
-    this.body.position.x = gait > 0.01 ? Math.sin(walkPh) * 0.02 * walkK + Math.sin(runPh) * 0.014 * runK : Math.sin(time * 0.65) * 0.012;
-    this.body.rotation.z = gait > 0.01 ? 0 : Math.sin(time * 0.65) * 0.012;
-    this.torso.rotation.x = runK * 0.14 + walkK * 0.04;
-    this.torso.rotation.y = 0;
-    this.torso.rotation.z = gait > 0.01 ? Math.sin(time * 0.65 + 0.6) * 0.012 * (1 - gait) : Math.sin(time * 0.65 + 0.6) * 0.014;
-    this.torso.position.y = this.torsoBaseY + breath * 0.005 - (1 - Math.cos(time * 1.5)) * 0.0;
+    const rest = this.rest;
+    const dual = this.offhand !== null;
+    const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
+    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
+    const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
 
-    // Legs: walk = smaller stride with heel roll; run = high knee lift and a forward lean.
-    const lenL = Math.sin(walkPh) * 0.42 * walkK;
-    const legRrun = Math.sin(runPh) * 0.8 * runK;
-    const swingL = lenL + legRrun;
-    const swingR = -lenL - legRrun;
-    this.legL.rotation.x = swingL;
-    this.legR.rotation.x = swingR;
-    this.shinL.rotation.x = Math.max(0, -swingL) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
-    this.shinR.rotation.x = Math.max(0, -swingR) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
-    // Ground contact: the legs swing from the hip and the shins fold, so the body rides on the lower foot. Track the
-    // four sole corners of both boots through the leg, shin and body-roll transforms and set the body height so the
-    // lowest sole corner rests exactly on the ground line (y = 0 in root space) in idle, walk, run and attack; the
-    // other foot lifts naturally with the stride. No whole-body lift, so the feet never hover above the floor.
-    const brC = Math.cos(this.body.rotation.z), brS = Math.sin(this.body.rotation.z);
-    let soleMin = 9;
-    for (const leg of [[-1, swingL, this.shinL.rotation.x], [1, swingR, this.shinR.rotation.x]] as [number, number, number][]) {
-      const cs = Math.cos(leg[2]), ss = Math.sin(leg[2]), cl = Math.cos(leg[1]), sl = Math.sin(leg[1]);
-      for (const sz of SOLE_Z) {
-        const y1 = SOLE_Y * cs - sz * ss - 0.5;
-        const z1 = SOLE_Y * ss + sz * cs;
-        const y2 = 1.12 + y1 * cl - z1 * sl;
-        soleMin = Math.min(soleMin, leg[0] * 0.16 * brS + y2 * brC);
+    // Stride phase follows the real ground speed so the stance foot moves at the speed the body travels.
+    const speedIn = anim.speed !== undefined && anim.speed > 0.05 ? anim.speed : (runT > 0 ? GAIT_R.vNom : GAIT_W.vNom);
+    const speed = speedIn < 0.2 ? 0.2 : speedIn;
+    const Tw = Math.max(0.42, Math.min(1.10, GAIT_W.step / (GAIT_W.duty * speed)));
+    const Tr = Math.max(0.16, Math.min(0.60, GAIT_R.step / (GAIT_R.duty * speed)));
+    if (wSum > 0.001) {
+      this.gPhase += ((wW * (Math.PI * 2 / Tw) + wR * (Math.PI * 2 / Tr)) / wSum) * sdt;
+      if (this.gPhase >= Math.PI * 2) this.gPhase -= Math.PI * 2;
+    }
+
+    // ---- gait legs: IK targets on the foot path (stance foot slides back under the body at exactly ground speed)
+    let glLX = 0, glRX = 0, gsLX = 0, gsRX = 0, gaitLeanZ = 0;
+    if (wSum > 0.001) {
+      const rk = wR / wSum;
+      const step = GAIT_W.step + (GAIT_R.step - GAIT_W.step) * rk;
+      const duty = GAIT_W.duty + (GAIT_R.duty - GAIT_W.duty) * rk;
+      const lift = GAIT_W.lift + (GAIT_R.lift - GAIT_W.lift) * rk;
+      const phi = this.gPhase;
+      // Body height under the gait: walk dips at the double support and rises at the passing pose; run is lower with a
+      // stronger springy bounce at every passing pose (one boot stays planted, so the feet never hover).
+      const bodyYGuess = this.gaitBodyY(phi, rk);
+      const cyc = Math.PI * 2;
+      const fEnd = cyc * duty;
+      // The run leans the hips slightly ahead of the stride centre; the leg targets shift back by the same amount so
+      // the world foot path stays centred and planted while the thighs swing further behind the body.
+      gaitLeanZ = rk * 0.05;
+      const hs0 = step * 0.5 / ROOT_SZ - gaitLeanZ;
+      const hs1 = -step * 0.5 / ROOT_SZ - gaitLeanZ;
+      const fullStep = step / ROOT_SZ;
+      const midC = -gaitLeanZ;
+      for (let li = 0; li < 2; li++) {
+        let u = phi + (li === 0 ? 0 : Math.PI);
+        if (u >= cyc) u -= cyc;
+        if (u < fEnd) {
+          // Stance: the planted foot (under-ankle reference) travels from in front of the hip to behind it at the
+          // exact ground speed; the ground clamp below sets the lowest sole corner on the floor.
+          this.solveLeg(0, hs0 - (u / fEnd) * fullStep, -bodyYGuess);
+        } else {
+          // Swing: target the lowest sole corner directly so the boot clears the floor by clearance and joins the
+          // next stance pose exactly at heel strike. Heel/toe corner positions come from the boundary stance poses.
+          const pStart = li === 0 ? 0 : Math.PI;
+          this.solveLeg(0, hs0, -this.gaitBodyY(pStart, rk));
+          const cStart = this.ikA + this.ikB;
+          const zHeel1 = hs0 - HEEL_OFF * Math.cos(cStart);
+          this.solveLeg(0, hs1, -this.gaitBodyY(pStart + fEnd, rk));
+          const cEnd = this.ikA + this.ikB;
+          const zToe0 = hs1 + (cEnd > 0 ? TOE_OFF : -HEEL_OFF) * Math.cos(cEnd);
+          const w = (u - fEnd) / (cyc - fEnd);
+          const sw = Math.sin(Math.PI * w);
+          const clearance = lift * Math.pow(sw > 0 ? sw : 0, 0.7);
+          const cy = -bodyYGuess + clearance;
+          if (w < 0.5) {
+            const e = w * 2, es = e * e * (3 - 2 * e);
+            this.solveLeg(TOE_OFF, zToe0 + (midC + TOE_OFF - zToe0) * es, cy);
+          } else {
+            const e = (w - 0.5) * 2, es = e * e * (3 - 2 * e);
+            this.solveLeg(-HEEL_OFF, midC - HEEL_OFF + (zHeel1 - midC + HEEL_OFF) * es, cy);
+          }
+        }
+        if (li === 0) { glLX = this.ikA; gsLX = this.ikB; } else { glRX = this.ikA; gsRX = this.ikB; }
       }
     }
-    this.body.position.y = -soleMin;
 
-    // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side). A dual-wield class
-    // carries its left blade in the same ready pose as the right arm, mirrored, so both blades hang clear of the legs.
-    const dual = this.offhand !== null;
-    const rest = this.rest;
-    const restX = rest.ax, restZ = rest.az, restFore = rest.fx;
-    // Weapon arm swing per gait: the elbow folds as the arm swings back so the blade keeps its idle angle and the tip
-    // stays above the ground through the whole stride.
-    const gW = Math.sin(walkPh) * walkK, gR = Math.sin(runPh) * runK;
-    const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
-    // A sword held upright runs with the forearm, so damp its gait swing: the hand moves a little with the stride
-    // while the upright blade stays clear of the shoulder, hip and legs.
-    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
-    const swingComp = this.ranged ? 0 : -(gW * 0.24 + gR * 0.30) * swordGait;
-    let rx = restX - (gW * 0.26 + gR * 0.34 + runK * 0.15) * swordGait;
-    let rz = restZ;
-    let fx = restFore - runK * 0.35 - swingComp - walkK * 0.08;
-    let sy = 0;
-    // The off-hand sunblade's wide swept guard needs a little more outward angle on the left so its wing clears the chest.
-    const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
-    this.armL.rotation.x = dual ? rx : 0.02 + gW * 0.14 + gR * 0.2;
-    this.armL.rotation.z = dual ? -(restZ + leftOut) : -0.1;
-    this.foreL.rotation.x = dual ? fx : -0.16 + walkK * 0.08;
+    // ---- idle: slow weight shift leg to leg (hips slide, ankles counter so both boots stay flat and planted)
+    const sway = Math.sin(time * 0.65);
+    const breath = Math.sin(time * 1.5);
+    const idleX = sway * 0.018 * idleW;
+    let legLX = glLX * gait, legRX = glRX * gait, shinLX = gsLX * gait, shinRX = gsRX * gait;
+    let legLZ = 0, legRZ = 0, shinLZ = 0, shinRZ = 0;
+    if (idleW > 0.001) {
+      const zt = Math.asin(Math.max(-0.3, Math.min(0.3, -idleX / 0.5)));
+      legLZ = zt; shinLZ = -zt; legRZ = zt; shinRZ = -zt;
+    }
+    // Idle toe bounce every 4.6 s: heels lift a touch while the toe corners stay planted.
+    if (idleW > 0.001) {
+      const bm = time - Math.floor(time / 4.6) * 4.6;
+      const be = smooth01((bm - 0.55) / 0.18) * (1 - smooth01((bm - 1.05) / 0.22)) * idleW;
+      if (be > 0.0001) {
+        this.solveLeg(TOE_OFF, TOE_OFF, -0.026 * be);
+        const bk = be < 0.1667 ? be * 6 : 1;
+        const a = this.ikA * bk, b = this.ikB * bk;
+        legLX += a; shinLX += b; legRX += a; shinRX += b;
+      }
+    }
+
+    // ---- pose scalars (base idle + gait arms, then the active clip on top; all clips start and end on the base pose)
+    let bodyX = idleX, bodyZ = 0, dodgeTheta = 0, dodgeRoll = false, jumping = false, jumpAir = 0;
+    let clipPitch = 0, clipYaw = 0, clipRoll = 0, hitHeadX = 0, headTurn = 0;
+    let stance = 0;
+    let rx = rest.ax, rz = rest.az, fx = rest.fx;
+    let lax = 0.02, laz = -0.1, lfx = -0.16;
+
+    // Arms swing free opposite the legs (left arm back when the left leg is forward); the weapon arm is damped when
+    // the blade is carried upright so the blade stays clear of the hip and floor.
+    const swingPhase = Math.cos(this.gPhase);
+    const armSwing = swingPhase * (wW * 0.24 + wR * 0.46);
+    rx += -armSwing * swordGait - wR * 0.15 * swordGait;
+    fx += -wR * 0.35 - wW * 0.08 + Math.min(0, -armSwing * swordGait) * 0.9;
+    lax += armSwing + wR * 0.06 + Math.sin(time * 0.65 + 0.4) * 0.03 * idleW;
+    laz += -wR * 0.1;
+    lfx += -(wW * 0.2 + wR * 0.62) * Math.max(0, -swingPhase) + Math.sin(time * 1.5 + 0.5) * 0.02 * idleW;
+    rx += Math.sin(time * 0.65 + 1.1) * 0.02 * idleW;
 
     if (anim.attack >= 0) {
       const p = anim.attack;
       if (bladeMelee) {
-        // Sword hold: the blade runs with the forearm, so the swing lifts the elbow and folds the forearm to carry the
-        // upright blade forward through a clear arc in front of the hip, then returns to rest.
-        const sm = (k: number): number => k * k * (3 - 2 * k);
-        const wx = -0.60, wz = restZ + 0.22, wf = 0.70;
-        const sx = -1.25, sz = restZ + 0.46, sf = 2.00;
-        if (p < 0.30) { const e = sm(p / 0.30); rx = restX + (wx - restX) * e; rz = restZ + (wz - restZ) * e; fx = restFore + (wf - restFore) * e; }
-        else if (p < 0.62) { const e = sm((p - 0.30) / 0.32); rx = wx + (sx - wx) * e; rz = wz + (sz - wz) * e; fx = wf + (sf - wf) * e; }
-        else { const e = sm((p - 0.62) / 0.38); rx = sx + (restX - sx) * e; rz = sz + (restZ - sz) * e; fx = sf + (restFore - sf) * e; }
-        sy = Math.sin(p * Math.PI) * 0.22 * (p < 0.62 ? -1 : 1);
+        // Greatsword / blade: wind-up lifts the blade, a fast snap swings it through the target, follow-through ends
+        // in a small settle; the hips and shoulders lead and the body steps into the blow.
+        rx += key(ATK_T, ATK_BL_RX, p);
+        rz += key(ATK_T, ATK_BL_RZ, p);
+        fx += key(ATK_T, ATK_BL_FX, p);
+        lax += key(ATK_T, ATK_BL_LA, p);
+        lfx += key(ATK_T, ATK_BL_LF, p);
+        if (p < 0.26) {
+          const e = smooth01(p / 0.26);
+          clipYaw += 0.42 * e; clipPitch -= 0.10 * e; bodyZ -= 0.035 * e; stance = 0.55 * e;
+        } else if (p < 0.46) {
+          const e = smooth01((p - 0.26) / 0.20);
+          clipYaw += 0.42 - 1.0 * e; clipPitch += -0.10 + 0.36 * e; bodyZ += -0.035 + 0.145 * e; stance = 0.55 + 0.45 * e;
+        } else if (p < 0.66) {
+          const e = smooth01((p - 0.46) / 0.20);
+          clipYaw += -0.58 - 0.08 * e; clipPitch += 0.26 - 0.06 * e; bodyZ += 0.11 - 0.02 * e; stance = 1;
+        } else if (p < 0.80) {
+          const e = smooth01((p - 0.66) / 0.14);
+          clipYaw += -0.66 + 0.32 * e; clipPitch += 0.20 - 0.10 * e; bodyZ += 0.09 - 0.04 * e; stance = 1 - 0.15 * e;
+        } else {
+          const q = 1 - smooth01((p - 0.80) / 0.20);
+          clipYaw += -0.34 * q; clipPitch += 0.10 * q; bodyZ += 0.05 * q; stance = 0.85 * q;
+        }
       } else if (!this.ranged) {
-        // Melee chop: the arm lifts back and overhead while the elbow folds, then swings down to the guard in front
-        // with the elbow opening out. The arc ends at the guard (not behind the hip), so the blade clears the floor,
-        // and the arm stays out to the weapon side so the blade never crosses the torso or the legs.
-        const sm = (k: number): number => k * k * (3 - 2 * k);
-        // Guard at the end of the strike: arm forward, elbow folded, so rx + fx keeps the blade at its idle pitch.
-        const gx = -0.2, gf = -0.82;
-        if (p < 0.32) { const e = sm(p / 0.32); rx = restX + (-2.35 - restX) * e; rz = restZ + 0.22 * e; fx = restFore + (-1.0 - restFore) * e; }
-        else if (p < 0.62) { const e = sm((p - 0.32) / 0.3); rx = -2.35 + (gx + 2.35) * e; rz = restZ + 0.22 - 0.22 * e; fx = -1.0 + (gf + 1.0) * e; }
-        else { const e = sm((p - 0.62) / 0.38); rx = gx + (restX - gx) * e; rz = restZ; fx = gf + (restFore - gf) * e; }
-        sy = Math.sin(p * Math.PI) * 0.45 * (p < 0.62 ? -1 : 1);
+        // Melee chop: the arm lifts back and overhead, then swings down to the guard in front. Chained envelopes all
+        // return to zero at the end of the clip.
+        const e1 = smooth01(p / 0.28), e2 = smooth01((p - 0.28) / 0.24), e3 = smooth01((p - 0.52) / 0.2), e4 = smooth01((p - 0.72) / 0.28);
+        const gx = -0.2 - rest.ax, gf = -0.82 - rest.fx;
+        rz += 0.22 * e1 - 0.22 * e2;
+        rx += -2.15 * e1 + (gx + 2.15) * e2 + (-0.1 * gx) * e3 + (-0.9 * gx) * e4;
+        fx += (-1.0 - rest.fx) * e1 + (gf + 1.0 + rest.fx) * e2 + (-0.1 * gf) * e3 + (-0.9 * gf) * e4;
+        lax += -0.35 * e1 + 0.15 * e2;
+        clipYaw += 0.30 * e1 - 0.75 * e2 - 0.10 * e3 + 0.55 * e4;
+        clipPitch += -0.08 * e1 + 0.34 * e2 + 0.02 * e3 - 0.28 * e4;
+        bodyZ += -0.03 * e1 + 0.13 * e2 - 0.02 * e3 - 0.08 * e4;
+        stance = Math.min(1, 0.6 * e1 + 0.4 * e2) * (1 - e4);
       } else {
-        rx = -1.15 + Math.sin(p * Math.PI) * 0.35;
-        rz = -0.1;
-        sy = Math.sin(p * Math.PI) * 0.25;
-        fx = restFore - Math.sin(p * Math.PI) * 0.35;
+        // Ranged attack: the weapon arm lifts and snaps forward; the body twists through the shot.
+        const e1 = smooth01(p / 0.22), e4 = smooth01((p - 0.76) / 0.24);
+        const env = e1 * (1 - e4);
+        const sp = Math.sin(Math.PI * p);
+        rx = rest.ax + (-1.15 - rest.ax + 0.3 * sp) * env;
+        rz = rest.az + (-0.1 - rest.az) * env;
+        fx = rest.fx - 0.35 * sp * env;
+        lax = 0.02 - 0.45 * env; lfx = -0.16 - 0.5 * sp * env;
+        const a2 = smooth01((p - 0.22) / 0.22), a3 = smooth01((p - 0.6) / 0.2), a4 = smooth01((p - 0.8) / 0.2);
+        clipYaw += 0.18 * e1 - 0.5 * a2 - 0.05 * a3 + 0.37 * a4;
+        clipPitch += -0.06 * e1 + 0.22 * a2 - 0.02 * a3 - 0.14 * a4;
+        bodyZ += -0.02 * e1 + 0.075 * a2 + 0.005 * a3 - 0.06 * a4;
+        stance = Math.min(1, 0.5 * e1 + 0.5 * a2) * (1 - a4);
       }
     } else if (anim.cast >= 0) {
       const p = anim.cast;
-      const sp = Math.sin(p * Math.PI);
       if (bladeMelee) {
-        // Sword cast: raise the elbow and keep the blade upright and out to the weapon side, clear of the head and cape.
-        rx = restX + (-1.8 - restX) * sp;
-        rz = restZ + 0.28 * sp;
-        fx = restFore + (2.0 - restFore) * sp;
-        this.armL.rotation.x = -0.45 - sp * 0.6;
+        rx += key(CAST_T, CAST_BL_RX, p);
+        rz += key(CAST_T, CAST_BL_RZ, p);
+        fx += key(CAST_T, CAST_BL_FX, p);
       } else {
-        // Cast: the weapon arm lifts the weapon overhead. Ranged arms sweep inward across the body; staff arms lift
-        // out to the weapon side so the weapon stands beside the head, not through it.
-        rx = -1.3 - sp * 0.95;
-        rz = this.ranged ? -0.3 - sp * 0.25 : restZ + 0.1 + sp * 0.15;
-        this.armL.rotation.x = -0.45 - sp * 0.6;
-        fx = this.ranged ? -0.2 : restFore - sp * 0.35;
+        rx += key(CAST_T, CAST_R_RX, p);
+        rz += key(CAST_T, CAST_R_RZ, p);
+        fx += key(CAST_T, CAST_R_FX, p);
       }
+      lax += key(CAST_T, CAST_LA, p);
+      laz += key(CAST_T, CAST_LZ, p);
+      lfx += key(CAST_T, CAST_LF, p);
+      clipYaw += key(CAST_T, CAST_YAW, p);
+      clipPitch += key(CAST_T, CAST_PITCH, p);
+      bodyZ += key(CAST_T, CAST_BZ, p);
+      stance = key(CAST_T, CAST_STANCE, p);
     }
-    this.foreR.rotation.x = fx;
-    // Twin blades swing together: the left arm mirrors the right arm through the melee slash.
-    if (dual && anim.attack >= 0 && !this.ranged) {
-      this.armL.rotation.x = rx; this.armL.rotation.z = -(rz + leftOut);
-      this.foreL.rotation.x = fx;
-    }
-    this.armR.rotation.x = rx;
-    this.armR.rotation.z = rz;
-    this.torso.rotation.y = sy;
-    this.cape.rotation.x = 0.08 + walkK * 0.1 + runK * 0.3 + Math.sin(time * 3.2) * 0.04;
-    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + runK * Math.sin(runPh) * 0.06;
 
-    // Cape cloth wave over the baked folds.
+    // Hit reaction: a short flinch back and recover (adds on top of idle or gait; zero at both ends).
+    if (anim.hit !== undefined && anim.hit >= 0) {
+      const p = anim.hit;
+      const k = p < 0.22 ? smooth01(p / 0.22) : 1 - smooth01((p - 0.22) / 0.78);
+      clipPitch -= 0.34 * k; clipYaw += 0.15 * k; clipRoll += 0.04 * k; bodyZ -= 0.085 * k;
+      rx += 0.22 * k; rz += 0.16 * k; fx -= 0.25 * k;
+      lax += 0.26 * k; laz -= 0.22 * k; lfx -= 0.35 * k;
+      hitHeadX -= 0.2 * k; headTurn += 0.12 * k;
+      if (0.9 * k > stance) stance = 0.9 * k;
+    }
+
+    // Dodge: a compact tucked forward roll plus a landing squash and settle. The roll pivots about the body centre.
+    if (anim.dodge !== undefined && anim.dodge >= 0) {
+      const p = anim.dodge;
+      const rollP = p < 1 ? Math.min(1, p / 0.75) : 1;
+      const theta = Math.PI * 2 * smooth01(rollP);
+      const tuck = Math.sin(Math.PI * rollP);
+      const sq = p > 0.75 ? Math.sin(Math.PI * Math.min(1, (p - 0.75) / 0.25)) : 0;
+      dodgeTheta = theta; dodgeRoll = p > 0 && rollP < 1;
+      clipPitch += 0.76 * tuck; hitHeadX += 0.45 * tuck;
+      rx += -0.95 * tuck; rz += 0.25 * tuck; fx += -1.35 * tuck;
+      lax += -0.95 * tuck; laz += 0.25 * tuck; lfx += -1.35 * tuck;
+      legLX = -1.05 * tuck - 0.36 * sq; legRX = -1.05 * tuck - 0.36 * sq;
+      shinLX = 1.85 * tuck + 0.72 * sq; shinRX = 1.85 * tuck + 0.72 * sq;
+      legLZ = 0; legRZ = 0; shinLZ = 0; shinRZ = 0;
+      bodyX = 0; bodyZ = -0.72 * Math.sin(theta); stance = 0;
+    }
+
+    // Jump / fall: crouch, push off, tuck the legs at the apex then reach for the floor, land with a squash and settle.
+    if (anim.jump !== undefined && anim.jump >= 0) {
+      const p = anim.jump;
+      let crouch = 0, air = 0, tuck = 0, land = 0;
+      if (p < 0.16) crouch = smooth01(p / 0.14);
+      else if (p < 0.28) crouch = 1 - smooth01((p - 0.16) / 0.1);
+      else if (p < 0.72) { const w = (p - 0.28) / 0.44; air = Math.sin(Math.PI * w); tuck = air; }
+      else land = Math.sin(Math.PI * Math.min(1, (p - 0.72) / 0.28));
+      jumping = p >= 0.28 && p < 0.72;
+      jumpAir = 0.95 * air;
+      const bend = crouch * 0.55 + tuck * 1.15 + land * 0.62;
+      const fold = crouch * 1.1 + tuck * 1.95 + land * 1.24;
+      legLX = legRX = -bend; shinLX = shinRX = fold;
+      legLZ = legRZ = shinLZ = shinRZ = 0;
+      clipPitch += 0.16 * crouch + 0.1 * air + 0.26 * land;
+      rx += -0.55 * crouch - 0.75 * air; rz += 0.12 * air; fx += -0.25 * crouch - 0.35 * air;
+      lax += -0.55 * crouch - 0.9 * air; laz += -0.15 * air; lfx += -0.25 * crouch - 0.5 * air;
+      bodyX = 0; bodyZ = 0; stance = 0;
+    }
+
+    // ---- body transform and planted stance for attack / cast / hit (feet stay on their floor spots, weight shifts)
+    const totalZ = bodyZ + gaitLeanZ;
+    this.body.position.x = bodyX;
+    this.body.position.z = totalZ;
+    this.body.rotation.z = 0;
+    this.body.rotation.x = dodgeTheta;
+    if (stance > 0.001 && !dodgeRoll && !jumping) {
+      const fz = 0.1, ty = 0.04;
+      this.solveLeg(0, fz - totalZ, ty);
+      const aL = this.ikA, bL = this.ikB;
+      this.solveLeg(0, -fz - totalZ, ty);
+      const aR = this.ikA, bR = this.ikB;
+      legLX += (aL - legLX) * stance; shinLX += (bL - shinLX) * stance;
+      legRX += (aR - legRX) * stance; shinRX += (bR - shinRX) * stance;
+      const zk = 1 - stance;
+      legLZ *= zk; legRZ *= zk; shinLZ *= zk; shinRZ *= zk;
+    }
+    this.legL.rotation.x = legLX; this.legR.rotation.x = legRX;
+    this.shinL.rotation.x = shinLX; this.shinR.rotation.x = shinRX;
+    this.legL.rotation.z = legLZ; this.legR.rotation.z = legRZ;
+    this.shinL.rotation.z = shinLZ; this.shinR.rotation.z = shinRZ;
+
+    // Ground contact: set the body height so the lowest sole corner rests exactly on the ground line. While the
+    // dodge roll is in the air the body rides its pivot instead; while jumping the air lift is added on top.
+    if (!dodgeRoll) {
+      const yL = this.soleMinY(legLX, shinLX), yR = this.soleMinY(legRX, shinRX);
+      this.body.position.y = -(yL < yR ? yL : yR);
+      if (jumping) this.body.position.y += jumpAir;
+    } else {
+      this.body.position.y = 0.72 * (1 - Math.cos(dodgeTheta));
+    }
+
+    // ---- torso, shoulders and head
+    this.torso.position.y = this.torsoBaseY + breath * 0.005 - 0.01 * wR;
+    this.torso.rotation.x = wR * 0.14 + wW * 0.045 + clipPitch;
+    this.torso.rotation.y = (wW * 0.1 + wR * 0.17) * Math.sin(this.gPhase) * (1 - stance) + clipYaw;
+    this.torso.rotation.z = Math.sin(time * 0.65 + 0.6) * 0.014 * idleW + Math.sin(this.gPhase) * (0.025 * wW + 0.045 * wR) + clipRoll;
+
+    // ---- arms
+    this.armR.rotation.x = rx; this.armR.rotation.z = rz; this.foreR.rotation.x = fx;
+    this.armL.rotation.x = dual ? rx : lax;
+    this.armL.rotation.z = dual ? -(rz + leftOut) : laz;
+    this.foreL.rotation.x = dual ? fx : lfx;
+
+    // ---- secondary motion: cape, tabard and hair trail the body through critically damped springs (cheap scalars)
+    const airK = jumpAir / 0.95;
+    const capeTX = 0.08 + wW * 0.1 + wR * 0.3 + 0.22 * airK - bodyZ * 0.6 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
+    this.capeSVX += ((capeTX - this.capeSX) * 70 - this.capeSVX * 11) * sdt;
+    this.capeSX += this.capeSVX * sdt;
+    this.cape.rotation.x = this.capeSX;
+    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wW * Math.sin(this.gPhase - 0.8) * 0.03;
+    // Cape cloth wave over the baked folds. Normals are rebuilt in place with finite differences on the grid so
+    // nothing is allocated and only the cape vertex count is touched (no computeVertexNormals temporaries).
     if (this.capeMesh && this.capeBase) {
-      const pos = this.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
+      const geo = this.capeMesh.geometry;
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const nrm = geo.attributes.normal as THREE.BufferAttribute;
       const base = this.capeBase;
+      const pa = pos.array as Float32Array;
+      const na = nrm.array as Float32Array;
+      const gw = this.capeGW, gh = this.capeGH;
+      const cols = gw + 1;
+      const wt = 2.1 + wR * 3.2;
+      const bias = wR * 0.09 + wW * 0.04;
       for (let i = 0; i < pos.count; i++) {
         const x = base[i * 3], y = base[i * 3 + 1];
         const k = Math.max(0, Math.min(1, -y / 1.18));
-        const w = Math.sin(time * (2.1 + runK * 3.2) + y * 4.4 + x * 3.1) * 0.036 + Math.sin(time * 3.7 + x * 6.0 + y * 2.0) * 0.014;
-        pos.setZ(i, base[i * 3 + 2] - (w + runK * 0.09 + walkK * 0.04) * k * k);
+        const w = Math.sin(time * wt + y * 4.4 + x * 3.1) * 0.036 + Math.sin(time * 3.7 + x * 6.0 + y * 2.0) * 0.014;
+        pa[i * 3 + 2] = base[i * 3 + 2] - (w + bias) * k * k;
+      }
+      for (let r = 0; r <= gh; r++) {
+        const r0 = (r > 0 ? r - 1 : 0) * cols, r1 = (r < gh ? r + 1 : gh) * cols, rr = r * cols;
+        for (let c = 0; c <= gw; c++) {
+          const c0 = c > 0 ? c - 1 : 0, c1 = c < gw ? c + 1 : gw;
+          const iA = r0 + c, iB = r1 + c, iC = rr + c0, iD = rr + c1;
+          const tyx = pa[iB * 3] - pa[iA * 3], tyy = pa[iB * 3 + 1] - pa[iA * 3 + 1], tyz = pa[iB * 3 + 2] - pa[iA * 3 + 2];
+          const txx = pa[iD * 3] - pa[iC * 3], txy = pa[iD * 3 + 1] - pa[iC * 3 + 1], txz = pa[iD * 3 + 2] - pa[iC * 3 + 2];
+          let nx = tyy * txz - tyz * txy, ny = tyz * txx - tyx * txz, nz = tyx * txy - tyy * txx;
+          const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+          nx /= nl; ny /= nl; nz /= nl;
+          const i = rr + c;
+          na[i * 3] = nx; na[i * 3 + 1] = ny; na[i * 3 + 2] = nz;
+        }
       }
       pos.needsUpdate = true;
-      this.capeMesh.geometry.computeVertexNormals();
+      nrm.needsUpdate = true;
     }
-    // Tabard sway.
-    this.tabard.rotation.x = 0.05 + walkK * 0.08 + runK * 0.22 + Math.sin(time * 2.6) * 0.035;
-    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + runK * Math.sin(runPh) * 0.04;
-    // Hair sway: crown and back locks move with the wind and the gait, the front wisps barely move.
+    const tabTX = 0.05 + wW * 0.08 + wR * 0.22 - bodyZ * 0.5;
+    this.tabSVX += ((tabTX - this.tabSX) * 85 - this.tabSVX * 12) * sdt;
+    this.tabSX += this.tabSVX * sdt;
+    this.tabard.rotation.x = this.tabSX;
+    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + wR * Math.sin(this.gPhase - 1.0) * 0.05;
     const wind = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 2.7 + 0.6) * 0.012;
-    this.hairBack.rotation.x = wind + walkK * 0.03 + runK * 0.09;
-    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + runK * Math.sin(runPh) * 0.03 + this.body.rotation.z * 0.6;
+    const hairTX = wind + wW * 0.03 + wR * 0.09 + 0.15 * airK - bodyZ * 0.4;
+    this.hairSVX += ((hairTX - this.hairSX) * 110 - this.hairSVX * 13) * sdt;
+    this.hairSX += this.hairSVX * sdt;
+    this.hairBack.rotation.x = this.hairSX;
+    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + wR * Math.sin(this.gPhase - 1.2) * 0.035 + this.torso.rotation.z * 0.5;
     this.hairFront.rotation.z = Math.sin(time * 0.8) * 0.008;
-    this.hairFront.rotation.x = wind * 0.35;
+    this.hairFront.rotation.x = this.hairSX * 0.35;
 
     // Gems: emissive pulse above the bloom threshold, plus the small additive glow sprites.
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
     this.mats.gem.emissiveIntensity = this.gemBase * (0.82 + 0.36 * pulse);
-    for (const sp of this.gemGlow) (sp.material as THREE.SpriteMaterial).opacity = 0.24 + 0.30 * pulse;
+    for (let i = 0; i < this.gemGlow.length; i++) (this.gemGlow[i].material as THREE.SpriteMaterial).opacity = 0.24 + 0.3 * pulse;
 
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;
@@ -2566,10 +2864,10 @@ export class HeroRig {
     this.lidMesh.position.y = LID_PIVOT_Y * (1 - bcs) + LID_PIVOT_Z * bsn;
     this.lidMesh.position.z = LID_PIVOT_Z * (1 - bcs) - LID_PIVOT_Y * bsn;
     iu.uLid.value = amt * 0.75;
-    // Idle head sway: a slow, small turn and nod so the hero never looks frozen; the neck pivot sits at the head group.
-    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014;
-    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016;
-    this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009;
+    // Head: slow idle turn and nod, plus small clip offsets (chin tuck in the roll, flinch on a hit, look into a swing).
+    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014 + headTurn + clipYaw * 0.25;
+    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016 + hitHeadX - clipPitch * 0.25;
+    this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009 - clipRoll * 0.5;
     // Brow micro-motion: a faint rest lift and settle, in step with the slow sway.
     if (this.browMesh) {
       const bm = Math.sin(time * 0.47 + 0.6) * 0.00055 + Math.sin(time * 1.13) * 0.00018;
