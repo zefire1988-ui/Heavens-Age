@@ -26,6 +26,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { HeroRig, handFrameFor } from '../src/entities/rig';
+import { FACE } from '../src/core/heroTex';
 import { CLASS_LOOKS, ADVENTURER_LOOK, classLookFor, cardBackground, lookById } from '../src/entities/classLook';
 import { JOB_LINES } from '../shared/constants';
 
@@ -103,8 +104,8 @@ test('every class builds on the shared body rig with its own look and weapon, an
       let halos = 0; rig.root.traverse((o: any) => { if (/halo/i.test(o.name || '')) halos++; });
       assert.equal(halos, 0, `${look.id}: no halo object`);
       assert.equal((rig as any).halo, undefined, `${look.id}: no halo handle`);
-      assert.ok(rig.stats.triangles < 28000, `${look.id}: low triangle budget (${rig.stats.triangles})`);
-      assert.ok(rig.stats.meshDraws <= 46, `${look.id}: low draw budget (${rig.stats.meshDraws})`);
+      assert.ok(rig.stats.triangles <= 27000, `${look.id}: low triangle budget (${rig.stats.triangles})`);
+      assert.ok(rig.stats.meshDraws <= 43, `${look.id}: low draw budget (${rig.stats.meshDraws})`);
       tris.push(rig.stats.triangles);
       // Weapon shapes differ: the rounded triangle count of the low rig separates the 15 weapon builds.
       weapons.add(rig.stats.triangles);
@@ -114,8 +115,8 @@ test('every class builds on the shared body rig with its own look and weapon, an
   // High detail stays inside the hero budget too.
   const high = new HeroRig('elemental_keeper', 1, null, { detail: 'high' });
   try {
-    assert.ok(high.stats.triangles < 60000, `high triangle budget (${high.stats.triangles})`);
-    assert.ok(high.stats.meshDraws <= 48, `high draw budget (${high.stats.meshDraws})`);
+    assert.ok(high.stats.triangles <= 56000, `high triangle budget (${high.stats.triangles})`);
+    assert.ok(high.stats.meshDraws <= 45, `high draw budget (${high.stats.meshDraws})`);
   } finally { high.dispose(); }
 });
 
@@ -168,4 +169,226 @@ test('the gallery page shows all 15 classes as cards with colour background, nam
   assert.ok(/bootTarget\(window\.location\.search\)/.test(main) && /ClassGalleryPage/.test(main) && /function bootTarget\(search: string\)/.test(readFileSync(new URL('../src/core/bootRoutes.ts', import.meta.url), 'utf8')), '?classes=1 route');
   assert.ok(/\.cls-grid \{ display: grid; grid-template-columns: 1fr;/.test(css), 'single column on a phone');
   assert.ok(/@media \(min-width: 1100px\) \{ \.cls-grid \{ grid-template-columns: repeat\(5/.test(css), 'five-column grid on PC');
+});
+
+test('adventurer skater light-armor look: taller hero, teal hooded jacket, separate gold light armor, beanie and sneakers, inside budget', () => {
+  for (const detail of ['high', 'low'] as const) {
+    const rig = new HeroRig(null, 0, null, { detail });
+    try {
+      assert.equal(rig.look.id, 'adventurer', 'starter look is the adventurer');
+      assert.equal(rig.weaponKind, 'vow', 'adventurer keeps the ring-guard greatsword');
+      assert.equal(rig.look.pauldron, 'none', 'no house plate pauldrons on the skater look');
+      assert.equal(rig.look.mantle, 'none', 'no fur or half mantle on the skater look');
+      assert.equal(rig.look.cape, 'none', 'no cloak on the skater look');
+      assert.equal(rig.look.head, 'none', 'no circlet: the beanie is built by the skater kit');
+      assert.equal((rig as any).capeMesh, null, 'no cape mesh');
+      // Slightly taller than the base hero: the rig is scaled up about the soles (5.5% taller, 3.5% wider).
+      assert.ok(Math.abs(rig.root.scale.y - 1.055) < 1e-6 && Math.abs(rig.root.scale.x - 1.035) < 1e-6, `root scale ${rig.root.scale.toArray().join(', ')}`);
+      rig.update(1 / 60, 0.5, { state: 'idle', move: 0, attack: -1, cast: -1 });
+      rig.root.updateMatrixWorld(true);
+      let top = -9; const v = new THREE.Vector3();
+      rig.root.traverse((o: any) => {
+        if (!o.isMesh || !o.geometry || !o.geometry.attributes.position || o === rig.contactShadow) return;
+        const p = o.geometry.attributes.position;
+        for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (v.y > top) top = v.y; }
+      });
+      assert.ok(top > 2.3, `taller hero stands over 2.3 m with the beanie (top ${top.toFixed(3)})`);
+      // Soft clothes first: one cloth jacket on the torso with a flat gold emblem and gem; plain cloth sleeves with a
+      // slim gold cuff ring and no shoulder plates; loose cloth jogger thighs and shins with no armor at all (just a
+      // soft doubled-cloth knee patch); the chunky sneaker carries the cream midsole and gold laces.
+      // Direct child meshes only: each body part's merged bins, without the child groups (head, arms, weapon).
+      const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
+      const tm = matsIn(rig.torso), am = matsIn(rig.armR), fm = matsIn(rig.foreR), lm = matsIn(rig.legR), sm = matsIn(rig.shinR);
+      for (const [name, set] of [['torso', tm], ['forearm', fm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.armor), `${detail}: ${name} carries small flat armor trim`);
+      }
+      assert.ok(!am.has(rig.mats.armor), `${detail}: plain cloth upper sleeve carries no armor plate`);
+      assert.ok(!lm.has(rig.mats.armor), `${detail}: loose cloth jogger thigh carries no armor`);
+      assert.ok(!sm.has(rig.mats.armor), `${detail}: sneakers and shin carry no metal`);
+      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.cloth), `${detail}: ${name} carries the teal cloth`);
+      }
+      // Joggers use the darker, cooler trouser shade; the sneakers are matte rubber (cream soles, coloured upper).
+      assert.ok(lm.has(rig.mats.pants), `${detail}: jogger trousers use the darker pants material`);
+      assert.ok(sm.has(rig.mats.pants), `${detail}: jogger shin uses the darker pants material`);
+      assert.ok(sm.has(rig.mats.matte), `${detail}: sneaker rubber parts are matte`);
+      assert.ok(rig.mats.pants.color.getHSL({ h: 0, s: 0, l: 0 }).l < rig.mats.cloth.color.getHSL({ h: 0, s: 0, l: 0 }).l, `${detail}: trousers are darker than the jacket`);
+      assert.ok(tm.has(rig.mats.gem), `${detail}: chest gem on the chest plate`);
+      // Beanie: a teal cloth cap with a cream cuff sits on the head above the brow.
+      const hm = matsIn(rig.head);
+      assert.ok(hm.has(rig.mats.cloth), `${detail}: beanie knit cap on the head`);
+      if (detail === 'high') assert.ok(hm.has(rig.mats.matte), `${detail}: cream beanie cuff trim on the head`);
+      // Clothes over plate: the torso has no fur mantle and no leather belt / tasset band (the old full plate kit).
+      assert.ok(!tm.has(rig.mats.fur) && !tm.has(rig.mats.leather), `${detail}: no fur mantle or leather plate belt on the skater jacket`);
+      const torsoMats = [...tm].length;
+      assert.ok(torsoMats <= 5, `${detail}: torso uses ${torsoMats} materials (cloth, plate, gem, skin, cape-free)`);
+      // Budget: the high skater hero stays inside the hero limits.
+      if (detail === 'high') {
+        assert.ok(rig.stats.triangles <= 56000, `high adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 45, `high adventurer uses ${rig.stats.meshDraws} draws`);
+      } else {
+        assert.ok(rig.stats.triangles <= 27000, `low adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 43, `low adventurer uses ${rig.stats.meshDraws} draws`);
+      }
+    } finally { rig.dispose(); }
+  }
+});
+
+test('every class wears the streetwear-as-armor kit: same tall skater body, clothes carry the armor, own palette, tier layers', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  for (const look of CLASS_LOOKS) {
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      // Same taller starter-hero proportions on every look.
+      assert.ok(Math.abs(rig.root.scale.y - 1.055) < 1e-6 && Math.abs(rig.root.scale.x - 1.035) < 1e-6, `${look.id}: taller rig`);
+      // Cloth first: every look has a cloth jacket on the torso, cloth sleeves and loose cloth joggers, with armor
+      // only as small flat details (emblem + gem, slim shoulder/cuff trim, one slim knee patch, sneakers).
+      const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
+      for (const [name, part] of [['torso', rig.torso], ['arm', rig.armR], ['fore', rig.foreR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.cloth), `${look.id}: ${name} carries cloth`);
+      }
+      for (const [name, part] of [['torso', rig.torso], ['fore', rig.foreR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.armor), `${look.id}: ${name} carries small armor accents`);
+      }
+      assert.ok(!matsIn(rig.armR).has(rig.mats.armor), `${look.id}: plain cloth upper sleeve carries no armor plate`);
+      // Loose joggers are the darker trouser shade and the sneakers are matte rubber; the thigh carries no armor at all.
+      for (const [name, part] of [['thigh', rig.legR], ['shin', rig.shinR]] as [string, any][]) {
+        assert.ok(matsIn(part).has(rig.mats.pants), `${look.id}: ${name} carries darker cloth joggers`);
+      }
+      assert.ok(matsIn(rig.shinR).has(rig.mats.matte), `${look.id}: sneakers are matte rubber`);
+      assert.ok(!matsIn(rig.shinR).has(rig.mats.armor), `${look.id}: no metal on the shin or sneaker`);
+      assert.ok(!matsIn(rig.legR).has(rig.mats.armor), `${look.id}: no armor mesh on the loose jogger thigh`);
+      assert.ok(matsIn(rig.torso).has(rig.mats.gem), `${look.id}: chest gem`);
+      // No fur mantle and no leather belt on the streetwear (leather is only the weapon grip on medium/high); the one
+      // fur piece left is the Beastmaster's low fur bomber collar.
+      if (look.id === 'beastmaster') assert.ok(matsIn(rig.torso).has(rig.mats.fur), 'beastmaster: fur bomber collar');
+      else assert.ok(!matsIn(rig.torso).has(rig.mats.fur), `${look.id}: no fur mantle on the torso`);
+      // Spiky hair (or a raised hood that hides it) and no bulky plate pauldrons: the arm bin holds one armor mesh only.
+      if (look.head !== 'hood' && look.mantle !== 'hood') assert.ok(rig.hairCardCount >= 8, `${look.id}: spiky hair tufts (${rig.hairCardCount})`);
+      // Tier layers: tier 1+ has a cloth capelet, tall collar or hood; tier 2 adds a cape or long coat, antlers or crown.
+      if (look.tier >= 1) assert.ok(look.mantle !== 'none' || look.head !== 'none' || look.cape !== 'none', `${look.id}: tier 1+ layer`);
+      // Weapons gripped: every fist holds its weapon (the grip tests cover the alignment).
+      rig.update(1 / 60, 0.5, IDLE);
+      assert.equal(rig.weapon.parent, rig.sockets.handR, `${look.id}: weapon in the right fist`);
+      const dual = look.weapon === 'twin' || look.weapon === 'sunblade';
+      assert.equal(rig.offhand !== null, dual, `${look.id}: dual blades only on the twin-blade looks`);
+    } finally { rig.dispose(); }
+  }
+});
+
+// Weapon attachment: every weapon piece stays on its weapon root and touches the rest of the weapon.
+// A piece parented elsewhere (stray mesh in another bin) or placed at a distance from the shaft (a floating ornament,
+// a loose spike) fails here, so the detached-head look cannot come back.
+test('every weapon piece is attached: weapon meshes are under the weapon root and every part touches the weapon body', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  const weaponMats = (rig: HeroRig): Set<any> => new Set([rig.mats.blade, rig.mats.bladeCore]);
+  // Sample every triangle edge of a group at 2 cm spacing (group-local space) and cluster points within 6 cm.
+  const clusters = (g: THREE.Group): number => {
+    g.updateMatrixWorld(true);
+    const inv = g.matrixWorld.clone().invert();
+    const pts: number[] = [];
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+    g.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry.attributes.position) return;
+      const p = o.geometry.attributes.position; const idx = o.geometry.index;
+      const m = inv.clone().multiply(o.matrixWorld);
+      const tri = idx ? idx.count / 3 : p.count / 3;
+      const P = (k: number, out: THREE.Vector3): void => { out.fromBufferAttribute(p, idx ? idx.getX(k) : k).applyMatrix4(m); };
+      for (let t = 0; t < tri; t++) {
+        P(t * 3, a); P(t * 3 + 1, b); P(t * 3 + 2, c);
+        for (const [p0, p1] of [[a, b], [b, c], [c, a]] as [THREE.Vector3, THREE.Vector3][]) {
+          const len = p0.distanceTo(p1); const n = Math.max(1, Math.ceil(len / 0.02));
+          for (let i = 0; i <= n; i++) { const u = i / n; pts.push(p0.x + (p1.x - p0.x) * u, p0.y + (p1.y - p0.y) * u, p0.z + (p1.z - p0.z) * u); }
+        }
+      }
+    });
+    const n = pts.length / 3; const parent = Array.from({ length: n }, (_, i) => i);
+    const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+    const cell = 0.06; const grid = new Map<string, number[]>();
+    const key = (x: number, y: number, z: number): string => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`;
+    for (let i = 0; i < n; i++) { const k = key(pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]); const list = grid.get(k); if (list) list.push(i); else grid.set(k, [i]); }
+    for (let i = 0; i < n; i++) {
+      const x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2];
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+        const list = grid.get(`${cx + dx},${cy + dy},${cz + dz}`); if (!list) continue;
+        for (const j of list) {
+          if (j <= i) continue;
+          const ddx = pts[j * 3] - x, ddy = pts[j * 3 + 1] - y, ddz = pts[j * 3 + 2] - z;
+          if (ddx * ddx + ddy * ddy + ddz * ddz <= cell * cell) { const ra = find(i), rb = find(j); if (ra !== rb) parent[ra] = rb; }
+        }
+      }
+    }
+    const roots = new Set<number>(); for (let i = 0; i < n; i++) roots.add(find(i));
+    return roots.size;
+  };
+  for (const look of CLASS_LOOKS) {
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      rig.update(1 / 60, 0.5, IDLE);
+      rig.root.updateMatrixWorld(true);
+      const weapons = [rig.weapon, rig.offhand].filter(Boolean) as THREE.Group[];
+      // Every blade / blade-core mesh in the whole rig lives under a weapon root, never on the body or a limb.
+      const inWeapon = new Set<any>();
+      for (const w of weapons) w.traverse((o: any) => { if (o.isMesh) inWeapon.add(o); });
+      const wm = weaponMats(rig);
+      rig.root.traverse((o: any) => {
+        if (o.isMesh && wm.has(o.material)) assert.ok(inWeapon.has(o), `${look.id}: ${o.material.name || 'blade'} mesh is not under the weapon root`);
+      });
+      // Each weapon (and the off-hand blade) is one connected object: shaft, collar, head and finial all touch.
+      for (const w of weapons) {
+        assert.equal(w.parent!.parent === rig.foreR || w.parent!.parent === rig.foreL, true, `${look.id}: ${w.name} rides a forearm socket`);
+        const c = clusters(w);
+        assert.equal(c, 1, `${look.id}: ${w.name} has ${c} detached parts (a piece floats free of the weapon)`);
+      }
+    } finally { rig.dispose(); }
+  }
+});
+
+
+// Front fringe: no hair covers the eyes. The fringe locks sit on the forehead above the brow line; a ray from the
+// camera through the eye area (front, three-quarter or side) must never hit a visible hair mesh, and no front hair
+// vertex may drop below the brow line. This keeps the dark strands across the eyes from coming back.
+test('no hair mesh covers the eyes or drops below the brow line from the front, three-quarter or side view', () => {
+  const ALL = [{ ...ADVENTURER_LOOK }, ...CLASS_LOOKS];
+  // Head-local points across the visible eye opening: centre, inner/outer corner, upper/lower lid.
+  const eyePts: [number, number][] = [[0, 0], [0.018, 0], [-0.018, 0], [0, 0.018], [0, -0.014]];
+  // Camera directions: front, both three-quarter views and both side views (0 rad = straight in front of the face).
+  const yaws = [0, 0.6, -0.6, 1.0, -1.0];
+  for (const detail of ['high', 'low'] as const) {
+    for (const look of ALL) {
+      const rig = new HeroRig(look.lineId, look.tier, null, { detail });
+      try {
+        rig.root.updateMatrixWorld(true);
+        const hairMats = new Set([rig.mats.hair, rig.mats.hairShell, rig.mats.hairCard]);
+        const shown = (o: THREE.Object3D): boolean => { let p: THREE.Object3D | null = o; while (p) { if (!p.visible) return false; p = p.parent; } return true; };
+        const hair: THREE.Mesh[] = [];
+        rig.root.traverse((o: any) => { if (o.isMesh && hairMats.has(o.material) && shown(o)) hair.push(o); });
+        assert.ok(hair.length > 0, `${look.id} (${detail}): visible hair mesh`);
+        const core = rig.eyeGaze.parent!;
+        const rc = new THREE.Raycaster();
+        for (const sx of [-1, 1]) for (const [ox, oy] of eyePts) {
+          const p = new THREE.Vector3(sx * FACE.eyeX + ox, FACE.eyeY + oy, FACE.eyeZ).applyMatrix4(core.matrixWorld);
+          for (const yaw of yaws) {
+            const d = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)).normalize();
+            rc.set(p.clone().addScaledVector(d, 1), d.clone().negate()); rc.far = 1;
+            const hit = rc.intersectObjects(hair, false);
+            assert.equal(hit.length, 0, `${look.id} (${detail}): hair covers the eye (side ${sx}, offset ${ox}, ${oy}) from view yaw ${yaw} rad`);
+          }
+        }
+        // Front hair (the fringe, in front of the face plane) stays at or above the brow line (brow cards top out at
+        // head-local y 0.072); hair further back on the sides and back of the head is not part of this check.
+        const inv = core.matrixWorld.clone().invert();
+        const v = new THREE.Vector3();
+        for (const h of hair) {
+          const pos = h.geometry.attributes.position as THREE.BufferAttribute;
+          const m = inv.clone().multiply(h.matrixWorld);
+          for (let i = 0; i < pos.count; i++) {
+            v.fromBufferAttribute(pos, i).applyMatrix4(m);
+            if (v.z > 0.10 && Math.abs(v.x) < 0.13) assert.ok(v.y >= 0.075, `${look.id} (${detail}): front hair drops to y ${v.y.toFixed(3)} in front of the face (brow line is 0.072)`);
+          }
+        }
+      } finally { rig.dispose(); }
+    }
+  }
 });

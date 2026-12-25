@@ -1,5 +1,5 @@
 // Guilds and weekly citadel sieges. Ownership is a title plus a 0-7% sales tax that goes to the guild bank.
-import { raw } from './db';
+import { raw, loadSaveJson, legacySaveJson } from './db';
 import { guard } from './guard';
 import { maskProfanity } from './chatFilter';
 
@@ -42,10 +42,9 @@ export function guildOf(accountId: number): GuildInfo | null {
   for (const gm of raw.all('SELECT * FROM guild_members WHERE guild_id = ?', g.id)) {
     const acc = raw.get('SELECT id, username, role FROM accounts WHERE id = ?', gm.account_id);
     let level = 1; let name = acc?.username ?? 'Member';
-    const sv = raw.get('SELECT save_json FROM saves WHERE account_id = ?', gm.account_id);
-    if (sv) { try { const j = JSON.parse(sv.save_json); level = Number(j.level) || 1; name = j.name || name; } catch { /* ignore */ } }
-    const sv2 = raw.get('SELECT role FROM accounts WHERE id = ?', gm.account_id);
-    void sv2;
+    // Current accounts keep the hero in the active character save; legacy accounts in the `saves` table.
+    const j = loadSaveJson(Number(gm.account_id)) ?? legacySaveJson(Number(gm.account_id));
+    if (j) { level = Number(j.level) || 1; name = j.name || name; }
     members.push({ accountId: Number(gm.account_id), name, level, role: String(gm.role) });
   }
   return { id: Number(g.id), name: String(g.name), ownerAccount: Number(g.owner_account), bank: String(g.bank ?? '0'), motd: String(g.motd ?? ''), members };

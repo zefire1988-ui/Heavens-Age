@@ -447,8 +447,10 @@ export class UI implements GameUi {
       const to = rest.slice(0, sp), text = rest.slice(sp + 1).trim(); if (!text) return;
       if (this.onChatSend) this.onChatSend('whisper', text, to); else this.toast('Chat server is offline.', 'warn');
     } else {
-      if (this.onChatSend) { this.onChatSend('world', raw); this.addChat(g.save.name, raw, 'world'); }
-      else { this.addChat(g.save.name, raw, 'world'); }
+      // Online, the server echoes the message back, so it must not be added locally here (no duplicate line).
+      // main.ts adds it locally only when the server is offline.
+      if (this.onChatSend) this.onChatSend('world', raw);
+      else this.addChat(g.save.name, raw, 'world');
     }
   }
   // ============================================================ GM COMMANDS
@@ -530,7 +532,7 @@ export class UI implements GameUi {
   handleTradeRequest(from: string, fromName: string): void {
     if (this.trade) { this.toast(`${fromName} wants to trade, but you are already trading.`, 'info'); return; }
     this.trade = { peerToken: from, peerName: fromName, myOfferSent: false, theirOffer: null, myConfirmed: false, theirConfirmed: false, myItems: [], coins: '', incoming: true };
-    this.renderTrade(`<b>${escapeHtml(fromName)}</b> wants to trade with you.`);
+    this.renderTrade(`${fromName} wants to trade with you.`);
   }
   handleTradeOffer(from: string, fromName: string, items: { baseId: string; count: number; plus: number; uid?: string }[], coins: string): void {
     if (!this.trade || this.trade.peerToken !== from) { this.trade = { peerToken: from, peerName: fromName, myOfferSent: false, theirOffer: null, myConfirmed: false, theirConfirmed: false, myItems: [], coins: '', incoming: false }; }
@@ -580,7 +582,7 @@ export class UI implements GameUi {
     const g = this.game; const tr = this.trade; if (!g || !tr) { this.elTrade.classList.add('hidden'); return; }
     const nm = (baseId: string, plus: number): string => { const b = g.content.items.get(baseId); return `${b ? escapeHtml(b.name) : baseId}${plus > 0 ? ` +${plus}` : ''}`; };
     if (tr.incoming) {
-      this.elTrade.innerHTML = `<div class="panel narrow"><div class="panel-head"><div><h2>Trade Request</h2><div class="sub">${escapeHtml(tr.peerName)}</div></div></div><div class="panel-body"><p class="small">${note ?? ''}</p><div class="action-row"><button class="btn primary" data-trade="accept">Accept Trade</button><button class="btn secondary" data-trade="decline">Decline</button></div></div></div>`;
+      this.elTrade.innerHTML = `<div class="panel narrow"><div class="panel-head"><div><h2>Trade Request</h2><div class="sub">${escapeHtml(tr.peerName)}</div></div></div><div class="panel-body"><p class="small">${escapeHtml(note ?? '')}</p><div class="action-row"><button class="btn primary" data-trade="accept">Accept Trade</button><button class="btn secondary" data-trade="decline">Decline</button></div></div></div>`;
       this.elTrade.classList.remove('hidden'); return;
     }
     const bag = g.save.inventory.filter((i) => !tr.myItems.includes(i.uid)).map((i) => `<button class="town-row trade-row" data-trade="addItem" data-uid="${escapeHtml(i.uid)}"><span>${nm(i.baseId, i.plus)}${i.count > 1 ? ` ×${i.count}` : ''}</span><span class="muted">+ Add</span></button>`).join('') || '<div class="small muted">No more items in your bag.</div>';
@@ -678,7 +680,11 @@ export class UI implements GameUi {
     g.paused = true; g.input.enabled = false;
     this.activePanel = kind;
     if (!this.panels) {
-      if (!this.panelsLoading) this.panelsLoading = import('./panels').then((m) => { this.panels = new m.Panels(this, g); }).catch((err) => { this.toast('Could not load menu: ' + String(err), 'bad'); });
+      if (!this.panelsLoading) this.panelsLoading = import('./panels').then((m) => { this.panels = new m.Panels(this, g); }).catch((err) => {
+        // Reset so the next attempt retries the load instead of silently doing nothing until a page reload.
+        this.panelsLoading = null;
+        this.toast('Could not load menu: ' + String(err), 'bad');
+      });
       await this.panelsLoading;
     }
     if (this.activePanel !== kind) { if (!wasPaused) { g.paused = false; g.input.enabled = true; } return; }

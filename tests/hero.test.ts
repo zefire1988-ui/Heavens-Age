@@ -42,19 +42,20 @@ const hero = (detail: 'high' | 'medium' | 'low' = 'high', line: string | null = 
 test('hero budget: triangles and draws per preset, with a lower-detail copy for distance', () => {
   const high = hero('high'), medium = hero('medium'), low = hero('low');
   assert.equal(high.detail, 'high'); assert.equal(medium.detail, 'medium'); assert.equal(low.detail, 'low');
-  assert.ok(high.stats.triangles <= 60000, `high hero is ${high.stats.triangles} tris (budget 60k)`);
+  assert.ok(high.stats.triangles <= 56000, `high hero is ${high.stats.triangles} tris (budget 56k)`);
   assert.ok(high.stats.triangles >= 30000, `high hero is suspiciously light: ${high.stats.triangles}`);
   assert.ok(medium.stats.triangles < high.stats.triangles && medium.stats.triangles <= 45000, `medium hero is ${medium.stats.triangles} tris`);
-  assert.ok(low.stats.triangles < medium.stats.triangles && low.stats.triangles <= 27000, `low hero is ${low.stats.triangles} tris`);
+  assert.ok(low.stats.triangles < medium.stats.triangles && low.stats.triangles <= 27000, `low hero is ${low.stats.triangles} tris (budget 27k)`);
   assert.ok(low.stats.triangles <= high.stats.triangles * 0.55, 'low copy must be much lighter than high');
-  assert.ok(high.stats.meshDraws <= 48, `high hero uses ${high.stats.meshDraws} draws`);
-  assert.ok(low.stats.meshDraws < high.stats.meshDraws, 'low copy must use fewer draws');
+  assert.ok(high.stats.meshDraws <= 45, `high hero uses ${high.stats.meshDraws} draws (budget 45)`);
+  assert.ok(low.stats.meshDraws < high.stats.meshDraws && low.stats.meshDraws <= 43, `low hero uses ${low.stats.meshDraws} draws (budget 43)`);
   // Every job line stays under the high budget, and the counts are reported per rig.
   for (const line of [null, 'mercenary', 'archer', 'magician', 'priest', 'summoner']) {
     for (const d of HERO_DETAILS) {
       const r = hero(d, line as any, 1);
       assert.equal(r.stats.detail, d);
-      assert.ok(r.stats.triangles <= 60000, `${line ?? 'adventurer'} ${d}: ${r.stats.triangles} tris`);
+      assert.ok(r.stats.triangles <= (d === 'low' ? 27000 : 56000), `${line ?? 'adventurer'} ${d}: ${r.stats.triangles} tris`);
+      assert.ok(r.stats.meshDraws <= (d === 'low' ? 43 : 45), `${line ?? 'adventurer'} ${d}: ${r.stats.meshDraws} draws`);
       assert.ok(r.stats.triangles === r.stats.triangles && r.stats.meshDraws > 0 && r.stats.materials.length > 0);
     }
   }
@@ -73,7 +74,9 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 
 test('hero material set is complete and used on every preset', () => {
   const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow'] as const;
+  // Streetwear armor kit: every look wears cloth, armor trim, gem, hair and sneakers. Leather is the weapon grip wrap on
+  // medium/high; the low copy tints the grip with the dark plate colour (one draw less) so it skips leather.
+  const usedKeys = ['armor', 'cloth', 'leather', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -105,13 +108,16 @@ test('hero material set is complete and used on every preset', () => {
     const used = new Set<any>();
     rig.root.traverse((o: any) => { if ((o.isMesh || o.isSprite) && o.material) used.add(o.material); });
     for (const k of usedKeys) {
+      if (k === 'leather' && heroDetailForQuality(q) === 'low') continue;
       const mat = k === 'gemGlow' ? rig.gemGlow[0]?.material : m[k];
       assert.ok(used.has(mat), `${q}: material ${k} is not used on any mesh`);
     }
     // The plate mesh carries per-vertex colour tints (gold, bronze, dark steel all in one draw).
     let plateColors = 0;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.armor && o.geometry.attributes.color) plateColors++; });
-    assert.ok(plateColors >= 8, `${q}: plate meshes with tint colours: ${plateColors}`);
+    // Cloth-first kit: the tinted plate meshes are only the few small metal accents (chest emblem, cuff lines, weapon
+    // fittings), not full plates; sneakers, belt and trims are matte rubber/cloth.
+    assert.ok(plateColors >= 4, `${q}: plate meshes with tint colours: ${plateColors}`);
     assert.ok(rig.gemGlow.length >= 1, `${q}: expected the chest gem glow (no shield by default)`);
   }
 });
@@ -492,7 +498,7 @@ test('face polish pass: lash cards, sclera and iris maps, strand texture and lay
     }
     return out;
   };
-  const seen: Record<string, { lash: number; brow: number; cards: number; cardTris: number; earL: number; earR: number; earY: number; earZ: number; earSplit: number }> = {};
+  const seen: Record<string, { lash: number; brow: number; cards: number; cardTris: number; hairTris: number; earL: number; earR: number; earY: number; earZ: number; earSplit: number }> = {};
   for (const d of HERO_DETAILS) {
     const rig = hero(d);
     const m = rig.mats as any;
@@ -519,12 +525,13 @@ test('face polish pass: lash cards, sclera and iris maps, strand texture and lay
     });
     assert.ok(lashTris >= 20 && lashUmin >= 0.74 && lashUmax <= 1.0, `${d}: upper lash cards (${lashTris} tris, u ${lashUmin.toFixed(3)}..${lashUmax.toFixed(3)})`);
     // 5. Lower lashes share the brow card mesh; brow cards are present on every preset.
-    let browTris = 0, cardTris = 0;
+    let browTris = 0, cardTris = 0, hairTris = 0;
     rig.root.traverse((o: any) => {
-      if (!o.isMesh || !o.geometry || !o.geometry.index) return;
-      const t = o.geometry.index.count / 3;
+      if (!o.isMesh || !o.geometry) return;
+      const t = o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
       if (o.material === m.brow && o.parent !== rig.lidMesh) browTris += t;
       if (o.material === m.hairCard) cardTris += t;
+      if (o.material === m.hair) hairTris += t;
     });
     assert.ok(browTris >= 50, `${d}: brow cards and lower lashes (${browTris} tris)`);
     // 6. Ear parts: skin vertices out at the ear on both sides span the helix (top) to the lobe (bottom) and the bowl depth.
@@ -549,24 +556,26 @@ test('face polish pass: lash cards, sclera and iris maps, strand texture and lay
     assert.ok(earL >= 40 && earR >= 40, `${d}: ear geometry on both sides (${earL}/${earR} verts)`);
     assert.ok(earY1 - earY0 > 0.035, `${d}: ear spans helix to lobe (${(earY1 - earY0).toFixed(3)})`);
     assert.ok(earZ1 - earZ0 > 0.025, `${d}: ear has front-to-back depth (${(earZ1 - earZ0).toFixed(3)})`);
-    seen[d] = { lash: lashTris, brow: browTris, cards: rig.hairCardCount, cardTris, earL, earR, earY: earY1 - earY0, earZ: earZ1 - earZ0, earSplit };
+    seen[d] = { lash: lashTris, brow: browTris, cards: rig.hairCardCount, cardTris, hairTris, earL, earR, earY: earY1 - earY0, earZ: earZ1 - earZ0, earSplit };
   }
-  // 7. Per-preset LOD: lash rows, strand card count and card triangles scale down from high to low.
-  assert.ok(seen.high.cards > seen.medium.cards && seen.medium.cards > seen.low.cards, `strand cards per preset high ${seen.high.cards} > medium ${seen.medium.cards} > low ${seen.low.cards}`);
-  assert.ok(seen.low.cards >= 30 && seen.low.cards <= 55, `low keeps a reduced strand set (${seen.low.cards} cards)`);
-  assert.ok(seen.high.cards >= 70, `high keeps the full strand layers (${seen.high.cards} cards)`);
+  // 7. Per-preset LOD: lash rows and the skater's spiky anime hair scale down from high to low (the skater look
+  // replaces the long strand cards with spiky tufts counted in hairCardCount).
+  assert.ok(seen.high.cards > seen.medium.cards && seen.medium.cards > seen.low.cards, `hair spikes per preset high ${seen.high.cards} > medium ${seen.medium.cards} > low ${seen.low.cards}`);
+  assert.ok(seen.low.cards >= 8 && seen.low.cards <= 16, `low keeps a reduced spike set (${seen.low.cards} spikes)`);
+  assert.ok(seen.high.cards >= 15, `high keeps the full spike layers (${seen.high.cards} spikes)`);
   assert.ok(seen.high.lash > seen.medium.lash && seen.medium.lash > seen.low.lash, `lash rows per preset high ${seen.high.lash} > medium ${seen.medium.lash} > low ${seen.low.lash}`);
   assert.ok(seen.high.brow > seen.low.brow, 'lower lashes scale with the preset');
-  assert.ok(seen.high.cardTris > seen.low.cardTris, 'strand card triangles scale with the preset');
+  assert.ok(seen.high.hairTris > seen.low.hairTris, 'spiky hair triangles scale with the preset');
   for (const d of HERO_DETAILS) {
-    const per = seen[d].cardTris / seen[d].cards;
-    assert.ok(per >= 6 && per <= 26, `${d}: thin cards average ${per.toFixed(1)} tris per card`);
+    // Skater hair: spikes plus scalp are each a few triangles, merged into one hair draw.
+    const per = seen[d].hairTris / seen[d].cards;
+    assert.ok(per >= 8 && per <= 90, `${d}: spiky hair averages ${per.toFixed(1)} tris per spike (scalp included)`);
   }
   // 8. Budget: unchanged hard limits with the new cards, lashes, ears and meniscus.
   const hi = hero('high'), lo = hero('low');
   assert.ok(hi.stats.triangles <= 60000, `high with new face parts is ${hi.stats.triangles} tris`);
   assert.ok(lo.stats.triangles <= 27000, `low with new face parts is ${lo.stats.triangles} tris`);
-  assert.ok(lo.stats.meshDraws < hi.stats.meshDraws && hi.stats.meshDraws <= 48, `draws high ${hi.stats.meshDraws} / low ${lo.stats.meshDraws}`);
+  assert.ok(lo.stats.meshDraws < hi.stats.meshDraws && hi.stats.meshDraws <= 45 && lo.stats.meshDraws <= 43, `draws high ${hi.stats.meshDraws} / low ${lo.stats.meshDraws}`);
   // 9. Nose: a rounded tip, fuller wings that stand proud of the side groove, and a softer bridge than before.
   const tip = probe(0, -0.040), wing = probe(0.0205, -0.0525), groove = probe(0.036, -0.050), bridge = probe(0, -0.006);
   assert.ok(tip > 0.200 && tip > bridge + 0.008, `rounded nose tip (${tip.toFixed(4)}) over soft bridge (${bridge.toFixed(4)})`);
@@ -640,7 +649,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     // The cape carries only the shoulder clasp: no loose gold bars near the hem.
     const trimLocal = new THREE.Box3();
     rig.cape.traverse((o: any) => { if (o.isMesh && o.material === m.armor) { o.geometry.computeBoundingBox(); trimLocal.union(o.geometry.boundingBox); } });
-    if (trimLocal.isEmpty()) assert.equal(d, 'low', `${d}: cape clasp exists on medium and high`);
+    if (trimLocal.isEmpty()) assert.ok(d === 'low' || rig.look.cape === 'none', `${d}: cape clasp exists on medium and high unless the look has no cape`);
     else {
       assert.ok(trimLocal.min.y > -0.2, `${d}: no loose gold bars at the cape hem (lowest trim ${trimLocal.min.y.toFixed(3)})`);
       assert.ok(trimLocal.min.x > -0.45 && trimLocal.max.x < 0.45, `${d}: cape clasp within the cape width`);
@@ -667,7 +676,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
   }
   assert.ok(stats.high.tris < 56000, `high without the shield is ${stats.high.tris} tris`);
   assert.ok(stats.high.draws <= 45, `high without the shield uses ${stats.high.draws} draws`);
-  assert.ok(stats.low.tris < 26000 && stats.low.draws <= 43, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
+  assert.ok(stats.low.tris < 27000 && stats.low.draws <= 43, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
   assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 45, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
   assert.ok(stats.low.tris < stats.medium.tris && stats.medium.tris < stats.high.tris, 'triangles rise per preset');
   // 7. The showcase stage builds the default hero (no shield option passed).

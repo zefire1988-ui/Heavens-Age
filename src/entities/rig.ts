@@ -85,9 +85,9 @@ class Bin {
     const byMat = new Map<THREE.Material, { g: THREE.BufferGeometry; tint?: THREE.Color }[]>();
     for (const it of this.items) { let a = byMat.get(it.m); if (!a) { a = []; byMat.set(it.m, a); } a.push(it); }
     for (const [mat, list] of byMat) {
-      if (mat === this.armorMat) {
+      if ((mat as THREE.MeshStandardMaterial).vertexColors === true) {
         for (const it of list) {
-          const n = it.g.attributes.position.count; const arr = new Float32Array(n * 3); const c = it.tint ?? this.pal.gold;
+          const n = it.g.attributes.position.count; const arr = new Float32Array(n * 3); const c = it.tint ?? (mat === this.armorMat ? this.pal.gold : new THREE.Color(0xffffff));
           for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
           it.g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
         }
@@ -185,18 +185,24 @@ const place = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0,
 
 // Eyelid margins in eyeball-relative angles (a = azimuth around the eye, negative toward the inner corner).
 const LID_A = 1.24, LID_R = FACE.eyeR + 0.0036, LID_Z = 0.95, LID_PIVOT_Y = FACE.eyeY, LID_PIVOT_Z = FACE.eyeZ;
-const lidMargin = (a: number, upper: boolean): number => {
-  const bc = 0.01 + 0.0714 * a; // inner corner low, outer corner a little higher (heroic tilt)
-  const k = 1 - Math.min(1, (a / LID_A) ** 2);
-  return upper ? bc + 0.30 * k : bc - 0.37 * k;
+// Eye shape presets: the realistic eye (other class looks) and the big anime eye of the skater starter hero. Both
+// keep the same eye centre so the painted face atlas and the blink pivot stay aligned.
+type EyeCfg = { eyeX: number; eyeY: number; eyeZ: number; eyeR: number; lidA: number; lidUp: number; lidLow: number; tilt: number; irisR: number };
+const EYE_REAL: EyeCfg = { eyeX: FACE.eyeX, eyeY: FACE.eyeY, eyeZ: FACE.eyeZ, eyeR: FACE.eyeR, lidA: LID_A, lidUp: 0.30, lidLow: 0.37, tilt: 0.0714, irisR: 0.0116 };
+const EYE_ANIME: EyeCfg = { eyeX: FACE.eyeX, eyeY: FACE.eyeY, eyeZ: FACE.eyeZ, eyeR: 0.036, lidA: 1.4, lidUp: 0.62, lidLow: 0.52, tilt: 0.022, irisR: 0.0215 };
+const lidMargin = (a: number, upper: boolean, F: EyeCfg = EYE_REAL): number => {
+  const bc = 0.01 + F.tilt * a; // inner corner low, outer corner a little higher (heroic tilt)
+  const k = 1 - Math.min(1, (a / F.lidA) ** 2);
+  return upper ? bc + F.lidUp * k : bc - F.lidLow * k;
 };
 // Spherical lid band around one eyeball: wraps the eye from its margin up (upper) or down (lower) under the skin.
-function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number): THREE.BufferGeometry {
+function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number, F: EyeCfg = EYE_REAL): THREE.BufferGeometry {
   const far = upper ? 1.58 : -1.22;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const LR = F.eyeR + 0.0036;
   for (let i = 0; i <= segsA; i++) {
-    const ap = -LID_A + 2 * LID_A * (i / segsA); const a = ap * side;
-    const b0 = lidMargin(ap, upper);
+    const ap = -F.lidA + 2 * F.lidA * (i / segsA); const a = ap * side;
+    const b0 = lidMargin(ap, upper, F);
     for (let j = 0; j <= segsB; j++) {
       const s = j / segsB;
       const b = b0 + (far - b0) * Math.pow(s, 0.85);
@@ -205,7 +211,7 @@ function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, se
       if (upper) roll -= 0.075 * Math.exp(-(((s - 0.13) / 0.045) ** 2));
       else roll += 0.022 * Math.exp(-(((s - 0.16) / 0.07) ** 2));
       const st = Math.sin(b), ct = Math.cos(b);
-      const px = cx + LID_R * roll * ct * Math.sin(a), py = LID_PIVOT_Y + LID_R * roll * st, pz = LID_PIVOT_Z + LID_R * roll * LID_Z * ct * Math.cos(a);
+      const px = cx + LR * roll * ct * Math.sin(a), py = F.eyeY + LR * roll * st, pz = F.eyeZ + LR * roll * LID_Z * ct * Math.cos(a);
       pos.push(px, py, pz); uv.push(0.5 + px / (2 * FACE_UV.hw), 0.5 + py / (2 * FACE_UV.hh));
     }
   }
@@ -244,8 +250,8 @@ function makeIrisCap(r: number, zs: number, theta: number, segs: number, rings: 
 
 const headCache = new Map<string, THREE.BufferGeometry>();
 // Face mesh geometry: the sculpted head (planar atlas UVs) plus the static lower lids, merged into one mesh.
-function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number): THREE.BufferGeometry {
-  const key = `${ws}_${hs}_${lidSegsA}_${lidSegsB}`; const hit = headCache.get(key); if (hit) return hit;
+function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number, F: EyeCfg = EYE_REAL): THREE.BufferGeometry {
+  const key = `${ws}_${hs}_${lidSegsA}_${lidSegsB}_${F.eyeR}`; const hit = headCache.get(key); if (hit) return hit;
   const src = new THREE.SphereGeometry(1, ws, hs);
   const sp = src.attributes.position;
   const pos = new Float32Array(sp.count * 3), uv = new Float32Array(sp.count * 2);
@@ -288,7 +294,7 @@ function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number)
   head.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   head.setIndex(src.index!.clone());
   head.computeVertexNormals();
-  const parts = [head, makeLidBand(-FACE.eyeX, -1, false, lidSegsA, lidSegsB), makeLidBand(FACE.eyeX, 1, false, lidSegsA, lidSegsB)];
+  const parts = [head, makeLidBand(-F.eyeX, -1, false, lidSegsA, lidSegsB, F), makeLidBand(F.eyeX, 1, false, lidSegsA, lidSegsB, F)];
   src.dispose();
   const merged = mergeGeometries(parts, false)!;
   headCache.set(key, merged);
@@ -441,7 +447,7 @@ const gripFrameFromAxis = (O: THREE.Vector3, H: THREE.Vector3, handUp: THREE.Vec
 const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01, -0.40, 0.10);
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
-const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
+const gripFrame = frameFromBasis(O_R, new THREE.Vector3(0.30, 0.955, -0.18), new THREE.Vector3(0.185, 0.278, 0.944));
 // Greatsword hilt axis in forearm space: aimed up along the forearm (the arm hangs down, so the blade stands upright at
 // the right hip, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward the
 // thigh; the crossguard sits just above the fist because weaponMount grips under the guard and the hilt below the fist
@@ -470,10 +476,10 @@ export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame
 // Rest arm pose of the weapon arm: the sword arm hangs naturally beside the right hip (elbow just behind the shoulder
 // line, slight elbow bend, hand slightly forward of the hip), so the upright hilt sits at the outer hip and the blade
 // stands clear of the face, chest and legs; the staff and bow arm hangs straighter.
-const BLADE_REST = { ax: 0.19, az: 0.10, fx: -0.26 };
+const BLADE_REST = { ax: 0.19, az: 0.14, fx: -0.3 };
 // Sunblade: same natural arm, a touch more outward so its wide sun-disc guard clears the thigh.
-const SUNBLADE_REST = { ax: 0.17, az: 0.17, fx: -0.26 };
-const RANGED_REST = { ax: -0.06, az: 0.16, fx: -0.12 };
+const SUNBLADE_REST = { ax: 0.17, az: 0.19, fx: -0.3 };
+const RANGED_REST = { ax: -0.06, az: 0.18, fx: -0.16 };
 /** Rest arm pose of the weapon arm for a weapon kind. */
 export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
   if (ranged) return RANGED_REST;
@@ -726,31 +732,114 @@ function makeCapeGeo(sw: number, sh: number, H = 1.18, W = 0.74): THREE.BufferGe
   return g;
 }
 
-// Half-mantle over the shoulders: an open cloth cone that leaves a V at the chest, with soft folds baked in.
+// Soft draped shoulder capelet (the cloth half-mantle): a lofted cloth layer that hugs the trapezius and shoulder slope
+// from the neck down over the upper chest and back, with a rounded V opening at the front and gentle folds toward the
+// wavy hem. No upright cone, no flat front-edge panels, no straight edges: it rounds over the deltoids like real cloth.
 let mantleGeos: Map<string, THREE.BufferGeometry> | null = null;
 function makeMantleGeo(): THREE.BufferGeometry {
   if (!mantleGeos) mantleGeos = new Map();
   const key = String(D.seg);
   const hit = mantleGeos.get(key); if (hit) return hit;
-  const seg = Math.max(12, Math.round(24 * Math.max(0.6, D.seg)));
-  const rings = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
-  const g = new THREE.CylinderGeometry(0.25, 0.43, 0.38, seg, rings, true, 0.62, Math.PI * 2 - 1.24);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-    const a = Math.atan2(x, z);
-    const t = (0.19 - y) / 0.38; // 0 at the collar, 1 at the hem
-    // Deep pleats: nine vertical folds down the cloth plus a finer crease, and a scalloped hem where the folds pinch in.
-    const wave = Math.sin(a * 9 + 0.4 + t * 1.1);
-    const fold = 1 + 0.13 * wave * t + 0.045 * Math.sin(a * 17 + 1.1) * t;
-    p.setXYZ(i, x * fold, y - (0.045 * (0.5 - 0.5 * wave) + 0.012 * Math.sin(a * 5 + 0.7)) * t, z * fold * 0.88);
-  }
-  g.computeVertexNormals();
+  const seg = Math.max(14, Math.round(24 * Math.max(0.6, D.seg)));
+  const rows = D.seg >= 0.9 ? 9 : D.seg >= 0.7 ? 7 : 5;
+  const g = loftClothGeo([
+    [0.45, 0.328, 0.202, 0, 0.0, 0.208], [0.495, 0.344, 0.214, 0, 0.002, 0.222],
+    [0.55, 0.348, 0.216, 0, 0.004, 0.224], [0.605, 0.336, 0.204, 0, 0.004, 0.214],
+    [0.648, 0.304, 0.19, 0, 0.002, 0.196], [0.682, 0.252, 0.17, 0, 0.0, 0.174],
+    [0.706, 0.19, 0.144, 0, -0.003, 0.146], [0.726, 0.132, 0.116, 0, -0.005, 0.114],
+  ], seg, rows, { amp: 0.045, n: 8, n2: 13, phase: 0.4, hemWave: 0.018 }, 0.7, Math.PI * 2 - 1.4);
   mantleGeos.set(key, g);
   return g;
 }
 
 let _tabardGeo: THREE.BufferGeometry | null = null;
+
+// Organic body/cloth lofts: a lofted tube (jacket body, sleeve, trouser leg, neck or coat skirt) with baked drape
+// folds, soft creases and an optional wavy hem. Knots are [y, rx, rzFront, ox?, oz?, rzBack?] from bottom to top: rx is
+// the half-width, rzFront/rzBack the depth toward the chest/front and toward the back (asymmetric for chestdepth, seat
+// and calf shape), ox/oz shift the ring centre for shoulder lean and the spine curve. The vertex normals give the soft
+// anatomy shading. thetaStart/thetaLen let the same loft make an open-front coat skirt or a back layer.
+type ClothKnot = [number, number, number, number?, number?, number?];
+interface ClothFold { amp: number; n: number; n2: number; phase: number; creases?: number; hemWave?: number; uvLen?: number; tilt?: number; }
+function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: ClothFold, thetaStart = Math.PI, thetaLen = Math.PI * 2): THREE.BufferGeometry {
+  const y0 = knots[0][0], y1 = knots[knots.length - 1][0];
+  const knotAt = (y: number): [number, number, number, number, number] => {
+    let k = 0;
+    while (k < knots.length - 2 && y > knots[k + 1][0]) k++;
+    const a = knots[k], b = knots[k + 1];
+    const t = Math.max(0, Math.min(1, (y - a[0]) / Math.max(1e-6, b[0] - a[0])));
+    const s = t * t * (3 - 2 * t);
+    const lerp = (u: number, v: number): number => u + (v - u) * s;
+    return [
+      lerp(a[1], b[1]), lerp(a[2], b[2]), lerp(a[3] ?? 0, b[3] ?? 0), lerp(a[4] ?? 0, b[4] ?? 0), lerp(a[5] ?? a[2], b[5] ?? b[2]),
+    ];
+  };
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows, y = y0 + (y1 - y0) * t;
+    const [rx, rzF, ox, oz, rzB] = knotAt(y);
+    const drape = Math.pow(1 - t, 1.25);
+    for (let i = 0; i <= seg; i++) {
+      const u = i / seg, th = thetaStart + thetaLen * u;
+      const f = fold.amp * drape * (0.55 * Math.sin(fold.n * th + fold.phase + 2.1 * t) + 0.3 * Math.sin(fold.n2 * th + fold.phase * 1.7 - 2.6 * t) + 0.15 * Math.sin(3 * th + fold.phase * 0.6));
+      const crease = fold.creases ? fold.amp * 0.5 * fold.creases * Math.sin(y * 34 + th * 2.0 + fold.phase) * Math.pow(1 - t, 0.5) : 0;
+      const k = 1 + f + crease;
+      let wy = fold.hemWave ? fold.hemWave * drape * Math.sin(fold.n * th + fold.phase + 0.7) : 0;
+      if (fold.tilt) wy += fold.tilt * drape * Math.cos(th);
+      const ct = Math.cos(th);
+      const rz = rzB + (rzF - rzB) * (0.5 + 0.5 * ct);
+      pos.push(rx * k * Math.sin(th) + ox, y + wy, rz * k * ct + oz);
+      uv.push(u * (thetaLen > Math.PI * 1.9 ? 3 : 1.2), t * (fold.uvLen ?? 2.2));
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+// Loft along Z (rings in the X-Y plane): a real foot last for the sneaker. Knots are [z, rx, ry, cy, cx?] from heel
+// to toe; each ring is an ellipse half-width rx and half-height ry centred at (cx, cy). Smooth normals give the ankle,
+// instep and toe-box curves.
+type FootKnot = [number, number, number, number, number?];
+function loftFootGeo(knots: FootKnot[], seg: number, rows: number): THREE.BufferGeometry {
+  const z0 = knots[0][0], z1 = knots[knots.length - 1][0];
+  const at = (z: number): [number, number, number, number] => {
+    let k = 0;
+    while (k < knots.length - 2 && z > knots[k + 1][0]) k++;
+    const a = knots[k], b = knots[k + 1];
+    const t = Math.max(0, Math.min(1, (z - a[0]) / Math.max(1e-6, b[0] - a[0])));
+    const s = t * t * (3 - 2 * t), L = (u: number, v: number): number => u + (v - u) * s;
+    return [L(a[1], b[1]), L(a[2], b[2]), L(a[3], b[3]), L(a[4] ?? 0, b[4] ?? 0)];
+  };
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows, z = z0 + (z1 - z0) * t;
+    const [rx, ry, cy, cx] = at(z);
+    for (let i = 0; i <= seg; i++) {
+      const u = i / seg, th = (i / seg) * Math.PI * 2;
+      pos.push(cx + rx * Math.sin(th), cy + ry * Math.cos(th), z);
+      uv.push(u * 2, t * 3);
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
 function tabardGeo(): THREE.BufferGeometry {
   if (_tabardGeo) return _tabardGeo;
   const tg = new THREE.PlaneGeometry(0.2, 0.46, 3, 6);
@@ -762,49 +851,27 @@ function tabardGeo(): THREE.BufferGeometry {
 }
 
 // ================================================================ CLASS KITS
-// Each of the 15 classes reuses the one body rig and swaps a few parts: pauldrons, mantle, headgear, robe/sleeve/cloth,
-// cape length and the weapon. All pieces merge into the existing material bins (no new materials, no new textures).
+// Each of the 15 classes reuses the one body rig and swaps a few parts: mantle, headgear, cape length, coat length,
+// emblem and the weapon. All pieces merge into the existing material bins (no new materials, no new textures).
 interface KitCtx { m: ArmorMats; pal: Pal; trim: boolean; rivet: (bin: Bin, x: number, y: number, z: number, r?: number) => void }
-
-/** One side's pauldron for the slim, spiked and winged kits (the large kit is the house layered pauldron). */
-function kitPauldron(t: Bin, look: ClassLook, sx: number, c: KitCtx): void {
-  const px = sx * 0.35, py = 0.63;
-  if (look.pauldron === 'slim') {
-    t.k(sph(12, 10), px + sx * 0.015, py - 0.02, 0, 0, 0, 0, 0.125, 0.12, 0.125);
-    t.g(sph(18, 12), px + sx * 0.045, py + 0.045, 0, 0.08, 0, sx * -0.3, 0.13, 0.105, 0.155);
-    t.b(rbox(0.1, 0.07, 0.26, 0.024), px + sx * 0.15, py - 0.065, 0, 0, 0, sx * -0.5);
-    t.b(tor(0.125, 0.011, 18, 6), px + sx * 0.1, py - 0.02, 0, 0.08, 0, sx * -0.38, 1, 0.8, 1.15);
-    if (c.trim) t.add(octGeo, c.m.gem, px + sx * 0.11, py + 0.03, 0.15, 0, 0, 0, 0.022, 0.026, 0.02);
-  } else if (look.pauldron === 'spiked') {
-    t.k(sph(14, 10), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.14, 0.13, 0.13);
-    t.g(sph(20, 14), px + sx * 0.065, py + 0.06, 0, 0.08, 0, sx * -0.34, 0.14, 0.115, 0.165);
-    t.b(rbox(0.12, 0.08, 0.28, 0.028), px + sx * 0.2, py - 0.085, 0, 0, 0, sx * -0.52);
-    for (let i = 0; i < 3; i++) t.b(cone(0.042, 0.3 - i * 0.05, 7), px + sx * (0.06 + i * 0.085), py + 0.25 - i * 0.045, -0.03 + i * 0.035, -0.1 + i * 0.12, 0, sx * -(0.28 + i * 0.16));
-    t.g(rbox(0.032, 0.17, 0.2, 0.012), px + sx * 0.085, py + 0.19, 0, 0, 0, sx * -0.34);
-    if (c.trim) t.add(octGeo, c.m.gem, px + sx * 0.15, py + 0.05, 0.16, 0, 0, 0, 0.026, 0.03, 0.022);
-  } else if (look.pauldron === 'winged') {
-    t.k(sph(14, 10), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.13, 0.12, 0.125);
-    t.g(sph(20, 14), px + sx * 0.06, py + 0.06, 0, 0.08, 0, sx * -0.32, 0.135, 0.11, 0.16);
-    t.b(tor(0.135, 0.012, 20, 6), px + sx * 0.11, py - 0.03, 0, 0.08, 0, sx * -0.42, 1, 0.8, 1.15);
-    for (let i = 0; i < 3; i++) t.g(rbox(0.036, 0.32 - i * 0.05, 0.07, 0.016), px + sx * (0.14 + i * 0.07), py + 0.2 - i * 0.035, -0.03 - i * 0.04, -0.16 + i * 0.1, 0, sx * -(0.75 + i * 0.14));
-    t.b(cone(0.035, 0.18, 6), px + sx * 0.07, py + 0.2, 0.02, 0, 0, sx * -0.25);
-  }
-}
 
 /** Collar, leaf or cowl mantle for the classes that do not wear the fur + cloth half-mantle. */
 function kitMantle(t: Bin, look: ClassLook, c: KitCtx): void {
   const m = c.m;
   if (look.mantle === 'collar') {
-    // Tall flared collar behind the neck.
-    t.add(cyl(0.2, 0.15, 0.32, 16, true), m.cloth, 0, 0.86, -0.06, -0.2, 0, 0, 1, 1, 0.7);
-    t.g(tor(0.2, 0.013, 18, 6), 0, 1.005, -0.088, Math.PI / 2 - 0.2, 0, 0, 1, 0.7, 1);
-    t.b(tor(0.155, 0.013, 18, 6), 0, 0.715, -0.022, Math.PI / 2 - 0.2, 0, 0, 1, 0.76, 1);
+    // Streetwear stand collar: a short starched collar that hugs the back and sides of the neck and stays open at the
+    // front, with a slim gold rim and a bronze base band (never covers the face).
+    const cg = (rt: number, rb: number, hh: number): THREE.BufferGeometry => new THREE.CylinderGeometry(rt, rb, hh, 16, 1, true, Math.PI * 0.22, Math.PI * 1.56);
+    t.add(cg(0.182, 0.152, 0.2), m.cloth, 0, 0.79, -0.025, -0.14, 0, 0, 1, 1, 0.84);
+    t.g(cg(0.188, 0.188, 0.022), 0, 0.888, -0.04, -0.14, 0, 0, 1, 1, 0.84);
+    t.b(cg(0.158, 0.158, 0.018), 0, 0.698, -0.016, -0.14, 0, 0, 1, 1, 0.84);
   } else if (look.mantle === 'leaf') {
-    t.add(makeMantleGeo(), m.cloth, 0, 0.6, -0.012);
+    t.add(makeMantleGeo(), m.cloth, 0, 0, -0.012);
+    // Soft rounded leaf pads lying along the shoulder slope (no flat leaf cards); they follow the deltoid curve.
     for (const sx of [-1, 1]) {
-      for (let i = 0; i < 4; i++) t.g(rbox(0.075, 0.02, 0.22, 0.01), sx * (0.15 + i * 0.075), 0.69 - i * 0.03, 0.03 - i * 0.045, 0.2, sx * (0.5 + i * 0.2), sx * -0.72 - i * 0.16);
-      t.b(tor(0.15, 0.011, 16, 6), sx * 0.2, 0.675, -0.01, Math.PI / 2, 0, 0, 1, 0.8, 0.9);
-      t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.192, 0.2, 0, Math.PI / 4);
+      for (let i = 0; i < 4; i++) t.g(sphereGeo(10, 6), sx * (0.168 + i * 0.052), 0.672 - i * 0.032, 0.035 - i * 0.042, 0.3, sx * (0.32 + i * 0.16), sx * -0.5 - i * 0.14, 0.058 - i * 0.005, 0.018, 0.112 - i * 0.008);
+      t.b(tor(0.148, 0.011, 16, 6), sx * 0.2, 0.66, -0.01, Math.PI / 2, 0, 0, 1, 0.8, 0.9);
+      t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.194, 0.2, 0, Math.PI / 4);
     }
   } else if (look.mantle === 'hood') {
     // Shoulder cowl of the hooded archer.
@@ -882,7 +949,46 @@ const BOW_MOUNT = (() => {
 })();
 // Boot sole plane in shin space (the flat sole box bottom) and the sole's heel / toe contact corners along z.
 const SOLE_Y = -0.621;
-const SOLE_Z = [-0.108, 0.238];  // flat front/back edges of the sole (inside the 1.2 cm rounded corners)
+const SOLE_Z = [-0.125, 0.272];  // extreme heel and toe contact points of the rounded sneaker sole
+// ---------------------------------------------------------------- ANIMATION (Flyff-like organic motion)
+// Leg geometry for the two-bone IK gait: hip pivot height, thigh length and sole corners in shin space.
+const ROOT_SZ = 1.035; // root z scale (set in the constructor); stride targets are divided by it so world speed matches
+const HIP_Y = 1.12, THIGH_L = 0.5, SHIN_L = -SOLE_Y; // 0.621 from knee pivot to the under-ankle sole point
+const TOE_OFF = 0.272, HEEL_OFF = 0.125; // sole corner offsets in shin space
+// Gait tuning. step = distance the stance foot covers under the body (m), duty = share of the cycle a foot is planted,
+// lift = swing foot clearance (m), vNom = nominal ground speed (m/s) when the owner does not pass one.
+const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, vNom: 1.5 };
+const GAIT_R = { step: 1.05, duty: 0.5, lift: 0.24, bob: 0.05, hipDrop: 0.195, vNom: 6.5 };
+// Weapon-arm key tables over clip progress 0..1, stored as offsets from the rest pose so every clip starts and ends on
+// the idle pose. Module-level: update() never allocates.
+const ATK_T = [0, 0.26, 0.46, 0.66, 0.8, 1];
+const ATK_BL_RX = [0, -0.7, -1.38, -0.98, -0.72, 0];
+const ATK_BL_RZ = [0, 0.24, 0.52, 0.4, 0.26, 0];
+const ATK_BL_FX = [0, 0.85, 2.2, 1.62, 1.05, 0];
+const ATK_BL_LA = [0, 0.22, -0.55, -0.4, -0.2, 0];
+const ATK_BL_LF = [0, -0.2, -0.55, -0.4, -0.15, 0];
+const CAST_T = [0, 0.25, 0.55, 0.72, 0.85, 1];
+const CAST_BL_RX = [0, -1.45, -1.7, -1.2, -1.0, 0];
+const CAST_BL_RZ = [0, 0.24, 0.3, 0.2, 0.15, 0];
+const CAST_BL_FX = [0, 1.8, 2.05, 1.35, 1.1, 0];
+const CAST_R_RX = [0, -1.1, -1.35, -1.75, -1.35, 0];
+const CAST_R_RZ = [0, 0.14, 0.18, 0.28, 0.2, 0];
+const CAST_R_FX = [0, -0.15, -0.25, -0.35, -0.2, 0];
+const CAST_LA = [0, -0.35, -0.55, -1.25, -0.65, 0];
+const CAST_LZ = [0, 0.1, 0.14, 0.22, 0.12, 0];
+const CAST_LF = [0, -0.3, -0.5, -0.95, -0.45, 0];
+const CAST_BZ = [0, 0.045, 0.07, 0.085, 0.02, 0];
+const CAST_PITCH = [0, 0.06, 0.1, 0.17, 0.03, 0];
+const CAST_YAW = [0, 0.22, 0.3, -0.26, -0.16, 0];
+const CAST_STANCE = [0, 1, 1, 1, 0.85, 0];
+function smooth01(k: number): number { if (k <= 0) return 0; if (k >= 1) return 1; return k * k * (3 - 2 * k); }
+/** Smooth key-frame sample over a shared progress table (arrays are module constants, no allocation). */
+function key(ts: number[], vs: number[], p: number): number {
+  const n = ts.length;
+  if (p <= ts[0]) return vs[0];
+  for (let i = 1; i < n; i++) if (p <= ts[i]) return vs[i - 1] + (vs[i] - vs[i - 1]) * smooth01((p - ts[i - 1]) / (ts[i] - ts[i - 1]));
+  return vs[n - 1];
+}
 const IDENTITY_MOUNT = new THREE.Quaternion();
 // Swords are carried upright with the flat of the blade facing sideways (out from the body) and the cutting edge
 // forward: a quarter turn about the hilt compared with the fist frame. The fist grips a round handle, so the blade
@@ -937,7 +1043,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       if (trim) wb.add(cyl(0.031, 0.034, 0.16, 14), m.leather, 0, 0.17, 0); else wb.k(cyl(0.031, 0.034, 0.16, 14), 0, 0.17, 0);
       for (let i = 0; i < 4; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, 0.10 + i * 0.04, 0, Math.PI / 2, 0, 0.2);
       wb.g(sph(14, 10), 0, 0.085, 0, 0, 0, 0, 0.058, 0.062, 0.058);
-      wb.add(octGeo, m.gem, 0, 0.082, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
+      if (!off) wb.add(octGeo, m.gem, 0, 0.082, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
       if (trim) addGemGlow(wgroup, 0, 0.082, 0.075, 0.22);
       wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, 0.62);
       wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, -0.62);
@@ -955,7 +1061,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       for (let i = 0; i < 4; i++) wb.b(tor(0.034, 0.0055, 12, 5), 0, 0.19 + i * 0.03, 0, Math.PI / 2, 0, 0.2);
       wb.g(sph(16, 12), 0, 0.18, 0, 0, 0, 0, 0.062, 0.066, 0.062);
       wb.b(tor(0.054, 0.012, 18, 8), 0, 0.18, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, 0.177, 0.056, 0, 0, 0, 0.03, 0.036, 0.026);
+      if (!off) wb.add(octGeo, m.gem, 0, 0.177, 0.056, 0, 0, 0, 0.03, 0.036, 0.026);
       if (trim) addGemGlow(wgroup, 0, 0.177, 0.078, 0.22);
       wb.g(tor(0.205, 0.034, 26, 8), 0, 0.39, 0);
       wb.b(tor(0.205, 0.013, 26, 6), 0, 0.39, 0.03);
@@ -973,19 +1079,21 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       // (Master Swordsman carries the same sword in each hand; see the off-hand mount in the constructor.)
     }
     case 'crook': {
-      // Ember Crook: dark staff, crescent hook cradling a big ember gem.
-      const len = 1.9, top = len * 0.3 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.3, 0);
-      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      // Ember Crook: dark staff, bronze collar on the shaft top, crescent hook cradling a big ember gem.
+      // One object: shaft (grip to y 0.62), collar, short neck, crescent head centred on the shaft axis, finial spike.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
       wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
-      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
-      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
-      wb.b(tor(0.062, 0.016, 16, 6), 0, top - 0.05, 0, Math.PI / 2, 0, 0);
-      wb.g(torArc(0.2, 0.034, 22, 8, Math.PI * 1.35, -Math.PI * 0.3), 0, top + 0.16, 0);
-      wb.g(cone(0.04, 0.16, 7), 0.16, top + 0.4, 0, 0, 0, -0.5);
-      wb.add(octGeo, m.gem, 0, top + 0.14, 0.02, 0, 0, 0, 0.12, 0.16, 0.12);
-      wb.add(sph(10, 8), m.bladeCore, 0, top + 0.14, 0.02, 0, 0, 0, 0.05);
-      if (trim) addGemGlow(wgroup, 0, top + 0.14, 0.16, 0.46);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      wb.g(torArc(0.16, 0.03, 22, 8, Math.PI * 1.3, -Math.PI * 0.3), 0, top + 0.27, 0);
+      wb.g(cone(0.034, 0.13, 7), 0.132, top + 0.45, 0, 0, 0, -0.5);
+      wb.add(octGeo, m.gem, 0, top + 0.25, 0.02, 0, 0, 0, 0.09, 0.13, 0.09);
+      wb.add(sph(10, 8), m.bladeCore, 0, top + 0.25, 0.02, 0, 0, 0, 0.045);
+      if (trim) addGemGlow(wgroup, 0, top + 0.25, 0.13, 0.4);
       break;
     }
     case 'fork': {
@@ -998,9 +1106,11 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.g(rbox(0.34, 0.075, 0.09, 0.022), 0, top + 0.03, 0);
       wb.add(octGeo, m.gem, 0, top + 0.03, 0.058, 0, 0, 0, 0.05, 0.06, 0.04);
       if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.1, 0.3);
+      // Side prongs grow out of the crossbar ends (no floating spikes): each prong base meets the guard bar, its
+      // tip cone sits on the prong tip.
       for (const sx of [-1, 1]) {
-        wb.add(rbox(0.055, 0.36, 0.05, 0.02), m.blade, sx * 0.24, top + 0.34, 0, 0, 0, sx * -0.32);
-        wb.b(cone(0.036, 0.18, 7), sx * 0.31, top + 0.57, 0, 0, 0, sx * -0.32);
+        wb.add(rbox(0.055, 0.36, 0.05, 0.02), m.blade, sx * 0.227, top + 0.22, 0, 0, 0, sx * -0.32);
+        wb.b(cone(0.036, 0.18, 7), sx * 0.305, top + 0.43, 0, 0, 0, sx * -0.32);
         wb.g(rbox(0.07, 0.05, 0.07, 0.02), sx * 0.16, top + 0.03, 0);
       }
       wb.add(rbox(0.085, 0.72, 0.055, 0.022), m.blade, 0, top + 0.42, 0);
@@ -1009,18 +1119,21 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'sunstaff': {
-      // Sun-bloom staff: tall staff, golden sun disc with ten leaf rays.
-      const len = 2.1, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * 0.3, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.34, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.15, 7), 0, -0.48, 0, Math.PI, 0, 0);
-      wb.g(tor(0.21, 0.035, 24, 8), 0, top + 0.24, 0);
-      wb.g(sph(16, 12), 0, top + 0.24, 0, 0, 0, 0, 0.115);
-      wb.b(tor(0.1, 0.016, 16, 6), 0, top + 0.24, 0.03);
-      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; wb.g(rbox(0.065, i % 2 ? 0.17 : 0.22, 0.03, 0.012), Math.cos(a) * 0.36, top + 0.24 + Math.sin(a) * 0.36, 0, 0, 0, a - Math.PI / 2); }
-      wb.add(octGeo, m.gem, 0, top + 0.24, 0.1, 0, 0, 0, 0.07, 0.085, 0.055);
-      if (trim) addGemGlow(wgroup, 0, top + 0.24, 0.16, 0.44);
+      // Sun-bloom staff: dark staff, bronze collar, golden sun disc with ten leaf rays seated on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.29;
+      wb.g(tor(0.18, 0.032, 22, 8), 0, cy, 0);
+      wb.g(sph(16, 12), 0, cy, 0, 0, 0, 0, 0.1);
+      wb.b(tor(0.09, 0.015, 16, 6), 0, cy, 0.03);
+      for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; wb.g(rbox(0.06, i % 2 ? 0.14 : 0.18, 0.03, 0.012), Math.cos(a) * 0.27, cy + Math.sin(a) * 0.27, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, cy, 0.09, 0, 0, 0, 0.07, 0.085, 0.055);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.15, 0.44);
       break;
     }
     case 'longbow': {
@@ -1032,8 +1145,9 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(cyl(0.032, 0.036, 0.22, 10), m.leather, 0, 0, 0);
       wb.add(sph(12, 8), m.gem, 0.035, 0, 0.042, 0, 0, 0, 0.055);
       addGemGlow(wgroup, 0.035, 0, 0.085, 0.24);
+      // String ends pierce the limb tips (extra length tucked into the thick limb ends) so it never floats free.
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX + 0.012, 0, 0);
       break;
     }
     case 'eaglebow': {
@@ -1049,7 +1163,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(sph(12, 8), m.gem, 0.035, 0, 0.044, 0, 0, 0, 0.06);
       addGemGlow(wgroup, 0.035, 0, 0.09, 0.26);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX - 0.02, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX - 0.01, 0, 0);
       break;
     }
     case 'grovebow': {
@@ -1062,23 +1176,26 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.add(sph(12, 9), m.gem, 0.03, 0, 0.055, 0, 0, 0, 0.065);
       addGemGlow(wgroup, 0.03, 0, 0.105, 0.3);
       const tipX = cx + Math.cos(arc / 2) * R, tipY = Math.sin(arc / 2) * R;
-      wb.add(cyl(0.008, 0.008, tipY * 2, 5), m.bladeCore, tipX, 0, 0);
+      wb.add(cyl(0.008, 0.008, tipY * 2 + 0.14, 5), m.bladeCore, tipX + 0.01, 0, 0);
       break;
     }
     case 'cross': {
-      // Light-cross scepter: short staff topped by a gold sun cross with a blue gem.
-      const len = 1.5, top = len * 0.78;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.15 + i * (len * 0.17), 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.25, 0, 0, 0, 0, 0.075);
-      wb.add(octGeo, m.gem, 0, -0.33, 0, 0, 0, 0, 0.03, 0.04, 0.03);
-      wb.b(tor(0.062, 0.016, 16, 6), 0, top + 0.02, 0, Math.PI / 2, 0, 0);
-      wb.g(rbox(0.075, 0.56, 0.065, 0.022), 0, top + 0.34, 0);
-      wb.g(rbox(0.4, 0.075, 0.065, 0.022), 0, top + 0.38, 0);
-      wb.g(tor(0.135, 0.03, 22, 8), 0, top + 0.38, 0);
-      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; wb.b(cone(0.03, 0.12, 6), Math.cos(a) * 0.24, top + 0.38 + Math.sin(a) * 0.24, 0, 0, 0, a - Math.PI / 2); }
-      wb.add(octGeo, m.gem, 0, top + 0.38, 0.05, 0, 0, 0, 0.065, 0.08, 0.05);
-      if (trim) addGemGlow(wgroup, 0, top + 0.38, 0.1, 0.34);
+      // Light-cross scepter: short staff, bronze collar, gold sun cross with a blue gem seated on the shaft top.
+      const top = 0.74;
+      wb.k(cyl(0.04, 0.046, 1.48, 12), 0, 0.0, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.36, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.add(octGeo, m.gem, 0, -0.68, 0.06, 0, 0, 0, 0.03, 0.04, 0.03);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.31;
+      wb.g(rbox(0.07, 0.42, 0.062, 0.022), 0, cy, 0);
+      wb.g(rbox(0.31, 0.07, 0.062, 0.022), 0, cy, 0);
+      wb.g(tor(0.108, 0.026, 20, 8), 0, cy, 0);
+      for (let i = 0; i < 4; i++) { const a = Math.PI / 4 + i * Math.PI / 2; wb.b(cone(0.028, 0.1, 6), Math.cos(a) * 0.19, cy + Math.sin(a) * 0.19, 0, 0, 0, a - Math.PI / 2); }
+      wb.add(octGeo, m.gem, 0, cy, 0.05, 0, 0, 0, 0.06, 0.075, 0.045);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.32);
       break;
     }
     case 'glaive': {
@@ -1092,8 +1209,13 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, top + 0.06, 0.035, 0, 0, Math.PI / 4);
       wb.add(octGeo, m.gem, 0, top + 0.06, 0.06, 0, 0, 0, 0.045, 0.055, 0.035);
       if (trim) addGemGlow(wgroup, 0, top + 0.06, 0.1, 0.3);
+      // Two swept wing blades per side. Each wing blade grows out of the collar ring / central blade base (no
+      // floating pieces): lower end seated at the guard, tip leaning up and out, finial cone seated on the tip.
       for (const sx of [-1, 1]) {
-        for (let i = 0; i < 2; i++) { wb.add(rbox(0.04, 0.42 - i * 0.08, 0.05, 0.02), m.blade, sx * (0.15 + i * 0.08), top + 0.26 + i * 0.04, 0, 0, 0, sx * (0.52 + i * 0.3)); wb.b(cone(0.03, 0.12, 6), sx * (0.28 + i * 0.14), top + 0.47 + i * 0.02, 0, 0, 0, sx * (0.52 + i * 0.3)); }
+        wb.add(rbox(0.045, 0.46, 0.055, 0.02), m.blade, sx * 0.17, top + 0.30, 0, 0, 0, -sx * 0.5);
+        wb.b(cone(0.032, 0.14, 6), sx * 0.30, top + 0.535, 0, 0, 0, -sx * 0.5);
+        wb.add(rbox(0.038, 0.30, 0.05, 0.018), m.blade, sx * 0.115, top + 0.19, 0, 0, 0, -sx * 0.75);
+        wb.b(cone(0.027, 0.11, 6), sx * 0.235, top + 0.325, 0, 0, 0, -sx * 0.75);
       }
       wb.add(rbox(0.09, 0.86, 0.05, 0.02), m.blade, 0, top + 0.5, 0);
       wb.add(cone(0.065, 0.3, 6), m.blade, 0, top + 1.06, 0);
@@ -1119,56 +1241,64 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'lantern': {
-      // Soul lantern: dark staff with a ring crook and a caged violet orb.
-      const len = 1.9, top = len * 0.3 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.3, 0);
-      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.1 + i * 0.42, 0, Math.PI / 2, 0, 0);
+      // Soul lantern: dark staff, bronze collar, ring lantern with a caged violet orb seated on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
       wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
-      wb.b(cone(0.035, 0.14, 7), 0, -0.86, 0, Math.PI, 0, 0);
-      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.06, 0);
-      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.06, 0, Math.PI / 2, 0, 0);
-      wb.g(tor(0.18, 0.032, 22, 8), 0, top + 0.16, 0);
-      for (const [bx, bz] of [[0.11, 0.09], [-0.11, 0.09], [0.11, -0.09], [-0.11, -0.09]]) wb.g(cyl(0.014, 0.014, 0.36, 5), bx, top + 0.16, bz);
-      wb.g(sph(10, 8), 0, top + 0.36, 0, 0, 0, 0, 0.05, 0.035, 0.05);
-      wb.add(octGeo, m.blade, 0, top + 0.16, 0, 0, 0, 0, 0.15, 0.18, 0.15);
-      wb.add(octGeo, m.gem, 0, top + 0.16, 0.03, 0, 0, 0, 0.085, 0.1, 0.07);
-      if (trim) addGemGlow(wgroup, 0, top + 0.16, 0.14, 0.5);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      if (trim) wb.add(cyl(0.036, 0.04, 0.3, 12), m.leather, 0, 0.0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.16, 10), 0, top + 0.07, 0);
+      const cy = top + 0.25;
+      wb.g(tor(0.15, 0.028, 22, 8), 0, cy, 0);
+      for (const [bx, bz] of [[0.092, 0.075], [-0.092, 0.075], [0.092, -0.075], [-0.092, -0.075]]) wb.g(cyl(0.013, 0.013, 0.27, 5), bx, cy, bz);
+      wb.g(sph(10, 8), 0, cy + 0.17, 0, 0, 0, 0, 0.048, 0.032, 0.048);
+      wb.b(tor(0.06, 0.014, 14, 6), 0, cy - 0.15, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0, 0, 0.125, 0.15, 0.125);
+      wb.add(octGeo, m.gem, 0, cy, 0.03, 0, 0, 0, 0.075, 0.09, 0.065);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.13, 0.46);
       break;
     }
     case 'fang': {
-      // Beast-fang totem: wrapped shaft, bronze paw plate and three long curved fangs.
-      const len = 2.0, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.042, 0.048, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.06, 0.014, 16, 6), 0, -0.1 + i * 0.36, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.44, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.16, 7), 0, -0.58, 0, Math.PI, 0, 0);
-      wb.g(rbox(0.34, 0.13, 0.13, 0.035), 0, top + 0.03, 0);
-      wb.g(sph(10, 8), 0, top + 0.1, 0, 0, 0, 0, 0.06, 0.05, 0.06);
-      wb.add(octGeo, m.gem, 0, top + 0.03, 0.075, 0, 0, 0, 0.045, 0.055, 0.035);
-      if (trim) addGemGlow(wgroup, 0, top + 0.03, 0.11, 0.3);
-      for (const [sx, lean, lenF] of [[0, 0, 0.78], [-1, -0.42, 0.58], [1, 0.42, 0.58]] as [number, number, number][]) {
-        wb.add(rbox(0.085, lenF * 0.62, 0.075, 0.03), m.blade, sx * 0.17, top + 0.12 + lenF * 0.26, 0, 0, 0, lean);
-        wb.add(cone(0.05, lenF * 0.52, 6), m.blade, sx * (0.17 + Math.sin(-lean) * lenF * 0.62), top + 0.16 + lenF * 0.68, 0, 0, 0, lean + 0.15 * (sx === 0 ? 1 : sx));
-        wb.add(rbox(0.022, lenF * 0.5, 0.08, 0.006), m.bladeCore, sx * 0.17, top + 0.14 + lenF * 0.28, 0, 0, 0, lean);
+      // Beast-fang totem: dark wrapped shaft, bronze paw plate and three curved fangs seated on the plate.
+      const top = 0.82;
+      wb.k(cyl(0.042, 0.048, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.06, 0.014, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.075);
+      wb.b(cone(0.04, 0.15, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.066, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.g(rbox(0.30, 0.13, 0.13, 0.032), 0, top + 0.05, 0);
+      wb.g(sph(10, 8), 0, top + 0.12, 0, 0, 0, 0, 0.06, 0.05, 0.06);
+      wb.add(octGeo, m.gem, 0, top + 0.05, 0.07, 0, 0, 0, 0.04, 0.05, 0.032);
+      if (trim) addGemGlow(wgroup, 0, top + 0.05, 0.1, 0.28);
+      for (const [sx, lean, lenF] of [[0, 0, 0.5], [-1, -0.38, 0.38], [1, 0.38, 0.38]] as [number, number, number][]) {
+        // Fang blade seated in the paw plate, with its tip cone seated on the blade tip along the same lean axis.
+        const hb = lenF * 0.6, dirx = -Math.sin(lean), diry = Math.cos(lean);
+        const cx0 = sx * 0.13, cy0 = top + 0.12 + lenF * 0.28;
+        wb.add(rbox(0.075, hb, 0.07, 0.026), m.blade, cx0, cy0, 0, 0, 0, lean);
+        wb.add(cone(0.045, lenF * 0.5, 6), m.blade, cx0 + dirx * (hb * 0.5 + lenF * 0.1), cy0 + diry * (hb * 0.5 + lenF * 0.1), 0, 0, 0, lean);
+        wb.add(rbox(0.02, lenF * 0.45, 0.074, 0.005), m.bladeCore, cx0, cy0 + lenF * 0.02, 0, 0, 0, lean);
       }
       break;
     }
     case 'armillary': {
-      // Armillary staff: tall staff carrying three tilted star rings around a bright star.
-      const len = 2.2, top = len * 0.28 + len / 2;
-      wb.k(cyl(0.04, 0.046, len, 12), 0, len * 0.28, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.2 + i * 0.42, 0, Math.PI / 2, 0, 0);
-      wb.g(sph(14, 10), 0, -0.56, 0, 0, 0, 0, 0.075);
-      wb.b(cone(0.04, 0.16, 7), 0, -0.7, 0, Math.PI, 0, 0);
-      wb.b(tor(0.065, 0.016, 16, 6), 0, top - 0.02, 0, Math.PI / 2, 0, 0);
-      const cy = top + 0.24;
-      wb.g(tor(0.25, 0.022, 26, 7), 0, cy, 0, 0.35, 0, 0);
-      wb.g(tor(0.2, 0.017, 22, 6), 0, cy, 0, 1.05, 0.9, 0);
-      wb.b(tor(0.15, 0.014, 20, 6), 0, cy, 0, 0.2, 0.5, 0.9);
-      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; wb.g(octGeo, Math.cos(a) * 0.25, cy + Math.sin(a) * 0.25 * 0.94, Math.sin(a) * 0.09, 0, 0.4, 0, 0.036, 0.05, 0.036); }
-      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0.4, 0, 0.1, 0.13, 0.1);
-      wb.add(octGeo, m.gem, 0, cy, 0, 0, 0.4, 0, 0.055, 0.07, 0.055);
-      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.46);
+      // Armillary staff: dark staff, bronze collar, three tilted star rings around a bright star, on the shaft top.
+      const top = 0.82;
+      wb.k(cyl(0.04, 0.046, 1.56, 12), 0, 0.04, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.058, 0.012, 16, 6), 0, -0.6 + i * 0.38, 0, Math.PI / 2, 0, 0);
+      wb.g(sph(14, 10), 0, -0.72, 0, 0, 0, 0, 0.07, 0.09, 0.07);
+      wb.b(cone(0.035, 0.14, 7), 0, -0.82, 0, Math.PI, 0, 0);
+      wb.b(tor(0.062, 0.018, 16, 6), 0, top - 0.03, 0, Math.PI / 2, 0, 0);
+      wb.k(cyl(0.028, 0.036, 0.22, 10), 0, top + 0.09, 0);
+      const cy = top + 0.33;
+      wb.g(tor(0.22, 0.022, 26, 7), 0, cy, 0, 0.35, 0, 0);
+      wb.g(tor(0.18, 0.017, 22, 6), 0, cy, 0, 1.05, 0.9, 0);
+      wb.b(tor(0.135, 0.014, 20, 6), 0, cy, 0, 0.2, 0.5, 0.9);
+      for (let i = 0; i < 4; i++) { const a = Math.PI * 0.25 + i * Math.PI / 2; wb.g(octGeo, Math.cos(a) * 0.22, cy + Math.sin(a) * 0.22 * 0.94, Math.sin(a) * 0.08, 0, 0.4, 0, 0.034, 0.048, 0.034); }
+      wb.add(octGeo, m.blade, 0, cy, 0, 0, 0.4, 0, 0.095, 0.125, 0.095);
+      wb.add(octGeo, m.gem, 0, cy, 0, 0, 0.4, 0, 0.05, 0.066, 0.05);
+      if (trim) addGemGlow(wgroup, 0, cy, 0.1, 0.44);
       break;
     }
   }
@@ -1179,6 +1309,14 @@ export interface RigAnim {
   move: number; // 0..1 blend weight (speed / run speed)
   attack: number; // 0..1 progress, -1 if inactive
   cast: number; // 0..1 progress, -1 if inactive
+  /** Ground speed in m/s; drives stride length and cadence so the planted foot matches the floor. Optional. */
+  speed?: number;
+  /** 0..1 progress of the hit flinch, -1 or omitted when inactive. Optional. */
+  hit?: number;
+  /** 0..1 progress of the dodge roll and settle, -1 or omitted when inactive. Optional. */
+  dodge?: number;
+  /** 0..1 progress of the jump / fall / landing clip, -1 or omitted when inactive. Optional. */
+  jump?: number;
 }
 export interface HeroStats { detail: HeroDetail; triangles: number; meshDraws: number; sprites: number; materials: string[] }
 export interface HeroSockets { handR: THREE.Group; handL: THREE.Group; back: THREE.Group }
@@ -1244,8 +1382,18 @@ export class HeroRig {
   private tabard = new THREE.Group();
   private capeMesh: THREE.Mesh | null = null;
   private capeBase: Float32Array | null = null;
+  private capeGW = 0;
+  private capeGH = 0;
   private torsoBaseY = 1.28;
   private tPose = { walkK: 0, runK: 0 };
+  // Animation state (all scalars, so update() allocates nothing).
+  private gPhase = 0; // stride phase, 2*PI per full cycle (two steps)
+  private gWalk = 0; // smoothed walk blend weight
+  private gRun = 0; // smoothed run blend weight
+  private ikA = 0; private ikB = 0; // two-bone leg IK output: hip rotation, knee rotation
+  private capeSX = 0.08; private capeSVX = 0; // cape lag spring
+  private tabSX = 0.05; private tabSVX = 0; // tabard lag spring
+  private hairSX = 0.03; private hairSVX = 0; // back hair lag spring
 
   constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean } = {}) {
     this.lineId = lineId;
@@ -1265,6 +1413,28 @@ export class HeroRig {
     const look = classLookFor(this.lineId, this.tier);
     this.look = look;
     this.weaponKind = look.weapon;
+    // Streetwear-as-armor kit for every class look: the clothes are the armor. The starter skater hero (Adventurer /
+    // Mercenary) is the visual base: an oversized hooded bomber, joggers, chunky sneakers and a knitted beanie, with the
+    // armor worked INTO the clothes (quilted panels, slim gold-and-bronze trim, a flat emblem and gem, small leg
+    // guards). Every line keeps its own palette; each tier adds richer layers (cowl, capelet, long coat, headgear).
+    const skater = true;
+    const merc = look.id === 'adventurer' || look.id === 'mercenary';
+    const tClamped = Math.max(0, Math.min(2, tier));
+    const lineKey = look.lineId ?? 'mercenary';
+    // Line palette tints (same shared plate material with vertex colours, no new material or draw).
+    const cream = new THREE.Color(look.colors.accent);
+    const brightGold = new THREE.Color(look.colors.primary);
+    const teal = new THREE.Color(look.colors.cloth);
+    const slate = new THREE.Color(merc ? 0x56657c : look.colors.dark); // loose jogger colour per line
+    // Sneaker colours: a dark coloured upper (line dark shade), light cream rubber parts and sole, dark matte outsole.
+    const rubberCream = new THREE.Color(look.colors.accent);
+    const sneakerUp = new THREE.Color(look.colors.dark).lerp(new THREE.Color(0x17191f), 0.3);
+    const soleDark = new THREE.Color(0x1d2026);
+    // Tier layers: tier 1 adds a cowl / capelet and extra trim, tier 2 adds the long coat tails and the full set.
+    const rich = tClamped >= 1;
+    const finalTier = tClamped >= 2;
+    const hoodUp = look.head === 'hood' || look.mantle === 'hood';
+    const longCoat = look.robe || look.cape === 'full';
     // Gameplay split stays by line: the Mercenary line swings in melee, the other four lines use the ranged attack.
     this.ranged = !(this.lineId === null || this.lineId === 'mercenary');
     this.rest = restPoseFor(look.weapon, this.ranged);
@@ -1275,8 +1445,10 @@ export class HeroRig {
     const dualBlade = (look.weapon === 'twin' || look.weapon === 'sunblade') && !wantsShield;
     const kit: KitCtx = { m, pal, trim, rivet };
     this.baseBladeEmissive = 0.42 + tier * 0.12;
-    const tClamped = Math.max(0, Math.min(2, tier));
     this.gemBase = 2.8 + tClamped * 0.25 + (fashion ? fashion.glowStrength * 0.5 : 0);
+    // Slightly taller and a touch leaner than the base hero: 5.5% taller, 3.5% wider, scaled about the soles so the
+    // boots still rest exactly on the ground line (root space y = 0 is the sole plane).
+    this.root.scale.set(1.035, 1.055, 1.035);
     this.root.add(this.body, this.aura);
     this.body.add(this.torso, this.legL, this.legR, this.cape);
 
@@ -1295,29 +1467,32 @@ export class HeroRig {
 
     // ============================================================ PELVIS, BELT, TASSETS
     const pel = mk();
-    pel.k(sph(14, 10), 0, 1.11, 0, 0, 0, 0, 0.19, 0.15, 0.15);
-    pel.k(sph(12, 8), 0, 1.2, 0, 0, 0, 0, 0.178, 0.1, 0.145);
-    // Wide leather belt with a gold buckle, bronze bands, keeper loops and a small red gem.
-    pel.add(cyl(0.186, 0.19, 0.085, 26, true), m.leather, 0, 1.245, 0, 0, 0, 0, 1, 1, 0.82);
-    pel.b(cyl(0.192, 0.192, 0.014, 26, true), 0, 1.286, 0, 0, 0, 0, 1, 1, 0.82);
-    pel.b(cyl(0.192, 0.192, 0.014, 26, true), 0, 1.204, 0, 0, 0, 0, 1, 1, 0.82);
-    pel.g(rbox(0.082, 0.085, 0.03, 0.012), 0, 1.245, 0.158);
-    pel.b(rbox(0.05, 0.052, 0.036, 0.008), 0, 1.245, 0.162);
-    pel.add(octGeo, m.gem, 0.01, 1.245, 0.174, 0, 0, 0, 0.022, 0.026, 0.016);
-    for (let i = 0; i < 12; i++) { const a = -1.05 + (i / 11) * 2.1; rivet(pel, Math.sin(a) * 0.163, 1.245, Math.cos(a) * 0.152); }
-    for (const sx of [-1, 1]) pel.g(rbox(0.03, 0.1, 0.014, 0.006), sx * 0.115, 1.245, 0.143, 0, sx * 0.62, 0);
-    // Tassets: layered hip plates (front, side, rear) with bronze edge strips, diamond stamp and rivets.
-    for (const sx of [-1, 1]) {
-      pel.g(rbox(0.17, 0.25, 0.035, 0.014), sx * 0.115, 1.07, 0.138, 0.14, 0, sx * 0.13);
-      pel.g(rbox(0.15, 0.1, 0.032, 0.014), sx * 0.128, 0.9, 0.162, 0.2, 0, sx * 0.13);
-      pel.b(rbox(0.175, 0.045, 0.04, 0.012), sx * 0.13, 0.95, 0.158, 0.14, 0, sx * 0.13);
-      pel.b(rbox(0.15, 0.035, 0.04, 0.012), sx * 0.108, 1.185, 0.118, 0.14, 0, sx * 0.13);
-      pel.b(rbox(0.032, 0.032, 0.016, 0.006), sx * 0.118, 1.08, 0.158, 0.14, 0, sx * 0.13 + Math.PI / 4);
-      rivet(pel, sx * 0.074, 1.175, 0.132, 0.012); rivet(pel, sx * 0.158, 1.17, 0.1, 0.012);
-      pel.g(rbox(0.15, 0.23, 0.04, 0.014), sx * 0.205, 1.07, 0.005, 0, sx * 1.57, sx * 0.08);
-      pel.g(rbox(0.136, 0.09, 0.036, 0.012), sx * 0.218, 0.92, 0.005, 0, sx * 1.57, sx * 0.08);
-      pel.b(rbox(0.155, 0.04, 0.045, 0.012), sx * 0.213, 0.955, 0.005, 0, sx * 1.57, sx * 0.08);
-      pel.k(rbox(0.19, 0.22, 0.035, 0.014), sx * 0.11, 1.08, -0.14, -0.12, 0, sx * 0.1);
+    {
+      // Streetwear hips built as one organic cloth profile: a crotch bridge between the thighs, a hip flare, a fuller
+      // seat at the back and a waistband under the jacket hem. Matte rubber belt band, matte diamond buckle with the
+      // belt gem and a soft cloth back pocket. No metal belt, no round hip balls, no hip plates.
+      const segPh = Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg)));
+      const rowsPh = this.detail === 'low' ? 4 : 7;
+      pel.add(loftClothGeo([
+        [0.97, 0.034, 0.05, 0, 0.0, 0.07], [1.0, 0.14, 0.098, 0, 0.002, 0.15],
+        [1.045, 0.208, 0.12, 0, 0.004, 0.19], [1.100, 0.218, 0.12, 0, 0.006, 0.198],
+        [1.170, 0.214, 0.12, 0, 0.002, 0.18], [1.245, 0.2, 0.122, 0, 0.0, 0.152],
+        [1.310, 0.192, 0.124, 0, 0.0, 0.14],
+      ], segPh, rowsPh, { amp: 0.007, n: 5, n2: 8, phase: 0.4, creases: 0.25 }), m.pants, 0, 0, 0);
+      const segPb = Math.max(16, Math.round(26 * Math.max(0.55, cfg.seg)));
+      pel.add(loftClothGeo([
+        [1.220, 0.204, 0.136, 0, 0.0, 0.156], [1.262, 0.202, 0.136, 0, 0.0, 0.150], [1.295, 0.198, 0.134, 0, 0.0, 0.144],
+      ], segPb, 3, { amp: 0.012, n: 18, n2: 7, phase: 0.2 }), m.pants, 0, 0, 0);
+      pel.add(loftClothGeo([
+        [1.258, 0.208, 0.14, 0, 0.0, 0.155], [1.272, 0.209, 0.141, 0, 0.0, 0.156], [1.286, 0.208, 0.14, 0, 0.0, 0.155],
+      ], segPb, 2, { amp: 0, n: 4, n2: 4, phase: 0 }), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
+      // Belt buckle and belt gem sit up under the jacket hem in a dark matte tone, so no pale diamond pokes out below
+      // the hem over the trousers.
+      pel.add(rbox(0.07, 0.07, 0.024, 0.01), m.matte, 0, 1.294, 0.128, 0, 0, Math.PI / 4, 1, 1, 1, soleDark);
+      if (trim) pel.add(octGeo, m.matte, 0, 1.294, 0.142, 0, 0, 0, 0.016, 0.02, 0.01, soleDark);
+      pel.add(rbox(0.11, 0.075, 0.016, 0.008), m.pants, 0, 1.10, -0.194, -0.10, 0, 0);
+      // Jogger fly seam down the front of the trouser seat.
+      pel.add(rbox(0.009, 0.15, 0.012, 0.004), m.matte, 0.004, 1.15, 0.126, -0.03, 0, 0, 1, 1, 1, new THREE.Color(look.colors.cloth).multiplyScalar(0.45));
     }
     pel.build(this.body);
 
@@ -1326,96 +1501,164 @@ export class HeroRig {
     const t = mk();
     t.k(sph(14, 10), 0, 0.2, 0, 0, 0, 0, 0.185, 0.24, 0.135);
     t.k(sph(12, 8), 0, 0.52, -0.01, 0, 0, 0, 0.2, 0.2, 0.14);
-    // Breastplate: sculpted cuirass with raised pectoral swell and a raised central keel.
-    t.g(sph(32, 24), 0, 0.44, 0.02, 0, 0, 0, 0.235, 0.24, 0.175);
-    for (const sx of [-1, 1]) t.g(sph(20, 14), sx * 0.085, 0.5, 0.135, 0.12, 0, sx * -0.12, 0.1, 0.08, 0.066);
-    t.g(sph(24, 18), 0, 0.24, 0.03, 0, 0, 0, 0.2, 0.15, 0.176);
-    // Raised chest ridge (keel) with gold crest and the red keel gem set in a diamond bezel.
-    t.g(rbox(0.03, 0.34, 0.05, 0.014), 0, 0.48, 0.206, -0.06, 0, 0);
-    t.g(rbox(0.18, 0.024, 0.04, 0.01), 0, 0.35, 0.208, 0.08, 0, 0);
-    t.b(rbox(0.1, 0.1, 0.022, 0.008), 0, 0.52, 0.222, -0.04, 0, Math.PI / 4);
-    t.add(octGeo, m.gem, 0, 0.52, 0.242, 0, 0, 0, 0.042, 0.052, 0.03);
-    // Sunward Vow heraldry: four short rays around the keel gem.
-    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2; t.b(rbox(0.016, 0.05, 0.016, 0.006), Math.cos(a) * 0.098, 0.52 + Math.sin(a) * 0.098, 0.213, -0.04, 0, a - Math.PI / 2); }
-    // Bronze trim bands, waist band and collar.
-    t.b(rbox(0.36, 0.03, 0.025, 0.01), 0, 0.285, 0.19, 0.1, 0, 0);
-    t.b(rbox(0.3, 0.024, 0.022, 0.008), 0, 0.635, 0.14, -0.25, 0, 0);
-    for (let i = 0; i < 6; i++) { const sx = i < 3 ? -1 : 1; const k = i % 3; rivet(t, sx * (0.05 + k * 0.06), 0.285 + k * 0.004, 0.202 - k * 0.017 * k, 0.012); }
-    // Fauld: four overlapping lames around the waist.
-    // Each lame overlaps the one below it (0.070 tall on a 0.060 pitch) and its bronze hem band rides on the lame edge.
-    for (let i = 0; i < 4; i++) {
-      t.g(cyl(0.198 + i * 0.011, 0.212 + i * 0.011, 0.070, 28, true), 0, 0.112 - i * 0.060, 0.005, 0, 0, 0, 1, 1, 0.8);
-      t.b(cyl(0.214 + i * 0.011, 0.214 + i * 0.011, 0.013, 28, true), 0, 0.079 - i * 0.060, 0.005, 0, 0, 0, 1, 1, 0.8);
-    }
-    // Backplate and spine ridge.
-    t.g(sph(18, 14), 0, 0.43, -0.07, 0, 0, 0, 0.205, 0.24, 0.155);
-    t.b(rbox(0.035, 0.36, 0.03, 0.01), 0, 0.42, -0.2);
-    for (const sx of [-1, 1]) {
-      t.k(rbox(0.035, 0.2, 0.16, 0.012), sx * 0.2, 0.36, 0, 0, 0, sx * 0.05);
-      t.b(rbox(0.045, 0.055, 0.04, 0.01), sx * 0.115, 0.63, 0.128, -0.3, 0, sx * 0.5);
-    }
-    // Gorget, tall collar crest behind the neck and neck.
-    t.g(cyl(0.12, 0.145, 0.11, 22, true), 0, 0.755, 0.005);
-    t.b(tor(0.123, 0.018, 22, 8), 0, 0.805, 0.005, Math.PI / 2, 0, 0);
-    t.b(tor(0.145, 0.014, 22, 8), 0, 0.705, 0.005, Math.PI / 2, 0, 0);
-    t.g(rbox(0.034, 0.17, 0.2, 0.016), 0, 0.83, -0.135, -0.3, 0, 0);
-    t.b(rbox(0.022, 0.09, 0.16, 0.01), 0, 0.885, -0.16, -0.36, 0, 0);
-    // Neck: one smooth lathe that flares from the jaw into the shoulders, with its top buried inside the head, so the
-    // head-to-neck join has no ring or step.
     {
-      const prof: THREE.Vector2[] = [];
-      for (let i = 0; i <= 12; i++) {
-        const sN = i / 12, yN = 0.672 + 0.262 * sN;
-        const rN = 0.066 - 0.005 * sm(0.35, 1.0, sN) + 0.032 * Math.pow(1 - sm(0.0, 0.44, sN), 1.6);
-        prof.push(new THREE.Vector2(rN, yN));
+      // Streetwear garment: ONE continuous oversized cloth jacket (hooded bomber, hoodie or long coat in the line's cloth
+      // colour), lofted as a soft body of revolution with baked drape folds, blousing over a ribbed elastic hem that
+      // sits loose at the hips, plus a soft drooping hood at the back. Soft shading comes from the cloth normals.
+      // Armor stays as small flat details only: the flat class emblem with its chest gem, slim shoulder and cuff trim
+      // and subtle padded quilting seams. No chest shell, no rib plates, no barrel tube.
+      const segT = Math.max(16, Math.round(30 * Math.max(0.55, cfg.seg)));
+      const rowsT = this.detail === 'low' ? 9 : this.detail === 'medium' ? 12 : 15;
+      // Organic jacket body follows the human torso under it: hem flare over the hips, a clear waist, a rib cage that
+      // carries the chest forward, wider shoulders than hips, then a trapezius slope into the neck. Asymmetric front and
+      // back depth plus a shifting ring centre follow the spine curve (chest forward, small of the back in, seat back).
+      t.add(loftClothGeo([
+        [0.02, 0.246, 0.17, 0, -0.004, 0.184], [0.085, 0.252, 0.172, 0, -0.006, 0.19],
+        [0.155, 0.243, 0.168, 0, -0.004, 0.186], [0.235, 0.224, 0.158, 0, 0.0, 0.17],
+        [0.31, 0.208, 0.15, 0, 0.002, 0.156], [0.385, 0.222, 0.17, 0, 0.008, 0.152],
+        [0.465, 0.252, 0.198, 0, 0.016, 0.16], [0.545, 0.282, 0.21, 0, 0.018, 0.166],
+        [0.61, 0.298, 0.19, 0, 0.012, 0.168], [0.66, 0.286, 0.162, 0, 0.004, 0.16],
+        [0.695, 0.236, 0.145, 0, -0.004, 0.148], [0.722, 0.15, 0.118, 0, -0.008, 0.118],
+        [0.742, 0.104, 0.098, 0, -0.01, 0.098],
+      ], segT, rowsT, { amp: 0.045, n: 7, n2: 11, phase: 0.4, creases: 0.3, hemWave: 0.014 }), m.cloth, 0, 0, 0);
+      // Cloth anatomy that reads through the jacket: soft trapezius rolls from the neck to the shoulders and two raised
+      // collarbone ridges from the sternal notch out to the shoulder points.
+      for (const sx of [-1, 1]) {
+        // Trapezius slope from neck to shoulder and a soft raglan shoulder yoke that drapes over the sleeve cap
+        // so the torso flows into the arm with no set-in seam step.
+        t.add(sph(14, 9), m.cloth, sx * 0.128, 0.684, -0.01, 0, -sx * 0.12, -sx * 0.36, 0.112, 0.032, 0.085);
+        t.add(sph(14, 9), m.cloth, sx * 0.282, 0.59, 0.0, 0, -sx * 0.1, -sx * 0.42, 0.06, 0.036, 0.078);
       }
-      t.add(new THREE.LatheGeometry(prof, Math.max(12, Math.round(24 * Math.max(0.6, cfg.seg)))), m.skin, 0, 0, -0.002);
+      // Ribbed elastic hem sitting loose at the hips: rib-knit band with one thin gold line, tucked under the bloused
+      // jacket. This thin line is the only gold on the jacket body besides the chest emblem.
+      t.add(loftClothGeo([[0.0, 0.226, 0.166], [0.03, 0.238, 0.178], [0.062, 0.24, 0.18], [0.085, 0.232, 0.172]], 40, 3, { amp: 0.035, n: 22, n2: 9, phase: 0.2 }), m.cloth, 0, 0, 0);
+      t.add(tor(0.238, 0.005, 24, 6), m.armor, 0, 0.058, 0, Math.PI / 2, 0, 0, 1, 0.755, 1, brightGold);
+      // Knit neckline collar in the accent cream and two short cream drawcords (no gold zip, no gold collar ring).
+      t.add(cyl(0.112, 0.122, 0.05, 22, true), m.matte, 0, 0.727, 0, 0, 0, 0, 1, 1, 0.9, cream);
+      // Subtle padded quilting seams down the jacket front in a darker shade of the line cloth (matte cloth, not metal).
+      const seam = new THREE.Color(look.colors.cloth).multiplyScalar(0.76);
+      for (const sx of [-1, 1]) {
+        t.add(rbox(0.006, 0.38, 0.014, 0.004), m.matte, sx * 0.112, 0.335, 0.158, -0.03, sx * -0.06, sx * 0.05, 1, 1, 1, seam);
+        if (rich) t.add(rbox(0.006, 0.18, 0.014, 0.004), m.matte, sx * 0.146, 0.52, 0.186, -0.03, sx * -0.1, sx * 0.07, 1, 1, 1, seam);
+      }
+      // Flat class emblem pressed into the chest cloth (the chest is carried forward): a low gold disc, a line-shaped
+      // mark, a bronze ring and the chest gem. Tier 2 adds an outer ring.
+      t.add(sph(20, 12), m.armor, 0, 0.50, 0.222, 0, 0, 0, 0.082, 0.082, 0.016, brightGold);
+      if (lineKey === 'mercenary') {
+        for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; t.add(rbox(0.012, i % 2 ? 0.046 : 0.06, 0.012, 0.005), m.armor, Math.cos(a) * 0.082, 0.50 + Math.sin(a) * 0.082, 0.222, 0.15, 0, a - Math.PI / 2, 1, 1, 1, brightGold); }
+      } else if (lineKey === 'magician') {
+        // Ember diamond with a short point above and below.
+        t.add(rbox(0.05, 0.05, 0.012, 0.006), m.armor, 0, 0.50, 0.228, 0.15, 0, Math.PI / 4, 1, 1, 1, brightGold);
+        for (const sy of [-1, 1]) t.add(rbox(0.014, 0.06, 0.012, 0.005), m.armor, 0, 0.50 + sy * 0.07, 0.224, 0.15, 0, 0, 1, 1, 1, brightGold);
+      } else if (lineKey === 'archer') {
+        // Two swept chevron bars over the disc.
+        for (const sx of [-1, 1]) t.add(rbox(0.016, 0.09, 0.012, 0.006), m.armor, sx * 0.034, 0.50, 0.226, 0.15, 0, sx * 0.62, 1, 1, 1, brightGold);
+      } else if (lineKey === 'priest') {
+        // Sun-cross.
+        t.add(rbox(0.016, 0.12, 0.012, 0.006), m.armor, 0, 0.50, 0.226, 0.15, 0, 0, 1, 1, 1, brightGold);
+        t.add(rbox(0.1, 0.016, 0.012, 0.006), m.armor, 0, 0.52, 0.226, 0.15, 0, 0, 1, 1, 1, brightGold);
+      } else {
+        // Summoner: crescent moon with a small star.
+        t.add(tor(0.046, 0.009, 16, 5), m.armor, 0, 0.50, 0.226, 0.15, 0, 0.6, 1, 1, 1, brightGold);
+        t.add(octGeo, m.armor, 0.03, 0.535, 0.226, 0.15, 0, 0, 0.014, 0.018, 0.012, brightGold);
+      }
+      t.add(tor(0.06, 0.008, 20, 6), m.armor, 0, 0.50, 0.23, 0.15, 0, 0, 1, 1, 1, pal.bronze);
+      if (finalTier) t.add(tor(0.072, 0.006, 20, 5), m.armor, 0, 0.50, 0.226, 0.15, 0, 0, 1, 1, 1, pal.gold);
+      t.add(octGeo, m.gem, 0, 0.50, 0.238, 0, 0, 0, 0.028, 0.034, 0.018);
+      // Soft drooping hood: a padded hood bag hanging down the back from the collar, the cowl roll at the nape and a
+      // cream accent edge on the hood; tier 2 adds a second soft fold roll. No gold toggle, no studs.
+      t.add(sph(18, 14), m.cloth, 0, 0.505, -0.21, 0.3, 0, 0, 0.185, 0.2, 0.112);
+      t.add(sph(14, 10), m.cloth, 0, 0.365, -0.222, 0.12, 0, 0, 0.132, 0.145, 0.078);
+      t.add(tor(0.172, 0.055, 20, 8), m.cloth, 0, 0.655, -0.145, Math.PI / 2 - 0.36, 0, 0, 1.22, 0.8, 1.0);
+      // Hood roll seam in the same jacket cloth (tucked on the roll, not a pale band across the back of the neck).
+      t.add(tor(0.128, 0.013, 20, 6), m.cloth, 0, 0.706, -0.136, Math.PI / 2 - 0.42, 0, 0, 1.18, 1.0, 1);
+      if (finalTier) t.add(sph(14, 10), m.cloth, 0, 0.3, -0.228, 0.05, 0, 0, 0.1, 0.085, 0.05);
+      // Cream cloth back yoke band (cloth, no gold studs).
+      t.add(rbox(0.24, 0.07, 0.022, 0.01), m.matte, 0, 0.44, -0.152, 0.06, 0, 0, 1, 1, 1, cream);
+    }
+    // Neck: an organic lofted column that flares from the jaw into the shoulders and leans slightly forward toward the
+    // head (the spine curve), with two raised sternocleidomastoid ridges from behind the ears down to the sternal
+    // notch. Its top is buried inside the head, so the head-to-neck join has no ring or step.
+    {
+      t.add(loftClothGeo([
+        [0.66, 0.105, 0.105, 0, -0.008, 0.1], [0.7, 0.078, 0.08, 0, -0.006, 0.074],
+        [0.75, 0.066, 0.068, 0, 0.0, 0.064], [0.81, 0.062, 0.066, 0, 0.008, 0.06],
+        [0.88, 0.064, 0.07, 0, 0.014, 0.062], [0.94, 0.07, 0.078, 0, 0.016, 0.068],
+      ], Math.max(14, Math.round(24 * Math.max(0.6, cfg.seg))), this.detail === 'low' ? 5 : 9, { amp: 0.012, n: 4, n2: 5, phase: 0.3 }), m.skin, 0, 0, 0);
+      for (const sx of [-1, 1]) t.add(sph(10, 6), m.skin, sx * 0.034, 0.81, 0.036, -0.28, 0, sx * 0.26, 0.009, 0.09, 0.011);
     }
     // Class mantle: fur (Mercenary, Beastmaster), the cloth half-mantle, or the collar / leaf / cowl kit.
     if (look.mantle === 'fur') {
-      // Fur mantle across the shoulders (kept low so it never reads as a beard).
-      t.add(tor(0.23, 0.05, 30, 8), m.fur, 0, 0.675, -0.075, Math.PI / 2, 0, 0.04, 1.28, 0.72, 0.95);
-      t.add(tor(0.2, 0.038, 26, 7), m.fur, 0, 0.7, -0.12, Math.PI / 2, 0, -0.05, 1.3, 0.7, 0.9);
+      // Beastmaster: a long shaggy fur collar. Two tidy soft fur rolls (neck roll and shoulder shawl, open at the front
+      // so the face stays clear) carry layers of long tapered fur locks that hang down over the shoulders, tilted
+      // outward and jittered in length, width and lean so the silhouette is ragged and shaggy instead of curly wool.
+      const furSeg = Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg)));
+      const furRows = this.detail === 'low' ? 4 : 6;
+      const rnd = (i: number, k: number): number => { const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453; return v - Math.floor(v); };
+      t.add(loftClothGeo([
+        [0.66, 0.208, 0.19], [0.71, 0.228, 0.204], [0.755, 0.208, 0.192], [0.8, 0.156, 0.146],
+      ], furSeg, furRows, { amp: 0.09, n: 10, n2: 16, phase: 0.4 }, 0.62, Math.PI * 2 - 1.24), m.fur, 0, 0, -0.022);
+      t.add(loftClothGeo([
+        [0.59, 0.262, 0.222], [0.63, 0.302, 0.25], [0.672, 0.304, 0.254], [0.715, 0.25, 0.218],
+      ], furSeg, furRows, { amp: 0.1, n: 9, n2: 15, phase: 1.3 }, 0.5, Math.PI * 2 - 1.0), m.fur, 0, 0, -0.036);
+      const up = new THREE.Vector3(0, 1, 0);
+      const furLock = (a: number, rx: number, rz: number, cy: number, len: number, wid: number, out: number, cone: boolean): void => {
+        const dir = new THREE.Vector3(Math.sin(a) * out, -1, Math.cos(a) * out).normalize();
+        const base = new THREE.Vector3(Math.sin(a) * rx, cy, Math.cos(a) * rz - 0.036);
+        const q = new THREE.Quaternion().setFromUnitVectors(up, dir);
+        const mid = base.clone().addScaledVector(dir, len * (cone ? 0.4 : 0.36));
+        const mtx = new THREE.Matrix4().compose(mid, q, cone ? new THREE.Vector3(1, 1, 1) : new THREE.Vector3(wid, len * 0.5, wid * 0.82));
+        const geo = cone ? new THREE.ConeGeometry(wid, len, this.detail === 'low' ? 5 : 7, 1) : sphereGeo(8, 5);
+        t.addM(geo, m.fur, mtx);
+      };
+      // Four staggered rows of long locks from the neck down over the shoulders.
+      const furRings: [number, number, number, number, number, number][] = [
+        // [count, ring rx, ring rz, attach y, lock length, lock width]
+        [this.detail === 'low' ? 10 : 22, 0.207, 0.188, 0.752, 0.14, 0.034],
+        [this.detail === 'low' ? 10 : 22, 0.24, 0.208, 0.708, 0.17, 0.038],
+        [this.detail === 'low' ? 10 : 21, 0.284, 0.236, 0.664, 0.19, 0.04],
+        [this.detail === 'low' ? 9 : 19, 0.318, 0.262, 0.624, 0.17, 0.036],
+      ];
+      furRings.forEach(([count, rx, rz, cy, len, wid], row) => {
+        for (let i = 0; i < count; i++) {
+          const u = (i + 0.5 + (rnd(i, row) - 0.5) * 0.75) / count;
+          const a = 0.48 + u * (Math.PI * 2 - 0.96);
+          const jr = 0.92 + rnd(i, row + 5) * 0.18;
+          const jy = (rnd(i, row + 9) - 0.5) * 0.04;
+          const l = len * (0.74 + rnd(i, row + 13) * 0.6);
+          const w = wid * (0.75 + rnd(i, row + 25) * 0.6);
+          // Locks hang mostly downward with only a slight outward flick, like long shaggy fur draping over the shoulders.
+          const out = 0.1 + rnd(i, row + 31) * 0.26;
+          furLock(a, rx * jr, rz * jr, cy + jy, l, w, out, rnd(i, row + 37) > 0.36);
+        }
+      });
     }
     if (look.mantle === 'fur' || look.mantle === 'cloth' || look.mantle === 'leaf') {
       // Cloth half-mantle with baked folds pinned by two gold clasps, over the fur (merged into the torso bins).
-      t.add(makeMantleGeo(), m.cloth, 0, 0.6, -0.012);
-      for (const sx of [-1, 1]) { t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.192, 0.2, 0, Math.PI / 4); t.b(sphereGeo(6, 4), sx * 0.085, 0.555, 0.208, 0, 0, 0, 0.013); }
-      t.b(tor(0.175, 0.011, 20, 6), 0, 0.435, -0.012, Math.PI / 2 + 0.1, 0, 0, 1, 1, 0.9);
+      t.add(makeMantleGeo(), m.cloth, 0, 0, -0.012);
+      for (const sx of [-1, 1]) { t.g(rbox(0.05, 0.05, 0.026, 0.01), sx * 0.085, 0.555, 0.194, 0.2, 0, Math.PI / 4); t.b(sphereGeo(6, 4), sx * 0.085, 0.555, 0.21, 0, 0, 0, 0.013); }
+      // Soft cloth trim line along the wavy capelet hem (bronze, follows the hem curve).
+      t.add(loftClothGeo([[0.452, 0.331, 0.205, 0, 0.0, 0.211], [0.462, 0.335, 0.208, 0, 0.0, 0.214]], Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg))), 1, { amp: 0.045, n: 8, n2: 13, phase: 0.4 }, 0.7, Math.PI * 2 - 1.4), m.armor, 0, 0, 0, 0, 0, 0, 1, 1, 1, pal.bronze);
     } else kitMantle(t, look, kit);
-    if (look.mantle === 'hood') kitHood(t, m, trim);
-    // Pauldrons: the house layered pauldron for 'large', the class kit for slim / spiked / winged, none for bare robes.
-    if (look.pauldron === 'large') {
-    for (const sx of [-1, 1]) {
-      const px = sx * 0.35, py = 0.63;
-      t.k(sph(16, 12), px + sx * 0.02, py - 0.02, 0, 0, 0, 0, 0.15, 0.14, 0.14);
-      t.g(sph(24, 16), px + sx * 0.075, py + 0.065, 0.0, 0.1, 0, sx * -0.32, 0.15, 0.125, 0.175);
-      t.g(sph(20, 14), px + sx * 0.155, py - 0.01, 0.0, 0.08, 0, sx * -0.42, 0.14, 0.105, 0.168);
-      t.b(rbox(0.13, 0.085, 0.3, 0.03), px + sx * 0.215, py - 0.09, 0.0, 0, 0, sx * -0.5);
-      t.g(rbox(0.1, 0.07, 0.27, 0.026), px + sx * 0.26, py - 0.155, 0.0, 0, 0, sx * -0.56);
-      t.g(rbox(0.085, 0.062, 0.24, 0.024), px + sx * 0.288, py - 0.215, 0.0, 0, 0, sx * -0.6);
-      t.b(tor(0.145, 0.012, 22, 8), px + sx * 0.16, py - 0.05, 0.0, 0.1, 0, sx * -0.42, 1, 0.78, 1.15);
-      t.g(rbox(0.036, 0.2, 0.22, 0.014), px + sx * 0.095, py + 0.2, 0.0, 0, 0, sx * -0.38);
-      t.b(rbox(0.026, 0.085, 0.26, 0.01), px + sx * 0.06, py + 0.2, -0.01, 0, 0, sx * -0.2);
-      t.b(rbox(0.07, 0.07, 0.028, 0.012), px + sx * 0.16, py + 0.045, 0.165, 0.15, 0, sx * -0.4 + Math.PI / 4);
-      t.add(octGeo, m.gem, px + sx * 0.165, py + 0.05, 0.186, 0, 0, 0, 0.03, 0.036, 0.026);
-      if (cfg.rivets) {
-        for (let i = 0; i < 4; i++) rivet(t, px + sx * (0.11 + i * 0.052), py + 0.02 - i * 0.055, 0.138 - i * 0.006);
-        for (let i = 0; i < 3; i++) rivet(t, px + sx * (0.13 + i * 0.06), py + 0.05 - i * 0.02, -0.155 + i * 0.01);
+    if (hoodUp) kitHood(t, m, trim);
+    // Shoulder armor is the slim yoke trim stitched onto the sleeves (no bulky pauldrons on any look).
+
+    if (longCoat) {
+      // Long coat / duster: an open-front cloth skirt lofted from the waist to mid-calf with soft drape folds, a wavy
+      // hem, an accent hem band and slim gold edge strips along the opening; tier 2 adds a shorter folded back layer.
+      const segC = Math.max(12, Math.round(22 * Math.max(0.55, cfg.seg)));
+      t.add(loftClothGeo([
+        [-0.86, 0.36, 0.3], [-0.62, 0.335, 0.278], [-0.36, 0.3, 0.248], [-0.14, 0.262, 0.214], [0.06, 0.228, 0.186],
+      ], segC, this.detail === 'low' ? 5 : 7, { amp: 0.075, n: 7, n2: 12, phase: 0.3, creases: 0.2, hemWave: 0.022 }, 0.28, Math.PI * 2 - 0.56), m.cloth, 0, 0, 0);
+      t.add(new THREE.CylinderGeometry(0.368, 0.368, 0.026, 22, 1, true, 0.28, Math.PI * 2 - 0.56), m.matte, 0, -0.866, 0.005, 0, 0, 0, 1, 1, 0.84, cream);
+      if (finalTier) {
+        t.add(loftClothGeo([
+          [-0.68, 0.32, 0.28], [-0.46, 0.29, 0.25], [-0.24, 0.25, 0.215], [-0.04, 0.205, 0.175],
+        ], Math.max(10, Math.round(16 * Math.max(0.55, cfg.seg))), 5, { amp: 0.06, n: 5, n2: 9, phase: 1.2, hemWave: 0.018 }, Math.PI * 0.62, Math.PI * 0.76), m.cloth, 0, 0, -0.03);
       }
     }
-    } else if (look.pauldron !== 'none') {
-      for (const sx of [-1, 1]) kitPauldron(t, look, sx, kit);
-    }
-    // Long robe skirt: an open-front cloth skirt from the waist to the ankles.
-    if (look.robe) {
-      const rg = new THREE.CylinderGeometry(0.215, 0.43, 1.16, 18, 2, true, 0.36, Math.PI * 2 - 0.72);
-      t.add(rg, m.cape, 0, -0.44, 0.005, 0, 0, 0, 1, 1, 0.86);
-      t.b(tor(0.218, 0.014, 22, 6), 0, 0.13, 0.005, Math.PI / 2, 0, 0, 1, 0.86, 1);
-      t.g(tor(0.43, 0.014, 26, 6), 0, -1.005, 0.005, Math.PI / 2, 0, 0.36, 1, 0.86, 1);
-    }
     t.build(this.torso);
-    addGemGlow(this.torso, 0, 0.52, 0.262, 0.15);
+    addGemGlow(this.torso, 0, 0.50, 0.275, 0.09);
 
     // ============================================================ HEAD (7.5-head heroic proportion)
     this.head.position.set(0, 0.9, 0.012);
@@ -1424,11 +1667,13 @@ export class HeroRig {
     headCore.position.set(0, 0.07, 0.0);
     headCore.scale.setScalar(0.72);
     this.head.add(headCore);
-    const EX = FACE.eyeX, EY = FACE.eyeY, EZ = FACE.eyeZ, ER = FACE.eyeR;
+    // Big anime eyes for every look (same eye centre, larger eyeball, more open lids and a bigger iris).
+    const eye = EYE_ANIME;
+    const EX = eye.eyeX, EY = eye.eyeY, EZ = eye.eyeZ, ER = eye.eyeR;
     const lidSegA = Math.round(12 * Math.max(0.6, cfg.seg)), lidSegB = Math.max(3, Math.round(5 * Math.max(0.55, cfg.seg)));
     // Face mesh: sculpted head (painted atlas UVs) plus the static lower lids, one draw on the face material.
     {
-      const fm = new THREE.Mesh(makeHeadGeo(cfg.headW, cfg.headH, lidSegA, lidSegB), m.face);
+      const fm = new THREE.Mesh(makeHeadGeo(cfg.headW, cfg.headH, lidSegA, lidSegB, eye), m.face);
       fm.castShadow = true; fm.receiveShadow = true;
       headCore.add(fm);
     }
@@ -1463,7 +1708,7 @@ export class HeroRig {
       this.eyeGaze = new THREE.Group();
       this.eyeGaze.position.set(0, EY, EZ);
       headCore.add(this.eyeGaze);
-      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, 0.0116 / irisR));
+      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, eye.irisR / irisR));
       const iSeg = Math.max(12, Math.round(22 * Math.max(0.6, cfg.seg))), iRing = Math.max(3, Math.round(4 * Math.max(0.6, cfg.seg)));
       const irisParts: THREE.BufferGeometry[] = [], corneaParts: THREE.BufferGeometry[] = [];
       const cSeg = Math.max(10, Math.round(16 * Math.max(0.6, cfg.seg))), cRing = Math.max(6, Math.round(9 * Math.max(0.6, cfg.seg)));
@@ -1481,7 +1726,7 @@ export class HeroRig {
     }
     // Upper lids: both in one mesh, a spherical band over each eyeball; the blink rotates it down around the eye centres.
     {
-      const upper = mergeGeometries([makeLidBand(-EX, -1, true, lidSegA, lidSegB), makeLidBand(EX, 1, true, lidSegA, lidSegB)], false)!;
+      const upper = mergeGeometries([makeLidBand(-EX, -1, true, lidSegA, lidSegB, eye), makeLidBand(EX, 1, true, lidSegA, lidSegB, eye)], false)!;
       this.lidMesh = new THREE.Mesh(upper, m.face);
       this.lidMesh.castShadow = false; this.lidMesh.receiveShadow = true;
       headCore.add(this.lidMesh);
@@ -1495,23 +1740,24 @@ export class HeroRig {
       const LV0 = 0.754, LV1 = 0.996;
       const hv = (a: number, b: number): number => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
       // One dense row of fine lash cards rooted right on the lid margin: it reads as a continuous lash line, not as dots.
-      const nPerRow = this.detail === 'low' ? 14 : this.detail === 'medium' ? 20 : 28;
+      const nPerRow = (this.detail === 'low' ? 14 : this.detail === 'medium' ? 20 : 28) + (eye === EYE_ANIME ? 10 : 0);
+      const LW = eye === EYE_ANIME ? 1.45 : 1; // bold dark anime lash line
       for (const sx of [-1, 1]) {
         for (let i = 0; i < nPerRow; i++) {
           const sd = i + (sx > 0 ? 7 : 0);
           const h1 = hv(sd, 1), h2 = hv(sd, 2), h3 = hv(sd, 3), h4 = hv(sd, 4);
           const u = (i + 0.5 + (h1 - 0.5) * 0.35) / nPerRow, ap = -0.86 + 1.78 * u, a = ap * sx;
           const rowB = 0.0008 + h2 * 0.0016;
-          const b = lidMargin(ap, true) + rowB;
+          const b = lidMargin(ap, true, eye) + rowB;
           const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
-          const rr = LID_R * 1.02;
+          const rr = (ER + 0.0036) * 1.02;
           const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
           let nx2 = ct * sa, ny2 = st, nz2 = LID_Z * ct * ca; const nl = Math.hypot(nx2, ny2, nz2) || 1; nx2 /= nl; ny2 /= nl; nz2 /= nl;
           let tx = ct * ca, ty2 = 0, tz = -ct * sa; const tl = Math.hypot(tx, ty2, tz) || 1; tx /= tl; tz /= tl;
           const lift = 0.20 + 0.10 * h3;
-          const len = (0.0034 + 0.0024 * u) * (0.85 + 0.30 * h3);
+          const len = (0.0034 + 0.0024 * u) * (0.85 + 0.30 * h3) * LW;
           const dx = nx2 * lift * 0.7 + (0.16 + 0.26 * u) * sx + (h4 - 0.5) * 0.07, dy = ny2 * lift * 0.7 + 0.30 + 0.16 * u, dz = nz2 * lift * 0.7 + 0.08;
-          const wHalf = 0.00060 + 0.00022 * h2;
+          const wHalf = (0.00060 + 0.00022 * h2) * LW;
           const txp = bx + dx * len, typ = by + dy * len, tzp = bz + dz * len;
           const i0 = push(bx - tx * wHalf, by, bz - tz * wHalf); const i1 = push(bx + tx * wHalf, by, bz + tz * wHalf);
           // A tapered quad: the two root corners and two tip corners, the tip narrower than the root.
@@ -1579,7 +1825,7 @@ export class HeroRig {
         const segsA = 10, pos: number[] = [], uv: number[] = [], idx: number[] = [];
         const R = ER + 0.0007;
         for (let i = 0; i <= segsA; i++) {
-          const ap = -0.9 + 1.8 * (i / segsA), a = ap * sx, m0 = lidMargin(ap, upper);
+          const ap = -0.9 + 1.8 * (i / segsA), a = ap * sx, m0 = lidMargin(ap, upper, eye);
           const bs = upper ? [m0 - 0.055, m0 + 0.02] : [m0, m0 + 0.06];
           for (let j = 0; j < 2; j++) {
             const b = bs[j];
@@ -1609,14 +1855,14 @@ export class HeroRig {
     // ---------- Hair: dark scalp under-layer, alpha strand shell, swept crown, sides, fringe and long shoulder locks
     const hairRoot = new THREE.Group();
     headCore.add(hairRoot);
-    const scalpSeg = this.detail === 'low' ? 14 : this.detail === 'medium' ? 22 : 30;
-    const scalpRings = this.detail === 'high' ? 6 : 4;
+    const scalpSeg = this.detail === 'low' ? 12 : this.detail === 'medium' ? 22 : 26;
+    const scalpRings = this.detail === 'high' ? 5 : 4;
     const hb = mk();
     hb.add(makeScalpGeo(scalpSeg, scalpRings, 0.005, 1, 0, 0.02), m.hair, 0, 0, 0);
-    hb.build(hairRoot, false);
     const shell = new THREE.Mesh(makeScalpGeo(scalpSeg, Math.max(3, scalpRings - 1), 0.012, 2, Math.PI, 0.09), m.hairShell);
     shell.castShadow = false; shell.receiveShadow = true;
     hairRoot.add(shell);
+    if (skater) shell.visible = false;
 
     // Flow cards in two groups (back/crown pivots at the crown, front/face-framing pivots at the crown-front).
     const backPivot = new THREE.Vector3(0, 0.16, -0.07), frontPivot = new THREE.Vector3(0, 0.16, -0.01);
@@ -1740,6 +1986,109 @@ export class HeroRig {
       frontMesh.castShadow = false; frontMesh.receiveShadow = true;
       this.hairFront.add(frontMesh);
       this.hairCardCount = bk.length + fr.length;
+      {
+        // Spiky anime hair for every look: the long flow cards are hidden and a set of chunky flattened spikes take
+        // their place: a side-swept fringe under the headgear, side locks in front of the ears and short flips around
+        // the back and nape. One hair-material bin (same draw budget), roots on the skull surface.
+        this.hairBack.visible = false; this.hairFront.visible = false; this.hairCardCount = 0;
+        const hsp = hb; // scalp and spikes merge into one hair draw
+        let spAll = 0, spKeep = 0;
+        const spike = (rx: number, ry: number, rz: number, lx: number, ly: number, lz: number, len: number, w: number, flat: number, bend: number): void => {
+          const idx = spAll++;
+          // A raised hood covers the head: no spikes poking through the cloth.
+          if (hoodUp) return;
+          // LOD: medium and low keep fewer spikes (the fringe and side locks are kept first).
+          if (this.detail === 'medium' && idx % 4 === 0) return;
+          if (this.detail === 'low' && idx % 2 === 1) return;
+          spKeep++;
+          const k = 1 / Math.hypot(rx / HR.x, ry / HR.y, rz / HR.z);
+          const g = cone(w, len, 6).clone();
+          g.translate(0, len * 0.5, 0);
+          g.scale(1, 1, flat);
+          const pa = g.attributes.position;
+          for (let i = 0; i < pa.count; i++) { const t = pa.getY(i) / len; pa.setZ(i, pa.getZ(i) - bend * t * t * len); }
+          g.computeVertexNormals();
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(lx, ly, lz).normalize());
+          g.applyQuaternion(q);
+          g.translate(rx * k * 0.96, ry * k * 0.96, rz * k * 0.96);
+          hsp.add(g, m.hair, 0, 0, 0);
+        };
+        // Soft fringe: short tapered 3D locks that sit on the forehead from under the hat rim to just above the brow
+        // line. Each lock follows the sculpted skull between two (azimuth, height) points and has an elliptical
+        // cross-section, wide across the forehead and thick along the skull normal, so it has real volume and rounded
+        // normals (soft shading and strand sheen) instead of a flat black card. The open root end stays buried in the
+        // scalp under the rim, so the fringe never crosses the eyes. Azimuth 0 is the face front, +x is his left.
+        let flAll = 0;
+        const fringeLock = (a0: number, ny0: number, a1: number, ny1: number, w0: number, w1: number, th0: number, th1: number): void => {
+          const idx = flAll++;
+          if (hoodUp) return;
+          // LOD: low keeps the three centre locks only (the outer locks are tiny at that distance).
+          if (this.detail === 'low' && (idx === 0 || idx === 4)) return;
+          spKeep++;
+          const segs = this.detail === 'high' ? 3 : 2;
+          const sides = this.detail === 'low' ? 4 : 5;
+          const spine: THREE.Vector3[] = [], nrms: THREE.Vector3[] = [];
+          for (let i = 0; i <= segs; i++) {
+            const t = i / segs;
+            const a = a0 + (a1 - a0) * t, ny = ny0 + (ny1 - ny0) * t;
+            const c = Math.sqrt(Math.max(0, 1 - ny * ny));
+            const nx = c * Math.sin(a), nz = c * Math.cos(a);
+            const sp = headSculpt(nx, ny, nz);
+            const n = new THREE.Vector3(nx / HR.x, ny / HR.y, nz / HR.z).normalize();
+            const lift = 0.005 + 0.004 * t + 0.005 * Math.sin(Math.PI * t);
+            spine.push(new THREE.Vector3(sp[0], sp[1], sp[2]).addScaledVector(n, lift));
+            nrms.push(n);
+          }
+          const pos: number[] = [], uv: number[] = [], idxs: number[] = [];
+          for (let i = 0; i < segs; i++) {
+            const t = i / segs;
+            const tan = spine[Math.min(segs, i + 1)].clone().sub(spine[Math.max(0, i - 1)]).normalize();
+            const side = new THREE.Vector3().crossVectors(nrms[i], tan).normalize();
+            const w = w0 + (w1 - w0) * Math.pow(t, 0.8), th = th0 + (th1 - th0) * Math.pow(t, 0.8);
+            for (let k = 0; k < sides; k++) {
+              const phi = (k / sides) * Math.PI * 2;
+              const cw = Math.cos(phi) * w, sw = Math.sin(phi) * th;
+              pos.push(spine[i].x + side.x * cw + nrms[i].x * sw, spine[i].y + side.y * cw + nrms[i].y * sw, spine[i].z + side.z * cw + nrms[i].z * sw);
+              uv.push(k / sides, 1 - t);
+            }
+          }
+          const tipI = segs * sides;
+          pos.push(spine[segs].x, spine[segs].y, spine[segs].z); uv.push(0.5, 0);
+          for (let i = 0; i < segs - 1; i++) for (let k = 0; k < sides; k++) {
+            const a = i * sides + k, b = (i + 1) * sides + k, a1 = i * sides + (k + 1) % sides, b1 = (i + 1) * sides + (k + 1) % sides;
+            idxs.push(a, a1, b, a1, b1, b);
+          }
+          const last = (segs - 1) * sides;
+          for (let k = 0; k < sides; k++) idxs.push(last + k, last + (k + 1) % sides, tipI);
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+          g.setIndex(idxs); g.computeVertexNormals();
+          hsp.add(g, m.hair, 0, 0, 0);
+        };
+        // Fringe row, swept from the part on his right toward his left (+x). The roots sit at the hairline under any
+        // hat rim or circlet ring; the tips end around headCore y 0.09-0.10, above the brows and the eye tops.
+        fringeLock(-0.78, 0.61, -0.70, 0.545, 0.022, 0.006, 0.008, 0.0035);
+        fringeLock(-0.42, 0.625, -0.24, 0.455, 0.026, 0.007, 0.009, 0.004);
+        fringeLock(-0.10, 0.635, 0.10, 0.445, 0.027, 0.007, 0.009, 0.004);
+        fringeLock(0.24, 0.625, 0.40, 0.46, 0.026, 0.007, 0.009, 0.004);
+        fringeLock(0.62, 0.61, 0.72, 0.55, 0.022, 0.006, 0.008, 0.0035);
+        // Side locks: longer, thicker tufts each side in front of the ear, pointing down and out.
+        for (const sx of [-1, 1]) {
+          // Side locks: soft strands that fall down along the temple and cheek hugging the head, not flat fins.
+          spike(sx * 0.86, 0.46, 0.36, sx * 0.13, -0.96, 0.22, 0.135, 0.032, 0.56, 0.30);
+          spike(sx * 0.92, 0.40, -0.04, sx * 0.09, -0.97, -0.10, 0.130, 0.030, 0.56, 0.26);
+          spike(sx * 0.84, 0.42, -0.42, sx * 0.08, -0.94, -0.28, 0.115, 0.028, 0.56, 0.24);
+          // Back-of-head flips below the beanie and short tufts at the temples.
+          spike(sx * 0.62, 0.46, -0.64, sx * 0.36, -0.70, -0.62, 0.130, 0.038, 0.5, 0.24);
+          spike(sx * 0.28, 0.44, -0.88, sx * 0.10, -0.80, -0.60, 0.140, 0.038, 0.5, 0.22);
+          spike(sx * 0.80, 0.62, -0.26, sx * 0.28, -0.76, -0.36, 0.085, 0.026, 0.56, 0.20);
+        }
+        // Nape centre flip.
+        spike(0.0, 0.40, -0.92, 0.04, -0.86, -0.50, 0.115, 0.036, 0.5, 0.20);
+        hsp.build(hairRoot, false);
+        this.hairCardCount = spKeep;
+      }
     }
 
     // Fitted gold circlet that follows the skull surface, with the diamond brow ornament and the brow gem.
@@ -1780,63 +2129,88 @@ export class HeroRig {
       kitHeadgear(hk, look, kit);
       hk.build(this.head, false);
     }
+    // Knit beanie in the line's cloth colour with a folded accent cuff and a gold ring stripe, for looks without
+    // class headgear (crown, tiara, antlers or hood). The spiky fringe stays visible below the cuff. Low detail keeps
+    // only the knit cap (one draw).
+    if (look.head === 'none' && !hoodUp) {
+      const hk = mk();
+      hk.add(sph(24, 16), m.cloth, 0, 0.215, -0.006, 0.06, 0, 0, 0.126, 0.092, 0.145);
+      hk.add(cyl(0.121, 0.131, 0.055, 22, true), m.cloth, 0, 0.162, -0.006, 0.06, 0, 0, 1, 1, 1.14);
+      if (trim && !rich) {
+        // Cream knit beanie cuff in matte cloth; no gold stripe.
+        hk.add(tor(0.124, 0.025, 26, 8), m.matte, 0, 0.178, -0.006, Math.PI / 2 + 0.06, 0, 0, 1.0, 1.16, 1.0, cream);
+      }
+      hk.build(this.head, false);
+    }
 
 
     // ============================================================ ARMS
-    this.armL.position.set(-0.355, 0.615, 0.0);
-    this.armR.position.set(0.355, 0.615, 0.0);
+    // Slightly broader shoulders on the skater look (masculine read); other looks keep the base shoulder width.
+    const armX = 0.334;
+    this.armL.position.set(-armX, 0.615, 0.0);
+    this.armR.position.set(armX, 0.615, 0.0);
     this.torso.add(this.armL, this.armR);
     for (const [arm, fore, sx] of [[this.armL, this.foreL, -1], [this.armR, this.foreR, 1]] as [THREE.Group, THREE.Group, number][]) {
       const ab = mk();
-      ab.k(sph(10, 8), sx * 0.015, -0.01, 0, 0, 0, 0, 0.105, 0.105, 0.105);
-      ab.k(cyl(0.098, 0.08, 0.34, 10), 0, -0.21, 0, 0, 0, 0, 1, 1, 0.95);
-      if (!look.robe) {
-        // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
-        ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
-        // The plate runs down into the couter (no sleeve gap at the elbow); the bands hug the plate faces.
-        ab.g(rbox(0.148, 0.24, 0.142, 0.04), 0, -0.215, 0.008);
-        ab.b(tor(0.081, 0.011, 18, 6), 0, -0.318, 0.008, Math.PI / 2, 0, 0);
-        ab.b(tor(0.100, 0.011, 18, 6), 0, -0.145, 0.008, Math.PI / 2, 0, 0);
-        if (cfg.rivets) for (let i = 0; i < 3; i++) ab.b(sph(8, 6), sx * (0.02 + i * 0.03), -0.16 - (i % 2) * 0.06, 0.08, 0, 0, 0, 0.011);
-      } else {
-        // Robe sleeve: dark upper arm under a wide cloth sleeve with a bronze shoulder cord.
-        ab.add(cyl(0.105, 0.14, 0.4, 12, true), m.cape, 0, -0.22, 0);
-        ab.b(tor(0.102, 0.012, 18, 6), 0, -0.04, 0, Math.PI / 2, 0, 0);
+      {
+        // Human arm in the jacket sleeve: a rounded deltoid cap that bulges at the shoulder and tucks into the torso
+        // slope, a fuller bicep at the front and triceps at the back, then a taper to the elbow. The top leans inward
+        // over the trapezius so there is no set-in seam step; only light cloth creases near the elbow. No armor here.
+        const segS = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
+        const sl = sx; // lean direction: the sleeve top tucks inward toward the neck on each side
+        // One smooth rounded sleeve: the top starts tucked inside the trapezius, swells out into a round deltoid cap
+        // that curves down from the shoulder, carries a fuller bicep at the front and triceps at the back, then tapers
+        // gently to the elbow. Very light broad folds only (no ring creases, no banding), so the cloth reads soft.
+        // The sleeve narrows at the elbow on the FRONT only (the inner elbow crease) while the back stays full over the
+        // olecranon, so the elbow bends like a real arm: convex at the back, creased at the front. The forearm loft
+        // continues the exact same radius curve at the sides and back, so the two lofts meet tangentially with one weave
+        // density and the elbow reads as one soft fold, never a ring or a bracelet.
+        // Near the elbow the sleeve ends in a soft rolled fold of cloth (a rounded lip that swells, then curls in
+        // toward the forearm), like fabric bunched at a bent elbow. The forearm sleeve tucks inside this roll, so the
+        // joint is hidden under soft cloth with a rounded edge: no flat hem, no ring, no bracelet.
+        ab.add(loftClothGeo([
+          [-0.52, 0.063, 0.064, -0.002 * sl, -0.004, 0.072], [-0.505, 0.071, 0.072, -0.004 * sl, -0.004, 0.08],
+          [-0.48, 0.076, 0.078, -0.006 * sl, -0.004, 0.084], [-0.445, 0.075, 0.077, -0.008 * sl, -0.004, 0.08],
+          [-0.4, 0.073, 0.072, -0.01 * sl, -0.004, 0.079], [-0.36, 0.074, 0.082, -0.01 * sl, 0.0, 0.08],
+          [-0.29, 0.081, 0.091, -0.012 * sl, 0.002, 0.085], [-0.21, 0.089, 0.098, -0.014 * sl, 0.003, 0.09],
+          [-0.14, 0.095, 0.102, -0.014 * sl, 0.003, 0.096], [-0.09, 0.099, 0.105, -0.018 * sl, 0.002, 0.1],
+          [-0.05, 0.102, 0.106, -0.03 * sl, 0.001, 0.102], [-0.01, 0.101, 0.101, -0.058 * sl, 0.0, 0.1],
+          [0.02, 0.097, 0.097, -0.09 * sl, -0.001, 0.096], [0.045, 0.086, 0.086, -0.12 * sl, -0.003, 0.086],
+          [0.065, 0.07, 0.07, -0.135 * sl, -0.004, 0.07], [0.085, 0.042, 0.042, -0.15 * sl, -0.004, 0.042],
+          [0.1, 0.014, 0.014, -0.2 * sl, -0.004, 0.014],
+        ], segS, this.detail === 'low' ? 12 : 18, { amp: 0.014, n: 5, n2: 8, phase: 0.6, uvLen: 1.92 }), m.cloth, 0, 0, 0);
+        // Pointed olecranon bump on the back of the elbow (same cloth, the elbow bone in profile).
+        ab.add(sph(10, 7), m.cloth, 0, -0.455, -0.075, 0.2, 0, 0, 0.03, 0.04, 0.03);
       }
       ab.build(arm);
 
       fore.position.set(0, -0.44, 0);
       arm.add(fore);
       const fb = mk();
-      // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
-      if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
-      if (!look.robe) {
-        fb.g(sph(16, 12), 0, 0.005, 0.005, 0, 0, sx * 0.1, 0.097, 0.096, 0.101);
-        fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
-        fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
-        // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
-        fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
-        fb.b(tor(0.073, 0.012, 18, 6), 0, -0.305, 0.012, Math.PI / 2, 0, 0);
-        fb.b(tor(0.071, 0.011, 18, 6), 0, -0.045, 0.012, Math.PI / 2, 0, 0);
-        fb.g(rbox(0.034, 0.24, 0.03, 0.012), 0, -0.17, 0.076, 0.02, 0, 0);
-        fb.b(rbox(0.045, 0.07, 0.02, 0.008), 0, -0.17, 0.088);
-        rivet(fb, 0, -0.17, 0.1, 0.013);
-        // Gauntlet cuff: flared dark sleeve from the vambrace end to the bent wrist, with a bronze band and a gold rim.
-        const cuffTop = new THREE.Vector3(0, -0.292, 0.010), cuffBot = new THREE.Vector3(0, -0.400, 0.098);
-        const cuffAxis = cuffTop.clone().sub(cuffBot); const cuffLen = cuffAxis.length(); cuffAxis.normalize();
-        const cuffMid = cuffTop.clone().add(cuffBot).multiplyScalar(0.5);
-        const cuffRot = Math.atan2(cuffAxis.z, cuffAxis.y);
-        fb.k(cyl(0.072, 0.056, cuffLen, 14), cuffMid.x, cuffMid.y, cuffMid.z, cuffRot, 0, 0);
-        for (const [t, r, band, tube] of [[0.86, 0.071, 0, 0.010], [0.05, 0.059, 1, 0.009]] as [number, number, number, number][]) {
-          const p = cuffBot.clone().addScaledVector(cuffAxis, cuffLen * t);
-          if (band === 0) fb.b(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
-          else fb.g(tor(r, tube, 20, 6), p.x, p.y, p.z, cuffRot, 0, 0);
-        }
-      } else {
-        // Robe sleeve: wide cloth bell sleeve with a gold cuff ring and a bronze hem band.
-        fb.add(cyl(0.082, 0.15, 0.44, 12, true), m.cape, 0, -0.12, 0.02);
-        fb.g(tor(0.083, 0.012, 18, 6), 0, -0.035, 0.01, Math.PI / 2, 0, 0);
-        fb.b(tor(0.15, 0.01, 20, 6), 0, -0.33, 0.02, Math.PI / 2, 0, 0);
+      {
+        // Forearm sleeve that continues the upper sleeve at the elbow: the brachioradialis and extensor belly sit high
+        // near the elbow, then the arm slants slightly forward and tapers to a narrow wrist. The cuff slides over the
+        // wrist stub to meet the hand cleanly. Thin rib-knit cuff and one thin gold cuff line are the only trim.
+        const segF = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
+        // The forearm profile follows the same radius curve as the upper sleeve through the elbow (tight at the joint,
+        // bulging just below into the brachioradialis), and the cloth UV density matches the upper sleeve, so the two
+        // lofts cross on a shallow tangent with the same weave and the elbow reads as one soft crease instead of a ring
+        // or a bracelet. No extra fold band is added around the arm.
+        // Forearm top is tucked well inside the elbow roll and stays slimmer than the roll until the roll's lower lip,
+        // then widens into the brachioradialis bulge and tapers to the wrist.
+        fb.add(loftClothGeo([
+          [0.06, 0.066, 0.062, -0.008 * sx, -0.004, 0.07], [0.03, 0.069, 0.062, -0.008 * sx, -0.004, 0.075],
+          [0.0, 0.071, 0.06, -0.006 * sx, -0.004, 0.078], [-0.03, 0.073, 0.063, -0.004 * sx, -0.002, 0.08],
+          [-0.07, 0.075, 0.071, 0, 0.002, 0.082], [-0.12, 0.075, 0.08, 0, 0.004, 0.076],
+          [-0.17, 0.071, 0.077, 0, 0.008, 0.069], [-0.22, 0.065, 0.069, 0, 0.013, 0.062],
+          [-0.27, 0.057, 0.059, 0, 0.018, 0.054], [-0.325, 0.049, 0.052, 0, 0.024, 0.049],
+          [-0.36, 0.046, 0.048, 0, 0.028, 0.046],
+        ], segF, this.detail === 'low' ? 8 : 13, { amp: 0.014, n: 5, n2: 8, phase: 1.1, uvLen: 1.5 }), m.cloth, 0, 0, 0);
+        // Thin rib-knit wrist cuff in the jacket cloth that wraps the wrist stub, with one thin gold cuff line.
+        fb.add(loftClothGeo([
+          [-0.395, 0.05, 0.05, 0, 0.042, 0.05], [-0.36, 0.056, 0.056, 0, 0.036, 0.056], [-0.325, 0.052, 0.052, 0, 0.028, 0.052],
+        ], 26, 3, { amp: 0.015, n: 20, n2: 8, phase: 0.3 }), m.cloth, 0, 0, 0);
+        fb.add(tor(0.054, 0.0045, 18, 5), m.armor, 0, -0.345, 0.032, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
       }
       // Hand: sculpted skin with nails on the hand material, plus fitted plates in the armour bin (no extra draws).
       // The weapon arm uses its weapon's hand frame (cocked wrist for swords); the left arm uses the off-hand blade's
@@ -1844,17 +2218,22 @@ export class HeroRig {
       const hf = sx > 0 ? handFrameFor(look.weapon, 'R') : (dualBlade ? handFrameFor(look.weapon, 'L') : HAND_FRAME.L);
       const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
       // The empty off-hand hangs relaxed (half-curled fingers, thumb alongside); a fist only holds a weapon or shield.
-      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, M);
+      // Skater look: slightly bigger hands (chunky anime gloves read).
+      const hMat = M.clone();
+      if (skater) hMat.multiply(new THREE.Matrix4().makeScale(1.12, 1.12, 1.12));
+      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, hMat);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
       const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
-      const plate = (g: THREE.BufferGeometry, tint: THREE.Color, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): void => {
-        fb.addM(g, m.armor, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s))), tint);
-      };
-      plate(rbox(0.058, 0.044, 0.014, 0.010), pal.gold, 0, 0.040, 0.026);                    // back-of-hand plate
-      plate(rbox(0.090, 0.013, 0.014, 0.005), pal.bronze, 0, 0.091, 0.018, -0.18, 0, 0);      // knuckle bar
-      plate(tor(0.040, 0.013, 12, 5), pal.gold, 0, -0.004, 0.002, Math.PI / 2, 0, 0);          // wrist collar at the cuff mouth
-      for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(6, 4), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0056);
-      plate(rbox(0.024, 0.030, 0.012, 0.006), pal.gold, 0.043, 0.026, -0.004, 0.30, 0.20, -0.30); // thumb plate
+      if (skater) {
+        // Fingerless glove: dark cloth wraps over the palm, back of the hand and knuckles; the fingers stay bare skin,
+        // so the glove reads as fingerless. The armor hand plates sit over it.
+        const glove = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sc = 1): void => {
+          fb.addM(g, m.cloth, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sc, sc, sc))), slate);
+        };
+        glove(rbox(0.078, 0.04, 0.042, 0.018), 0, 0.014, 0.004);
+        glove(rbox(0.068, 0.022, 0.05, 0.014), 0, 0.058, 0.008, -0.12);
+        glove(rbox(0.024, 0.042, 0.03, 0.01), 0.036, 0.022, -0.004, 0.3, 0.2, -0.3);
+      }
       fb.build(fore);
     }
 
@@ -1863,49 +2242,68 @@ export class HeroRig {
       leg.position.set(sx * 0.16, 1.12, 0);
       this.body.add(leg);
       const lb = mk();
-      lb.k(sph(10, 8), 0, -0.02, 0, 0, 0, 0, 0.118, 0.118, 0.115);
-      lb.k(cyl(0.118, 0.098, 0.38, 12), 0, -0.24, 0, 0, 0, 0, 1, 1, 0.95);
-      if (!look.robe) {
-        // Cuisse: shaped thigh plate, raised centre, bronze bands and rivets.
-        lb.g(sph(22, 16), sx * 0.004, -0.16, 0.05, 0.06, 0, sx * -0.03, 0.128, 0.16, 0.12);
-        lb.g(rbox(0.19, 0.235, 0.045, 0.035), 0, -0.275, 0.088, 0.08, 0, 0);
-        lb.b(rbox(0.195, 0.038, 0.05, 0.012), 0, -0.372, 0.096, 0.08, 0, 0);
-        lb.b(tor(0.113, 0.014, 18, 8), 0, -0.09, 0, Math.PI / 2, 0, 0);
-        if (cfg.rivets) { rivet(lb, sx * 0.06, -0.36, 0.125, 0.012); rivet(lb, sx * -0.06, -0.36, 0.125, 0.012); }
+      {
+        // Loose jogger thigh in the darker trouser shade, following a real thigh: wide at the hip, fuller quad in front
+        // and hamstring at the back, tapering down to the knee, and set slightly outward at the top so a clear gap opens
+        // between the thighs. No thigh plate, no metal guard.
+        const segL = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
+        lb.add(loftClothGeo([
+          [-0.5, 0.07, 0.072, 0, 0.008, 0.07], [-0.44, 0.08, 0.084, 0.002 * sx, 0.008, 0.078],
+          [-0.36, 0.094, 0.102, 0.004 * sx, 0.01, 0.088], [-0.27, 0.107, 0.114, 0.007 * sx, 0.01, 0.098],
+          [-0.16, 0.116, 0.118, 0.009 * sx, 0.01, 0.112], [-0.07, 0.112, 0.108, 0.011 * sx, 0.008, 0.124],
+          [0.0, 0.094, 0.098, 0.012 * sx, 0.006, 0.114], [0.06, 0.066, 0.072, 0.012 * sx, 0.004, 0.082],
+          [0.1, 0.05, 0.056, 0.012 * sx, 0.002, 0.066], [0.14, 0.034, 0.04, 0.012 * sx, 0.0, 0.048],
+        ], segL, this.detail === 'low' ? 8 : 12, { amp: 0.045, n: 6, n2: 10, phase: 0.9, creases: 0.3 }), m.pants, 0, 0, 0);
       }
       lb.build(leg);
 
       shin.position.set(0, -0.5, 0);
       leg.add(shin);
       const sb = mk();
-      if (!look.robe) {
-        // Poleyn (knee cop) with side fan and stud.
-        sb.g(sph(20, 14), 0, 0.0, 0.05, 0, 0, 0, 0.106, 0.118, 0.112);
-        sb.b(rbox(0.135, 0.048, 0.045, 0.014), 0, -0.04, 0.098);
-        sb.g(cone(0.045, 0.1, 10), sx * 0.108, -0.01, 0.02, 0, 0, sx * 1.9);
-        // Greave: shaped shin plate with a centre ridge, two bronze bands and rivets.
-        sb.k(cyl(0.09, 0.07, 0.40, 12), 0, -0.26, 0);
-        sb.g(rbox(0.142, 0.38, 0.056, 0.035), 0, -0.26, 0.06);
-        sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.09, 0.064);
-        sb.b(rbox(0.15, 0.034, 0.062, 0.012), 0, -0.43, 0.06);
-        sb.g(rbox(0.03, 0.3, 0.034, 0.012), 0, -0.26, 0.09);
-        sb.b(tor(0.076, 0.012, 18, 8), 0, -0.455, 0, Math.PI / 2, 0, 0);
-        if (cfg.rivets) { rivet(sb, 0, -0.09, 0.098, 0.012); rivet(sb, 0, -0.43, 0.094, 0.012); }
-      } else {
-        // Robe boots: dark shin under a gold ankle ring (the sabaton below stays).
-        sb.k(cyl(0.088, 0.07, 0.34, 10), 0, -0.19, 0);
-        sb.b(tor(0.08, 0.013, 18, 6), 0, -0.06, 0, Math.PI / 2, 0, 0);
-        sb.g(tor(0.076, 0.012, 18, 6), 0, -0.36, 0, Math.PI / 2, 0, 0);
+      {
+        // Loose jogger shin in the darker trouser shade, built as a real lower leg: the calf bulges high on the back
+        // of the shin and tapers to a slim ankle, while the knee cap reads as a joint with a soft crease above it and a
+        // slight indent below (no stuck-on round pad). Cloth folds bunch above the elastic ankle cuff.
+        const segL = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
+        sb.add(loftClothGeo([
+          [-0.46, 0.058, 0.058, 0, 0.0, 0.056], [-0.43, 0.062, 0.062, 0, 0.002, 0.06],
+          [-0.38, 0.07, 0.068, 0, 0.006, 0.076], [-0.31, 0.083, 0.078, 0, 0.008, 0.095],
+          [-0.24, 0.09, 0.082, 0, 0.004, 0.099], [-0.17, 0.09, 0.084, 0, 0.0, 0.089],
+          [-0.11, 0.088, 0.086, 0, 0.006, 0.082], [-0.055, 0.088, 0.088, 0, 0.008, 0.081],
+          [0.0, 0.086, 0.102, 0, 0.012, 0.08], [0.045, 0.081, 0.087, 0, 0.008, 0.074],
+          [0.08, 0.07, 0.072, 0, 0.006, 0.068],
+        ], segL, this.detail === 'low' ? 7 : 11, { amp: 0.04, n: 6, n2: 10, phase: 0.9, creases: 0.3 }), m.pants, 0, 0, 0);
       }
-      // Sabaton: heel, instep, two overlapping toe lames and a dark sole. The sole sits on y = 0 in world space.
-      sb.g(rbox(0.12, 0.15, 0.15, 0.032), 0, -0.545, -0.028);
-      sb.g(rbox(0.125, 0.11, 0.18, 0.032), 0, -0.558, 0.068, 0.1, 0, 0);
-      sb.g(rbox(0.112, 0.07, 0.1, 0.026), 0, -0.578, 0.148, 0.18, 0, 0);
-      // Toe cap sits on the sole plane, not under it: the flat sole is the lowest part of the boot.
-      sb.g(sph(20, 14), 0, -0.566, 0.178, 0, 0, 0, 0.108, 0.055, 0.115);
-      sb.b(rbox(0.12, 0.038, 0.065, 0.012), 0, -0.562, 0.12, 0.25, 0, 0);
-      sb.b(rbox(0.132, 0.05, 0.105, 0.014), 0, -0.5, 0.022);
-      sb.k(rbox(0.128, 0.03, 0.37, 0.012), 0, -0.606, 0.065);
+      {
+        // Chunky skater sneaker built around a real foot last, all matte rubber and cloth (no metal): a smooth rounded
+        // sole (thin dark outsole under a cream midsole), a dark coloured upper with heel, ankle, instep slope and toe
+        // box, a thin cream rubber toe bumper, fine cream lace bars, a padded ankle collar and a slim cream side stripe.
+        const fSeg = Math.max(10, Math.round(16 * Math.max(0.55, cfg.seg)));
+        const fRows = this.detail === 'low' ? 5 : 8;
+        sb.add(loftFootGeo([
+          [-0.125, 0.014, 0.012, -0.609], [-0.095, 0.076, 0.017, -0.604], [-0.03, 0.09, 0.02, -0.601],
+          [0.05, 0.096, 0.02, -0.601], [0.115, 0.094, 0.019, -0.602], [0.172, 0.086, 0.017, -0.604],
+          [0.225, 0.07, 0.014, -0.607], [0.25, 0.05, 0.012, -0.609], [0.272, 0.02, 0.007, -0.614],
+        ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
+        sb.add(loftFootGeo([
+          [-0.1066, 0.014, 0.012, -0.585], [-0.0861, 0.08, 0.024, -0.584], [-0.0246, 0.1, 0.03, -0.581],
+          [0.0492, 0.108, 0.03, -0.581], [0.1148, 0.106, 0.028, -0.583], [0.1722, 0.096, 0.024, -0.583],
+          [0.2255, 0.076, 0.019, -0.586], [0.2583, 0.045, 0.013, -0.59], [0.2706, 0.012, 0.007, -0.595],
+        ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
+        sb.add(loftFootGeo([
+          [-0.0943, 0.034, 0.022, -0.562], [-0.0697, 0.078, 0.055, -0.529], [-0.0328, 0.082, 0.07, -0.512],
+          [0.0164, 0.088, 0.066, -0.516], [0.0697, 0.098, 0.058, -0.524], [0.1189, 0.104, 0.05, -0.532],
+          [0.1681, 0.099, 0.042, -0.539], [0.2132, 0.081, 0.034, -0.545], [0.246, 0.042, 0.02, -0.556],
+        ], fSeg, fRows), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, sneakerUp);
+        // Thin cream rubber toe bumper wrapped round the front of the toe box.
+        sb.add(loftFootGeo([
+          [0.2009, 0.09, 0.042, -0.54], [0.2255, 0.074, 0.034, -0.542], [0.2444, 0.047, 0.024, -0.549], [0.2567, 0.016, 0.012, -0.557],
+        ], fSeg, 4), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
+        // Fine cream lace bars across the instep.
+        for (let i = 0; i < 4; i++) sb.add(rbox(0.07, 0.006, 0.012, 0.003), m.matte, 0, -0.455 - i * 0.007, 0.045 + i * 0.0246, 0.26, 0, 0, 1, 1, 1, rubberCream);
+        // Padded ankle collar around the trouser cuff (no floating side tag).
+        sb.add(tor(0.07, 0.022, 18, 8), m.matte, 0, -0.43, -0.005, Math.PI / 2, 0, 0, 1, 1.05, 1, sneakerUp);
+      }
       sb.build(shin);
     }
 
@@ -1920,31 +2318,14 @@ export class HeroRig {
       this.cape.add(cm);
       this.capeMesh = cm;
       this.capeBase = new Float32Array(cg.attributes.position.array);
-      if (trim) {
+      this.capeGW = cfg.capeW;
+      this.capeGH = shortCape ? Math.max(6, Math.round(cfg.capeH * 0.5)) : cfg.capeH;
+      if (trim && !dualBlade) {
         const cb = mk();
         // Bronze clasp bar across the shoulders. No separate hem bars: the tail hems are cloth only.
         cb.b(rbox(shortCape ? 0.62 : 0.8, 0.055, 0.035, 0.014), 0, -0.01, -0.03);
         cb.build(this.cape, false);
       }
-    }
-
-    // ============================================================ TABARD (short cloth front with diamond trim)
-    if (trim) {
-      this.tabard.position.set(0, 0.02, 0.172);
-      this.torso.add(this.tabard);
-      const tg = tabardGeo();
-      const tm = new THREE.Mesh(tg, m.cloth);
-      tm.castShadow = true; tm.receiveShadow = true;
-      this.tabard.add(tm);
-      const tb = mk();
-      tb.g(rbox(0.21, 0.045, 0.022, 0.01), 0, -0.445, -0.04);
-      tb.b(rbox(0.05, 0.05, 0.016, 0.008), 0, -0.22, 0.008, 0, 0, Math.PI / 4);
-      tb.build(this.tabard, false);
-    } else {
-      // Low detail: the tabard is merged into the torso cloth bin (no sway, no separate draw).
-      const tb = mk();
-      tb.add(tabardGeo(), m.cloth, 0, 0.02, 0.172);
-      tb.build(this.torso, false);
     }
 
     // ============================================================ WEAPON SOCKETS AND WEAPONS
@@ -1978,7 +2359,7 @@ export class HeroRig {
       const sockL = weaponSocket(this.foreL, handFrameFor(look.weapon, 'L'), mount.q, mount.gripY); sockL.name = 'socket_weapon_l';
       const wo = new THREE.Group(); wo.name = 'weapon_off';
       const wb2 = mk();
-      buildClassWeapon(look.weapon, wb2, kit, m, addGemGlow, wo, true);
+      buildClassWeapon(look.weapon, wb2, { ...kit, trim: false }, m, addGemGlow, wo, true);
       wb2.build(wo);
       sockL.add(wo);
       this.offhand = wo;
@@ -2039,11 +2420,12 @@ export class HeroRig {
     // Base pose. The sword arm hangs forward of the body; the staff and bow arm hangs straighter so the weapon
     // stands upright in the fist (the fist's grip axis runs near the forearm).
     const rest0 = this.rest;
-    this.armL.rotation.set(0.02, 0.1, -0.07);
-    this.foreL.rotation.set(-0.12, 0, 0.02);
+    this.armL.rotation.set(0.02, 0.1, -0.1);
+    this.foreL.rotation.set(-0.16, 0, 0.03);
     this.armR.rotation.set(rest0.ax, 0, rest0.az);
     this.foreR.rotation.set(rest0.fx, 0, 0);
-    this.root.scale.setScalar(1.0);
+    // Slightly taller, a touch leaner: 5.5% taller and 3.5% wider than the base rig, scaled about the soles.
+    this.root.scale.set(1.035, 1.055, 1.035);
 
     // Budget report (walk the finished graph once).
     let tris = 0, meshes = 0, sprites = 0; const mats = new Set<string>();
@@ -2067,162 +2449,401 @@ export class HeroRig {
   /** Starts a blink on the next frame (the lids close and open over about 0.26 s). */
   triggerBlink(): void { this.blink = 1; this.blinkT = 2.6 + Math.random() * 2.0; }
 
+  // ---------------------------------------------------------------- animation helpers
+  /** Lowest sole corner height (body-local) for one leg posed with hip rotation legX and knee rotation shinX. */
+  private soleMinY(legX: number, shinX: number): number {
+    const cs = Math.cos(shinX), ss = Math.sin(shinX), cl = Math.cos(legX), sl = Math.sin(legX);
+    // Heel corner (z = -0.125) and toe corner (z = +0.272), unrolled so no array or iterator is created.
+    let y1 = SOLE_Y * cs + HEEL_OFF * ss - 0.5, z1 = SOLE_Y * ss - HEEL_OFF * cs;
+    const heel = HIP_Y + y1 * cl - z1 * sl;
+    y1 = SOLE_Y * cs - TOE_OFF * ss - 0.5; z1 = SOLE_Y * ss + TOE_OFF * cs;
+    const toe = HIP_Y + y1 * cl - z1 * sl;
+    return heel < toe ? heel : toe;
+  }
+
+  /**
+   * Two-bone leg IK in the sagittal plane. cornerZ selects the sole point that must reach the target: 0 = the
+   * under-ankle reference point, TOE_OFF = toe corner. (tz, ty) is the target in body space, hip pivot at (0, HIP_Y).
+   * Writes the hip rotation to ikA and the knee rotation to ikB.
+   */
+  private solveLeg(cornerZ: number, tz: number, ty: number): void {
+    const L1 = THIGH_L, L2 = Math.hypot(SOLE_Y, cornerZ), b0 = Math.atan2(cornerZ, SHIN_L);
+    const dy = HIP_Y - ty;
+    let d = Math.hypot(tz, dy);
+    const dMax = L1 + L2 - 0.0005, dMin = Math.abs(L1 - L2) + 0.01;
+    if (d > dMax) d = dMax; else if (d < dMin) d = dMin;
+    const betaD = Math.atan2(tz, dy);
+    let cg = (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d); cg = cg > 1 ? 1 : cg < -1 ? -1 : cg;
+    const gam = Math.acos(cg);
+    let cd = (L2 * L2 + d * d - L1 * L1) / (2 * L2 * d); cd = cd > 1 ? 1 : cd < -1 ? -1 : cd;
+    const del = Math.acos(cd);
+    // Two circle intersections: A has the knee forward of the hip-target line, B is the folded alternative.
+    const aA = -(betaD + gam), cA = b0 - (betaD - del), bA = cA - aA;
+    const aB = -(betaD - gam), cB = b0 - (betaD + del), bB = cB - aB;
+    const okA = bA >= -0.02, okB = bB >= -0.02;
+    if (okA && (!okB || bA <= bB)) { this.ikA = aA; this.ikB = bA; }
+    else { this.ikA = aB; this.ikB = bB; }
+  }
+
+  /** Gait body-height guess (body-local units, negative = hips lower) at stride phase p for a walk/run blend rk. */
+  private gaitBodyY(p: number, rk: number): number {
+    const sp = Math.sin(p);
+    return rk * (-GAIT_R.hipDrop + GAIT_R.bob * sp * sp) + (1 - rk) * (-0.07 - 0.022 * Math.cos(2 * p));
+  }
+
   update(dt: number, time: number, anim: RigAnim): void {
+    const sdt = dt > 0 ? Math.min(dt, 0.05) : 0;
     const idleState = anim.state === 'idle' || anim.state === 'attack' || anim.state === 'cast' || anim.state === 'dead';
     const mv = anim.move > 0 ? anim.move : (idleState ? 0 : 1);
-    let walkK = anim.state === 'walk' ? Math.min(1, mv) : 0;
-    let runK = anim.state === 'run' ? Math.min(1, mv) : 0;
-    if (walkK + runK > 1) { const s = walkK + runK; walkK /= s; runK /= s; }
-    this.tPose = { walkK, runK };
-    const gait = Math.max(walkK, runK);
+    const walkT = anim.state === 'walk' ? Math.min(1, mv) : 0;
+    const runT = anim.state === 'run' ? Math.min(1, mv) : 0;
+    // Smooth the gait weights so idle, walk and run flow into each other without a pop.
+    const gb = sdt > 0 ? Math.min(1, sdt * 14) : 1;
+    this.gWalk += (walkT - this.gWalk) * gb;
+    this.gRun += (runT - this.gRun) * gb;
+    if (this.gWalk < 0.0005) this.gWalk = 0;
+    if (this.gRun < 0.0005) this.gRun = 0;
+    const wW = this.gWalk, wR = this.gRun, wSum = wW + wR;
+    const gait = wSum > 1 ? 1 : wSum;
+    const idleW = 1 - gait;
+    this.tPose.walkK = wW; this.tPose.runK = wR;
 
-    // Idle breathing lifts the chest only (torso below); the feet stay planted on the ground line.
-    const breath = Math.sin(time * 1.5);
-    // Walk: 1.9 steps a second. Run: 3.3 steps a second. The body height comes from the ground contact below.
-    const walkPh = time * 6.4, runPh = time * 10.4;
-    // Idle weight shift and walk hip sway.
-    this.body.position.x = gait > 0.01 ? Math.sin(walkPh) * 0.02 * walkK + Math.sin(runPh) * 0.014 * runK : Math.sin(time * 0.65) * 0.012;
-    this.body.rotation.z = gait > 0.01 ? 0 : Math.sin(time * 0.65) * 0.012;
-    this.torso.rotation.x = runK * 0.14 + walkK * 0.04;
-    this.torso.rotation.y = 0;
-    this.torso.rotation.z = gait > 0.01 ? Math.sin(time * 0.65 + 0.6) * 0.012 * (1 - gait) : Math.sin(time * 0.65 + 0.6) * 0.014;
-    this.torso.position.y = this.torsoBaseY + breath * 0.005 - (1 - Math.cos(time * 1.5)) * 0.0;
+    const rest = this.rest;
+    const dual = this.offhand !== null;
+    const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
+    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
+    const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
 
-    // Legs: walk = smaller stride with heel roll; run = high knee lift and a forward lean.
-    const lenL = Math.sin(walkPh) * 0.42 * walkK;
-    const legRrun = Math.sin(runPh) * 0.8 * runK;
-    const swingL = lenL + legRrun;
-    const swingR = -lenL - legRrun;
-    this.legL.rotation.x = swingL;
-    this.legR.rotation.x = swingR;
-    this.shinL.rotation.x = Math.max(0, -swingL) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
-    this.shinR.rotation.x = Math.max(0, -swingR) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
-    // Ground contact: the legs swing from the hip and the shins fold, so the body rides on the lower foot. Track the
-    // four sole corners of both boots through the leg, shin and body-roll transforms and set the body height so the
-    // lowest sole corner rests exactly on the ground line (y = 0 in root space) in idle, walk, run and attack; the
-    // other foot lifts naturally with the stride. No whole-body lift, so the feet never hover above the floor.
-    const brC = Math.cos(this.body.rotation.z), brS = Math.sin(this.body.rotation.z);
-    let soleMin = 9;
-    for (const leg of [[-1, swingL, this.shinL.rotation.x], [1, swingR, this.shinR.rotation.x]] as [number, number, number][]) {
-      const cs = Math.cos(leg[2]), ss = Math.sin(leg[2]), cl = Math.cos(leg[1]), sl = Math.sin(leg[1]);
-      for (const sz of SOLE_Z) {
-        const y1 = SOLE_Y * cs - sz * ss - 0.5;
-        const z1 = SOLE_Y * ss + sz * cs;
-        const y2 = 1.12 + y1 * cl - z1 * sl;
-        soleMin = Math.min(soleMin, leg[0] * 0.16 * brS + y2 * brC);
+    // Stride phase follows the real ground speed so the stance foot moves at the speed the body travels.
+    const speedIn = anim.speed !== undefined && anim.speed > 0.05 ? anim.speed : (runT > 0 ? GAIT_R.vNom : GAIT_W.vNom);
+    const speed = speedIn < 0.2 ? 0.2 : speedIn;
+    const Tw = Math.max(0.42, Math.min(1.10, GAIT_W.step / (GAIT_W.duty * speed)));
+    const Tr = Math.max(0.16, Math.min(0.60, GAIT_R.step / (GAIT_R.duty * speed)));
+    if (wSum > 0.001) {
+      this.gPhase += ((wW * (Math.PI * 2 / Tw) + wR * (Math.PI * 2 / Tr)) / wSum) * sdt;
+      if (this.gPhase >= Math.PI * 2) this.gPhase -= Math.PI * 2;
+    }
+
+    // ---- gait legs: IK targets on the foot path (stance foot slides back under the body at exactly ground speed)
+    let glLX = 0, glRX = 0, gsLX = 0, gsRX = 0, gaitLeanZ = 0;
+    if (wSum > 0.001) {
+      const rk = wR / wSum;
+      const step = GAIT_W.step + (GAIT_R.step - GAIT_W.step) * rk;
+      const duty = GAIT_W.duty + (GAIT_R.duty - GAIT_W.duty) * rk;
+      const lift = GAIT_W.lift + (GAIT_R.lift - GAIT_W.lift) * rk;
+      const phi = this.gPhase;
+      // Body height under the gait: walk dips at the double support and rises at the passing pose; run is lower with a
+      // stronger springy bounce at every passing pose (one boot stays planted, so the feet never hover).
+      const bodyYGuess = this.gaitBodyY(phi, rk);
+      const cyc = Math.PI * 2;
+      const fEnd = cyc * duty;
+      // The run leans the hips slightly ahead of the stride centre; the leg targets shift back by the same amount so
+      // the world foot path stays centred and planted while the thighs swing further behind the body.
+      gaitLeanZ = rk * 0.05;
+      const hs0 = step * 0.5 / ROOT_SZ - gaitLeanZ;
+      const hs1 = -step * 0.5 / ROOT_SZ - gaitLeanZ;
+      const fullStep = step / ROOT_SZ;
+      const midC = -gaitLeanZ;
+      for (let li = 0; li < 2; li++) {
+        let u = phi + (li === 0 ? 0 : Math.PI);
+        if (u >= cyc) u -= cyc;
+        if (u < fEnd) {
+          // Stance: the planted foot (under-ankle reference) travels from in front of the hip to behind it at the
+          // exact ground speed; the ground clamp below sets the lowest sole corner on the floor.
+          this.solveLeg(0, hs0 - (u / fEnd) * fullStep, -bodyYGuess);
+        } else {
+          // Swing: target the lowest sole corner directly so the boot clears the floor by clearance and joins the
+          // next stance pose exactly at heel strike. Heel/toe corner positions come from the boundary stance poses.
+          const pStart = li === 0 ? 0 : Math.PI;
+          this.solveLeg(0, hs0, -this.gaitBodyY(pStart, rk));
+          const cStart = this.ikA + this.ikB;
+          const zHeel1 = hs0 - HEEL_OFF * Math.cos(cStart);
+          this.solveLeg(0, hs1, -this.gaitBodyY(pStart + fEnd, rk));
+          const cEnd = this.ikA + this.ikB;
+          const zToe0 = hs1 + (cEnd > 0 ? TOE_OFF : -HEEL_OFF) * Math.cos(cEnd);
+          const w = (u - fEnd) / (cyc - fEnd);
+          const sw = Math.sin(Math.PI * w);
+          const clearance = lift * Math.pow(sw > 0 ? sw : 0, 0.7);
+          const cy = -bodyYGuess + clearance;
+          if (w < 0.5) {
+            const e = w * 2, es = e * e * (3 - 2 * e);
+            this.solveLeg(TOE_OFF, zToe0 + (midC + TOE_OFF - zToe0) * es, cy);
+          } else {
+            const e = (w - 0.5) * 2, es = e * e * (3 - 2 * e);
+            this.solveLeg(-HEEL_OFF, midC - HEEL_OFF + (zHeel1 - midC + HEEL_OFF) * es, cy);
+          }
+        }
+        if (li === 0) { glLX = this.ikA; gsLX = this.ikB; } else { glRX = this.ikA; gsRX = this.ikB; }
       }
     }
-    this.body.position.y = -soleMin;
 
-    // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side). A dual-wield class
-    // carries its left blade in the same ready pose as the right arm, mirrored, so both blades hang clear of the legs.
-    const dual = this.offhand !== null;
-    const rest = this.rest;
-    const restX = rest.ax, restZ = rest.az, restFore = rest.fx;
-    // Weapon arm swing per gait: the elbow folds as the arm swings back so the blade keeps its idle angle and the tip
-    // stays above the ground through the whole stride.
-    const gW = Math.sin(walkPh) * walkK, gR = Math.sin(runPh) * runK;
-    const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
-    // A sword held upright runs with the forearm, so damp its gait swing: the hand moves a little with the stride
-    // while the upright blade stays clear of the shoulder, hip and legs.
-    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
-    const swingComp = this.ranged ? 0 : -(gW * 0.24 + gR * 0.30) * swordGait;
-    let rx = restX - (gW * 0.26 + gR * 0.34 + runK * 0.15) * swordGait;
-    let rz = restZ;
-    let fx = restFore - runK * 0.35 - swingComp - walkK * 0.08;
-    let sy = 0;
-    // The off-hand sunblade's wide swept guard needs a little more outward angle on the left so its wing clears the chest.
-    const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
-    this.armL.rotation.x = dual ? rx : 0.02 + gW * 0.14 + gR * 0.2;
-    this.armL.rotation.z = dual ? -(restZ + leftOut) : -0.07;
-    this.foreL.rotation.x = dual ? fx : -0.12 + walkK * 0.08;
+    // ---- idle: slow weight shift leg to leg (hips slide, ankles counter so both boots stay flat and planted)
+    const sway = Math.sin(time * 0.65);
+    const breath = Math.sin(time * 1.5);
+    const idleX = sway * 0.018 * idleW;
+    let legLX = glLX * gait, legRX = glRX * gait, shinLX = gsLX * gait, shinRX = gsRX * gait;
+    let legLZ = 0, legRZ = 0, shinLZ = 0, shinRZ = 0;
+    if (idleW > 0.001) {
+      const zt = Math.asin(Math.max(-0.3, Math.min(0.3, -idleX / 0.5)));
+      legLZ = zt; shinLZ = -zt; legRZ = zt; shinRZ = -zt;
+    }
+    // Idle toe bounce every 4.6 s: heels lift a touch while the toe corners stay planted.
+    if (idleW > 0.001) {
+      const bm = time - Math.floor(time / 4.6) * 4.6;
+      const be = smooth01((bm - 0.55) / 0.18) * (1 - smooth01((bm - 1.05) / 0.22)) * idleW;
+      if (be > 0.0001) {
+        this.solveLeg(TOE_OFF, TOE_OFF, -0.026 * be);
+        const bk = be < 0.1667 ? be * 6 : 1;
+        const a = this.ikA * bk, b = this.ikB * bk;
+        legLX += a; shinLX += b; legRX += a; shinRX += b;
+      }
+    }
+
+    // ---- pose scalars (base idle + gait arms, then the active clip on top; all clips start and end on the base pose)
+    let bodyX = idleX, bodyZ = 0, dodgeTheta = 0, dodgeRoll = false, jumping = false, jumpAir = 0;
+    let clipPitch = 0, clipYaw = 0, clipRoll = 0, hitHeadX = 0, headTurn = 0;
+    let stance = 0;
+    let rx = rest.ax, rz = rest.az, fx = rest.fx;
+    let lax = 0.02, laz = -0.1, lfx = -0.16;
+
+    // Arms swing free opposite the legs (left arm back when the left leg is forward); the weapon arm is damped when
+    // the blade is carried upright so the blade stays clear of the hip and floor.
+    const swingPhase = Math.cos(this.gPhase);
+    const armSwing = swingPhase * (wW * 0.24 + wR * 0.46);
+    rx += -armSwing * swordGait - wR * 0.15 * swordGait;
+    fx += -wR * 0.35 - wW * 0.08 + Math.min(0, -armSwing * swordGait) * 0.9;
+    lax += armSwing + wR * 0.06 + Math.sin(time * 0.65 + 0.4) * 0.03 * idleW;
+    laz += -wR * 0.1;
+    lfx += -(wW * 0.2 + wR * 0.62) * Math.max(0, -swingPhase) + Math.sin(time * 1.5 + 0.5) * 0.02 * idleW;
+    rx += Math.sin(time * 0.65 + 1.1) * 0.02 * idleW;
 
     if (anim.attack >= 0) {
       const p = anim.attack;
       if (bladeMelee) {
-        // Sword hold: the blade runs with the forearm, so the swing lifts the elbow and folds the forearm to carry the
-        // upright blade forward through a clear arc in front of the hip, then returns to rest.
-        const sm = (k: number): number => k * k * (3 - 2 * k);
-        const wx = -0.60, wz = restZ + 0.22, wf = 0.70;
-        const sx = -1.25, sz = restZ + 0.46, sf = 2.00;
-        if (p < 0.30) { const e = sm(p / 0.30); rx = restX + (wx - restX) * e; rz = restZ + (wz - restZ) * e; fx = restFore + (wf - restFore) * e; }
-        else if (p < 0.62) { const e = sm((p - 0.30) / 0.32); rx = wx + (sx - wx) * e; rz = wz + (sz - wz) * e; fx = wf + (sf - wf) * e; }
-        else { const e = sm((p - 0.62) / 0.38); rx = sx + (restX - sx) * e; rz = sz + (restZ - sz) * e; fx = sf + (restFore - sf) * e; }
-        sy = Math.sin(p * Math.PI) * 0.22 * (p < 0.62 ? -1 : 1);
+        // Greatsword / blade: wind-up lifts the blade, a fast snap swings it through the target, follow-through ends
+        // in a small settle; the hips and shoulders lead and the body steps into the blow.
+        rx += key(ATK_T, ATK_BL_RX, p);
+        rz += key(ATK_T, ATK_BL_RZ, p);
+        fx += key(ATK_T, ATK_BL_FX, p);
+        lax += key(ATK_T, ATK_BL_LA, p);
+        lfx += key(ATK_T, ATK_BL_LF, p);
+        if (p < 0.26) {
+          const e = smooth01(p / 0.26);
+          clipYaw += 0.42 * e; clipPitch -= 0.10 * e; bodyZ -= 0.035 * e; stance = 0.55 * e;
+        } else if (p < 0.46) {
+          const e = smooth01((p - 0.26) / 0.20);
+          clipYaw += 0.42 - 1.0 * e; clipPitch += -0.10 + 0.36 * e; bodyZ += -0.035 + 0.145 * e; stance = 0.55 + 0.45 * e;
+        } else if (p < 0.66) {
+          const e = smooth01((p - 0.46) / 0.20);
+          clipYaw += -0.58 - 0.08 * e; clipPitch += 0.26 - 0.06 * e; bodyZ += 0.11 - 0.02 * e; stance = 1;
+        } else if (p < 0.80) {
+          const e = smooth01((p - 0.66) / 0.14);
+          clipYaw += -0.66 + 0.32 * e; clipPitch += 0.20 - 0.10 * e; bodyZ += 0.09 - 0.04 * e; stance = 1 - 0.15 * e;
+        } else {
+          const q = 1 - smooth01((p - 0.80) / 0.20);
+          clipYaw += -0.34 * q; clipPitch += 0.10 * q; bodyZ += 0.05 * q; stance = 0.85 * q;
+        }
       } else if (!this.ranged) {
-        // Melee chop: the arm lifts back and overhead while the elbow folds, then swings down to the guard in front
-        // with the elbow opening out. The arc ends at the guard (not behind the hip), so the blade clears the floor,
-        // and the arm stays out to the weapon side so the blade never crosses the torso or the legs.
-        const sm = (k: number): number => k * k * (3 - 2 * k);
-        // Guard at the end of the strike: arm forward, elbow folded, so rx + fx keeps the blade at its idle pitch.
-        const gx = -0.2, gf = -0.82;
-        if (p < 0.32) { const e = sm(p / 0.32); rx = restX + (-2.35 - restX) * e; rz = restZ + 0.22 * e; fx = restFore + (-1.0 - restFore) * e; }
-        else if (p < 0.62) { const e = sm((p - 0.32) / 0.3); rx = -2.35 + (gx + 2.35) * e; rz = restZ + 0.22 - 0.22 * e; fx = -1.0 + (gf + 1.0) * e; }
-        else { const e = sm((p - 0.62) / 0.38); rx = gx + (restX - gx) * e; rz = restZ; fx = gf + (restFore - gf) * e; }
-        sy = Math.sin(p * Math.PI) * 0.45 * (p < 0.62 ? -1 : 1);
+        // Melee chop: the arm lifts back and overhead, then swings down to the guard in front. Chained envelopes all
+        // return to zero at the end of the clip.
+        const e1 = smooth01(p / 0.28), e2 = smooth01((p - 0.28) / 0.24), e3 = smooth01((p - 0.52) / 0.2), e4 = smooth01((p - 0.72) / 0.28);
+        const gx = -0.2 - rest.ax, gf = -0.82 - rest.fx;
+        rz += 0.22 * e1 - 0.22 * e2;
+        rx += -2.15 * e1 + (gx + 2.15) * e2 + (-0.1 * gx) * e3 + (-0.9 * gx) * e4;
+        fx += (-1.0 - rest.fx) * e1 + (gf + 1.0 + rest.fx) * e2 + (-0.1 * gf) * e3 + (-0.9 * gf) * e4;
+        lax += -0.35 * e1 + 0.15 * e2;
+        clipYaw += 0.30 * e1 - 0.75 * e2 - 0.10 * e3 + 0.55 * e4;
+        clipPitch += -0.08 * e1 + 0.34 * e2 + 0.02 * e3 - 0.28 * e4;
+        bodyZ += -0.03 * e1 + 0.13 * e2 - 0.02 * e3 - 0.08 * e4;
+        stance = Math.min(1, 0.6 * e1 + 0.4 * e2) * (1 - e4);
       } else {
-        rx = -1.15 + Math.sin(p * Math.PI) * 0.35;
-        rz = -0.1;
-        sy = Math.sin(p * Math.PI) * 0.25;
-        fx = restFore - Math.sin(p * Math.PI) * 0.35;
+        // Ranged attack: the weapon arm lifts and snaps forward; the body twists through the shot.
+        const e1 = smooth01(p / 0.22), e4 = smooth01((p - 0.76) / 0.24);
+        const env = e1 * (1 - e4);
+        const sp = Math.sin(Math.PI * p);
+        rx = rest.ax + (-1.15 - rest.ax + 0.3 * sp) * env;
+        rz = rest.az + (-0.1 - rest.az) * env;
+        fx = rest.fx - 0.35 * sp * env;
+        lax = 0.02 - 0.45 * env; lfx = -0.16 - 0.5 * sp * env;
+        const a2 = smooth01((p - 0.22) / 0.22), a3 = smooth01((p - 0.6) / 0.2), a4 = smooth01((p - 0.8) / 0.2);
+        clipYaw += 0.18 * e1 - 0.5 * a2 - 0.05 * a3 + 0.37 * a4;
+        clipPitch += -0.06 * e1 + 0.22 * a2 - 0.02 * a3 - 0.14 * a4;
+        bodyZ += -0.02 * e1 + 0.075 * a2 + 0.005 * a3 - 0.06 * a4;
+        stance = Math.min(1, 0.5 * e1 + 0.5 * a2) * (1 - a4);
       }
     } else if (anim.cast >= 0) {
       const p = anim.cast;
-      const sp = Math.sin(p * Math.PI);
       if (bladeMelee) {
-        // Sword cast: raise the elbow and keep the blade upright and out to the weapon side, clear of the head and cape.
-        rx = restX + (-1.8 - restX) * sp;
-        rz = restZ + 0.28 * sp;
-        fx = restFore + (2.0 - restFore) * sp;
-        this.armL.rotation.x = -0.45 - sp * 0.6;
+        rx += key(CAST_T, CAST_BL_RX, p);
+        rz += key(CAST_T, CAST_BL_RZ, p);
+        fx += key(CAST_T, CAST_BL_FX, p);
       } else {
-        // Cast: the weapon arm lifts the weapon overhead. Ranged arms sweep inward across the body; staff arms lift
-        // out to the weapon side so the weapon stands beside the head, not through it.
-        rx = -1.3 - sp * 0.95;
-        rz = this.ranged ? -0.3 - sp * 0.25 : restZ + 0.1 + sp * 0.15;
-        this.armL.rotation.x = -0.45 - sp * 0.6;
-        fx = this.ranged ? -0.2 : restFore - sp * 0.35;
+        rx += key(CAST_T, CAST_R_RX, p);
+        rz += key(CAST_T, CAST_R_RZ, p);
+        fx += key(CAST_T, CAST_R_FX, p);
       }
+      lax += key(CAST_T, CAST_LA, p);
+      laz += key(CAST_T, CAST_LZ, p);
+      lfx += key(CAST_T, CAST_LF, p);
+      clipYaw += key(CAST_T, CAST_YAW, p);
+      clipPitch += key(CAST_T, CAST_PITCH, p);
+      bodyZ += key(CAST_T, CAST_BZ, p);
+      stance = key(CAST_T, CAST_STANCE, p);
     }
-    this.foreR.rotation.x = fx;
-    // Twin blades swing together: the left arm mirrors the right arm through the melee slash.
-    if (dual && anim.attack >= 0 && !this.ranged) {
-      this.armL.rotation.x = rx; this.armL.rotation.z = -(rz + leftOut);
-      this.foreL.rotation.x = fx;
-    }
-    this.armR.rotation.x = rx;
-    this.armR.rotation.z = rz;
-    this.torso.rotation.y = sy;
-    this.cape.rotation.x = 0.08 + walkK * 0.1 + runK * 0.3 + Math.sin(time * 3.2) * 0.04;
-    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + runK * Math.sin(runPh) * 0.06;
 
-    // Cape cloth wave over the baked folds.
+    // Hit reaction: a short flinch back and recover (adds on top of idle or gait; zero at both ends).
+    if (anim.hit !== undefined && anim.hit >= 0) {
+      const p = anim.hit;
+      const k = p < 0.22 ? smooth01(p / 0.22) : 1 - smooth01((p - 0.22) / 0.78);
+      clipPitch -= 0.34 * k; clipYaw += 0.15 * k; clipRoll += 0.04 * k; bodyZ -= 0.085 * k;
+      rx += 0.22 * k; rz += 0.16 * k; fx -= 0.25 * k;
+      lax += 0.26 * k; laz -= 0.22 * k; lfx -= 0.35 * k;
+      hitHeadX -= 0.2 * k; headTurn += 0.12 * k;
+      if (0.9 * k > stance) stance = 0.9 * k;
+    }
+
+    // Dodge: a compact tucked forward roll plus a landing squash and settle. The roll pivots about the body centre.
+    if (anim.dodge !== undefined && anim.dodge >= 0) {
+      const p = anim.dodge;
+      const rollP = p < 1 ? Math.min(1, p / 0.75) : 1;
+      const theta = Math.PI * 2 * smooth01(rollP);
+      const tuck = Math.sin(Math.PI * rollP);
+      const sq = p > 0.75 ? Math.sin(Math.PI * Math.min(1, (p - 0.75) / 0.25)) : 0;
+      dodgeTheta = theta; dodgeRoll = p > 0 && rollP < 1;
+      clipPitch += 0.76 * tuck; hitHeadX += 0.45 * tuck;
+      rx += -0.95 * tuck; rz += 0.25 * tuck; fx += -1.35 * tuck;
+      lax += -0.95 * tuck; laz += 0.25 * tuck; lfx += -1.35 * tuck;
+      legLX = -1.05 * tuck - 0.36 * sq; legRX = -1.05 * tuck - 0.36 * sq;
+      shinLX = 1.85 * tuck + 0.72 * sq; shinRX = 1.85 * tuck + 0.72 * sq;
+      legLZ = 0; legRZ = 0; shinLZ = 0; shinRZ = 0;
+      bodyX = 0; bodyZ = -0.72 * Math.sin(theta); stance = 0;
+    }
+
+    // Jump / fall: crouch, push off, tuck the legs at the apex then reach for the floor, land with a squash and settle.
+    if (anim.jump !== undefined && anim.jump >= 0) {
+      const p = anim.jump;
+      let crouch = 0, air = 0, tuck = 0, land = 0;
+      if (p < 0.16) crouch = smooth01(p / 0.14);
+      else if (p < 0.28) crouch = 1 - smooth01((p - 0.16) / 0.1);
+      else if (p < 0.72) { const w = (p - 0.28) / 0.44; air = Math.sin(Math.PI * w); tuck = air; }
+      else land = Math.sin(Math.PI * Math.min(1, (p - 0.72) / 0.28));
+      jumping = p >= 0.28 && p < 0.72;
+      jumpAir = 0.95 * air;
+      const bend = crouch * 0.55 + tuck * 1.15 + land * 0.62;
+      const fold = crouch * 1.1 + tuck * 1.95 + land * 1.24;
+      legLX = legRX = -bend; shinLX = shinRX = fold;
+      legLZ = legRZ = shinLZ = shinRZ = 0;
+      clipPitch += 0.16 * crouch + 0.1 * air + 0.26 * land;
+      rx += -0.55 * crouch - 0.75 * air; rz += 0.12 * air; fx += -0.25 * crouch - 0.35 * air;
+      lax += -0.55 * crouch - 0.9 * air; laz += -0.15 * air; lfx += -0.25 * crouch - 0.5 * air;
+      bodyX = 0; bodyZ = 0; stance = 0;
+    }
+
+    // ---- body transform and planted stance for attack / cast / hit (feet stay on their floor spots, weight shifts)
+    const totalZ = bodyZ + gaitLeanZ;
+    this.body.position.x = bodyX;
+    this.body.position.z = totalZ;
+    this.body.rotation.z = 0;
+    this.body.rotation.x = dodgeTheta;
+    if (stance > 0.001 && !dodgeRoll && !jumping) {
+      const fz = 0.1, ty = 0.04;
+      this.solveLeg(0, fz - totalZ, ty);
+      const aL = this.ikA, bL = this.ikB;
+      this.solveLeg(0, -fz - totalZ, ty);
+      const aR = this.ikA, bR = this.ikB;
+      legLX += (aL - legLX) * stance; shinLX += (bL - shinLX) * stance;
+      legRX += (aR - legRX) * stance; shinRX += (bR - shinRX) * stance;
+      const zk = 1 - stance;
+      legLZ *= zk; legRZ *= zk; shinLZ *= zk; shinRZ *= zk;
+    }
+    this.legL.rotation.x = legLX; this.legR.rotation.x = legRX;
+    this.shinL.rotation.x = shinLX; this.shinR.rotation.x = shinRX;
+    this.legL.rotation.z = legLZ; this.legR.rotation.z = legRZ;
+    this.shinL.rotation.z = shinLZ; this.shinR.rotation.z = shinRZ;
+
+    // Ground contact: set the body height so the lowest sole corner rests exactly on the ground line. While the
+    // dodge roll is in the air the body rides its pivot instead; while jumping the air lift is added on top.
+    if (!dodgeRoll) {
+      const yL = this.soleMinY(legLX, shinLX), yR = this.soleMinY(legRX, shinRX);
+      this.body.position.y = -(yL < yR ? yL : yR);
+      if (jumping) this.body.position.y += jumpAir;
+    } else {
+      this.body.position.y = 0.72 * (1 - Math.cos(dodgeTheta));
+    }
+
+    // ---- torso, shoulders and head
+    this.torso.position.y = this.torsoBaseY + breath * 0.005 - 0.01 * wR;
+    this.torso.rotation.x = wR * 0.14 + wW * 0.045 + clipPitch;
+    this.torso.rotation.y = (wW * 0.1 + wR * 0.17) * Math.sin(this.gPhase) * (1 - stance) + clipYaw;
+    this.torso.rotation.z = Math.sin(time * 0.65 + 0.6) * 0.014 * idleW + Math.sin(this.gPhase) * (0.025 * wW + 0.045 * wR) + clipRoll;
+
+    // ---- arms
+    this.armR.rotation.x = rx; this.armR.rotation.z = rz; this.foreR.rotation.x = fx;
+    this.armL.rotation.x = dual ? rx : lax;
+    this.armL.rotation.z = dual ? -(rz + leftOut) : laz;
+    this.foreL.rotation.x = dual ? fx : lfx;
+
+    // ---- secondary motion: cape, tabard and hair trail the body through critically damped springs (cheap scalars)
+    const airK = jumpAir / 0.95;
+    const capeTX = 0.08 + wW * 0.1 + wR * 0.3 + 0.22 * airK - bodyZ * 0.6 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
+    this.capeSVX += ((capeTX - this.capeSX) * 70 - this.capeSVX * 11) * sdt;
+    this.capeSX += this.capeSVX * sdt;
+    this.cape.rotation.x = this.capeSX;
+    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wW * Math.sin(this.gPhase - 0.8) * 0.03;
+    // Cape cloth wave over the baked folds. Normals are rebuilt in place with finite differences on the grid so
+    // nothing is allocated and only the cape vertex count is touched (no computeVertexNormals temporaries).
     if (this.capeMesh && this.capeBase) {
-      const pos = this.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
+      const geo = this.capeMesh.geometry;
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      const nrm = geo.attributes.normal as THREE.BufferAttribute;
       const base = this.capeBase;
+      const pa = pos.array as Float32Array;
+      const na = nrm.array as Float32Array;
+      const gw = this.capeGW, gh = this.capeGH;
+      const cols = gw + 1;
+      const wt = 2.1 + wR * 3.2;
+      const bias = wR * 0.09 + wW * 0.04;
       for (let i = 0; i < pos.count; i++) {
         const x = base[i * 3], y = base[i * 3 + 1];
         const k = Math.max(0, Math.min(1, -y / 1.18));
-        const w = Math.sin(time * (2.1 + runK * 3.2) + y * 4.4 + x * 3.1) * 0.036 + Math.sin(time * 3.7 + x * 6.0 + y * 2.0) * 0.014;
-        pos.setZ(i, base[i * 3 + 2] - (w + runK * 0.09 + walkK * 0.04) * k * k);
+        const w = Math.sin(time * wt + y * 4.4 + x * 3.1) * 0.036 + Math.sin(time * 3.7 + x * 6.0 + y * 2.0) * 0.014;
+        pa[i * 3 + 2] = base[i * 3 + 2] - (w + bias) * k * k;
+      }
+      for (let r = 0; r <= gh; r++) {
+        const r0 = (r > 0 ? r - 1 : 0) * cols, r1 = (r < gh ? r + 1 : gh) * cols, rr = r * cols;
+        for (let c = 0; c <= gw; c++) {
+          const c0 = c > 0 ? c - 1 : 0, c1 = c < gw ? c + 1 : gw;
+          const iA = r0 + c, iB = r1 + c, iC = rr + c0, iD = rr + c1;
+          const tyx = pa[iB * 3] - pa[iA * 3], tyy = pa[iB * 3 + 1] - pa[iA * 3 + 1], tyz = pa[iB * 3 + 2] - pa[iA * 3 + 2];
+          const txx = pa[iD * 3] - pa[iC * 3], txy = pa[iD * 3 + 1] - pa[iC * 3 + 1], txz = pa[iD * 3 + 2] - pa[iC * 3 + 2];
+          let nx = tyy * txz - tyz * txy, ny = tyz * txx - tyx * txz, nz = tyx * txy - tyy * txx;
+          const nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+          nx /= nl; ny /= nl; nz /= nl;
+          const i = rr + c;
+          na[i * 3] = nx; na[i * 3 + 1] = ny; na[i * 3 + 2] = nz;
+        }
       }
       pos.needsUpdate = true;
-      this.capeMesh.geometry.computeVertexNormals();
+      nrm.needsUpdate = true;
     }
-    // Tabard sway.
-    this.tabard.rotation.x = 0.05 + walkK * 0.08 + runK * 0.22 + Math.sin(time * 2.6) * 0.035;
-    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + runK * Math.sin(runPh) * 0.04;
-    // Hair sway: crown and back locks move with the wind and the gait, the front wisps barely move.
+    const tabTX = 0.05 + wW * 0.08 + wR * 0.22 - bodyZ * 0.5;
+    this.tabSVX += ((tabTX - this.tabSX) * 85 - this.tabSVX * 12) * sdt;
+    this.tabSX += this.tabSVX * sdt;
+    this.tabard.rotation.x = this.tabSX;
+    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + wR * Math.sin(this.gPhase - 1.0) * 0.05;
     const wind = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 2.7 + 0.6) * 0.012;
-    this.hairBack.rotation.x = wind + walkK * 0.03 + runK * 0.09;
-    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + runK * Math.sin(runPh) * 0.03 + this.body.rotation.z * 0.6;
+    const hairTX = wind + wW * 0.03 + wR * 0.09 + 0.15 * airK - bodyZ * 0.4;
+    this.hairSVX += ((hairTX - this.hairSX) * 110 - this.hairSVX * 13) * sdt;
+    this.hairSX += this.hairSVX * sdt;
+    this.hairBack.rotation.x = this.hairSX;
+    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + wR * Math.sin(this.gPhase - 1.2) * 0.035 + this.torso.rotation.z * 0.5;
     this.hairFront.rotation.z = Math.sin(time * 0.8) * 0.008;
-    this.hairFront.rotation.x = wind * 0.35;
+    this.hairFront.rotation.x = this.hairSX * 0.35;
 
     // Gems: emissive pulse above the bloom threshold, plus the small additive glow sprites.
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
     this.mats.gem.emissiveIntensity = this.gemBase * (0.82 + 0.36 * pulse);
-    for (const sp of this.gemGlow) (sp.material as THREE.SpriteMaterial).opacity = 0.24 + 0.30 * pulse;
+    for (let i = 0; i < this.gemGlow.length; i++) (this.gemGlow[i].material as THREE.SpriteMaterial).opacity = 0.24 + 0.3 * pulse;
 
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;
@@ -2243,10 +2864,10 @@ export class HeroRig {
     this.lidMesh.position.y = LID_PIVOT_Y * (1 - bcs) + LID_PIVOT_Z * bsn;
     this.lidMesh.position.z = LID_PIVOT_Z * (1 - bcs) - LID_PIVOT_Y * bsn;
     iu.uLid.value = amt * 0.75;
-    // Idle head sway: a slow, small turn and nod so the hero never looks frozen; the neck pivot sits at the head group.
-    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014;
-    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016;
-    this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009;
+    // Head: slow idle turn and nod, plus small clip offsets (chin tuck in the roll, flinch on a hit, look into a swing).
+    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014 + headTurn + clipYaw * 0.25;
+    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016 + hitHeadX - clipPitch * 0.25;
+    this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009 - clipRoll * 0.5;
     // Brow micro-motion: a faint rest lift and settle, in step with the slow sway.
     if (this.browMesh) {
       const bm = Math.sin(time * 0.47 + 0.6) * 0.00055 + Math.sin(time * 1.13) * 0.00018;

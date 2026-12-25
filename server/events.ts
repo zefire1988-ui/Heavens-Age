@@ -121,6 +121,11 @@ function claimEvent(save: PlayerSave, accountId: number, accountName: string, ke
     const owned = new Set<string>([...save.pets, ...save.mounts, ...save.fashions]);
     const pickItem = pool.find((p) => !owned.has(p.id)) ?? pool[Math.floor(Math.random() * pool.length)];
     const r = grantPremium(save, pickItem.kind, pickItem.id, items);
+    if (!r.ok) {
+      // Nothing was granted: release the claim so the winner can try again (or another prize is picked next time).
+      raw.run('UPDATE event_winners SET claimed = 0 WHERE event_key = ? AND account_id = ?', key, accountId);
+      return { ok: false, message: r.message ?? 'The prize could not be granted. Nothing was claimed.' };
+    }
     return { ok: true, message: `1st place prize claimed: ${r.message}` };
   }
   if (rank === 2) { ext.walletCents += 100; return { ok: true, message: '2nd place prize claimed: $1.00 premium market coupon added to your premium wallet as demo credit.' }; }

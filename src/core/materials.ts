@@ -35,6 +35,10 @@ export interface ArmorMats {
   gemGlow: THREE.SpriteMaterial;
   shadow: THREE.MeshBasicMaterial;
   cape: THREE.MeshStandardMaterial;
+  /** Trousers: a clearly darker, cooler shade of the line cloth so jacket and legs never read as one piece. */
+  pants: THREE.MeshStandardMaterial;
+  /** Matte rubber / canvas with per-part vertex tints: sneakers, belt, cloth trims (no metal shine). */
+  matte: THREE.MeshStandardMaterial;
   energy: THREE.MeshStandardMaterial;
   glowHex: number;
 }
@@ -104,6 +108,23 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     normalMap: tex.clothNormal, normalScale: new THREE.Vector2(1.35, 1.35),
     sheen: 0.1, sheenRoughness: 0.7, sheenColor: new THREE.Color(c.cloth).lerp(new THREE.Color(0xcfd8ea), 0.3), envMapIntensity: 0.2
   });
+  // Trousers: the line cloth pushed to a much darker, cooler shade (hue moves toward blue, lightness about half).
+  const clothHSL = { h: 0, s: 0, l: 0 };
+  new THREE.Color(c.cloth).getHSL(clothHSL, THREE.SRGBColorSpace);
+  let dHue = 0.6 - clothHSL.h;
+  if (dHue > 0.5) dHue -= 1; else if (dHue < -0.5) dHue += 1;
+  const pantsColor = new THREE.Color().setHSL((clothHSL.h + dHue * 0.35 + 1) % 1, Math.max(0.26, Math.min(1, clothHSL.s * 0.85)), Math.max(0.1, clothHSL.l * 0.42), THREE.SRGBColorSpace);
+  const pantsMat = new THREE.MeshPhysicalMaterial({
+    color: pantsColor, roughness: 0.88, metalness: 0.0,
+    normalMap: tex.clothNormal, normalScale: new THREE.Vector2(1.2, 1.2),
+    sheen: 0.06, sheenRoughness: 0.8, sheenColor: new THREE.Color(c.glow).lerp(new THREE.Color(0xffffff), 0.15), envMapIntensity: 0.18
+  });
+  onHeroMaps((p) => {
+    if (p.fabricN) { pantsMat.normalMap = p.fabricN; pantsMat.needsUpdate = true; }
+    if (p.fabricR) { pantsMat.roughnessMap = p.fabricR; pantsMat.needsUpdate = true; }
+  });
+  // Matte rubber / canvas: non-metal parts (sneaker sole, rubber caps, upper, laces, belt, cloth trims) with vertex tints.
+  const matteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.92, metalness: 0.0 });
   const leather = new THREE.MeshPhysicalMaterial({
     color: 0x6a4630, roughness: 0.6, metalness: 0.0, normalMap: proc.leatherNormal, normalScale: new THREE.Vector2(1.1, 1.1), envMapIntensity: 0.4
   });
@@ -332,7 +353,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   bgrad.addColorStop(0, 'rgba(0,0,0,0.85)'); bgrad.addColorStop(0.45, 'rgba(0,0,0,0.5)'); bgrad.addColorStop(0.8, 'rgba(0,0,0,0.12)'); bgrad.addColorStop(1, 'rgba(0,0,0,0)');
   bg.fillStyle = bgrad; bg.fillRect(0, 0, 128, 128);
   const shadow = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blobC), transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
+  const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, cape: capeMat, pants: pantsMat, matte: matteMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;
 }

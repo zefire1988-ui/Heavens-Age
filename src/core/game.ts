@@ -6,7 +6,7 @@ import type { GameAudio } from './audio';
 import { World } from '../world/world';
 import { createDungeon, type DungeonRuntime } from '../world/dungeon';
 import { Effects } from '../vfx/effects';
-import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY, HERO_FILL_INTENSITY } from '../entities/rig';
+import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY, HERO_FILL_INTENSITY, type RigAnim } from '../entities/rig';
 import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
 import type { Content } from '../data';
 import type { BossDef, DungeonDef, ItemBase, ItemInstance, MonsterDef, PlayerSave, QuestDef, Slot, WorldBossDef } from '../../shared/types';
@@ -92,6 +92,10 @@ export class Game {
   private heroRim: THREE.DirectionalLight | null = null;
   private heroFill: THREE.DirectionalLight | null = null;
   private heroRigSpd = 0; private heroPrevX = 0; private heroPrevZ = 0;
+  // Animation-only one-shot clip timers (hit flinch, dodge roll + settle) and the reused rig animation input object
+  // (mutated every frame, so the hero animation allocates nothing).
+  private heroHitAnim = -1; private heroDodgeAnim = -1;
+  private rigAnim: RigAnim = { state: 'idle', move: 0, attack: -1, cast: -1, speed: 0, hit: -1, dodge: -1, jump: -1 };
   metrics: PerfMetrics = { frameMs: 16.7, avgFrameMs: 16.7, fps: 60, loadMs: 0, quality: 'high', drawCalls: 0, triangles: 0, chunks: 0 };
   renderer: EngineRenderer;
   scene: THREE.Scene;
@@ -1175,6 +1179,7 @@ export class Game {
     this.audio.play('hit');
     this.ui?.wakeHud?.();
     this.ui?.flash(0xff2a2a, Math.min(0.28, 0.08 + dmg / Math.max(1, this.stats.maxHp) * 0.6));
+    if (this.hp > 0) this.heroHitAnim = 0;
     if (this.hp <= 0) this.onPlayerDeath();
   }
   private onPlayerDeath(): void {
@@ -1966,6 +1971,7 @@ export class Game {
     this.dodgeDx = dx; this.dodgeDz = dz; this.dodgeT = 0.24; this.dodgeCd = 0.85;
     this.yaw = Math.atan2(dx, dz);
     this.attackAnim = -1; this.castAnim = -1;
+    this.heroDodgeAnim = 0; this.heroHitAnim = -1;
     this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xbfe6ff, 2.4, 0.35);
     this.effects.burst(this.pos.x, this.pos.y + 0.5, this.pos.z, 0xbfe6ff, 10, 3.0, 0.3, 1.0, 0.4, 2);
     this.audio.play('ui');
@@ -2110,6 +2116,8 @@ export class Game {
     const oldLen = this.buffs.length; this.buffs = this.buffs.filter((b) => b.until > this.time); if (this.buffs.length !== oldLen) this.ui?.hudDirty();
     if (this.attackAnim >= 0) { this.attackAnim += dt / 0.44; if (this.attackAnim >= 1) this.attackAnim = -1; }
     if (this.castAnim >= 0) { this.castAnim += dt / 0.5; if (this.castAnim >= 1) this.castAnim = -1; }
+    if (this.heroHitAnim >= 0) { this.heroHitAnim += dt / 0.32; if (this.heroHitAnim >= 1) this.heroHitAnim = -1; }
+    if (this.heroDodgeAnim >= 0) { this.heroDodgeAnim += dt / 0.46; if (this.heroDodgeAnim >= 1) this.heroDodgeAnim = -1; }
     // Regen out of combat.
     if (this.time - this.lastCombatT > 5) {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.018 * dt);
@@ -2119,8 +2127,7 @@ export class Game {
     }
     this.inCombat = this.time - this.lastCombatT < 4;
 
-    // Rig pose + transform. Dodge adds a tucked forward roll; turns add a slight lean.
-    const rollK = this.dodgeT > 0 ? Math.sin(Math.min(1, 1 - this.dodgeT / 0.24) * Math.PI) : 0;
+    // Rig pose + transform. The dodge roll, hit flinch and gait live in the rig; turns add a slight lean.
     this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
     this.rig.root.rotation.y = this.yaw;
     this.rig.root.rotation.z = -this.lean * 0.24;
@@ -2131,9 +2138,13 @@ export class Game {
     this.heroRigSpd += (Math.min(12, spd) - this.heroRigSpd) * Math.min(1, dt * 14);
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z;
     const gait: 'walk' | 'run' = this.heroRigSpd < 5.5 ? 'walk' : 'run';
-    this.rig.update(dt, time, { state: moving ? gait : (this.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / 8.6)) : 0, attack: this.attackAnim, cast: this.castAnim });
+    const ra = this.rigAnim;
+    ra.state = moving ? gait : (this.attackAnim >= 0 ? 'attack' : 'idle');
+    ra.move = moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / 8.6)) : 0;
+    ra.attack = this.attackAnim; ra.cast = this.castAnim;
+    ra.speed = this.heroRigSpd; ra.hit = this.heroHitAnim; ra.dodge = this.heroDodgeAnim; ra.jump = -1;
+    this.rig.update(dt, time, ra);
     this.updateHeroLight();
-    this.rig.body.rotation.x = rollK * Math.PI * 1.7;
     if (this.mountOn && this.mountVisual) {
       const mv = this.mountVisual; const mg = mv.group;
       mg.visible = true; mg.position.set(this.pos.x, this.pos.y, this.pos.z); mg.rotation.y = this.yaw;
