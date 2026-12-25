@@ -51,7 +51,7 @@ const SEEDS: Record<string, Seed> = {
   mercenary: {
     id: 'mercenary', name: 'Mercenary', blurb: 'Light skater armor · teal jacket · beanie · greatsword',
     bg: ['#2fa6c4', '#0b2233'],
-    colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x1f9fbd, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x3a2a22 },
+    colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x2ab4d2, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x1c2436 },
     weapon: 'vow', grip: 'fist', robe: false, pauldron: 'none', mantle: 'none', head: 'none', cape: 'none',
   },
   blademaster: {
@@ -165,7 +165,7 @@ const LOOK_BY_ID = new Map(CLASS_LOOKS.map((l) => [l.id, l]));
 export const ADVENTURER_LOOK: ClassLook = {
   ...CLASS_LOOKS[0], id: 'adventurer', name: 'Adventurer', lineId: null, lineName: 'Adventurer', tier: 0,
   blurb: 'Light skater armor · teal hooded jacket · beanie · ring-guard greatsword', bg: ['#2fa6c4', '#0b2233'],
-  colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x1f9fbd, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x3a2a22 },
+  colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x2ab4d2, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x1c2436 },
   pauldron: 'none', mantle: 'none', head: 'none', cape: 'none',
   shield: true,
 };

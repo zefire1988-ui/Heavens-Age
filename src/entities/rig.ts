@@ -185,18 +185,24 @@ const place = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0,
 
 // Eyelid margins in eyeball-relative angles (a = azimuth around the eye, negative toward the inner corner).
 const LID_A = 1.24, LID_R = FACE.eyeR + 0.0036, LID_Z = 0.95, LID_PIVOT_Y = FACE.eyeY, LID_PIVOT_Z = FACE.eyeZ;
-const lidMargin = (a: number, upper: boolean): number => {
-  const bc = 0.01 + 0.0714 * a; // inner corner low, outer corner a little higher (heroic tilt)
-  const k = 1 - Math.min(1, (a / LID_A) ** 2);
-  return upper ? bc + 0.30 * k : bc - 0.37 * k;
+// Eye shape presets: the realistic eye (other class looks) and the big anime eye of the skater starter hero. Both
+// keep the same eye centre so the painted face atlas and the blink pivot stay aligned.
+type EyeCfg = { eyeX: number; eyeY: number; eyeZ: number; eyeR: number; lidA: number; lidUp: number; lidLow: number; tilt: number; irisR: number };
+const EYE_REAL: EyeCfg = { eyeX: FACE.eyeX, eyeY: FACE.eyeY, eyeZ: FACE.eyeZ, eyeR: FACE.eyeR, lidA: LID_A, lidUp: 0.30, lidLow: 0.37, tilt: 0.0714, irisR: 0.0116 };
+const EYE_ANIME: EyeCfg = { eyeX: FACE.eyeX, eyeY: FACE.eyeY, eyeZ: FACE.eyeZ, eyeR: 0.036, lidA: 1.4, lidUp: 0.62, lidLow: 0.52, tilt: 0.022, irisR: 0.0215 };
+const lidMargin = (a: number, upper: boolean, F: EyeCfg = EYE_REAL): number => {
+  const bc = 0.01 + F.tilt * a; // inner corner low, outer corner a little higher (heroic tilt)
+  const k = 1 - Math.min(1, (a / F.lidA) ** 2);
+  return upper ? bc + F.lidUp * k : bc - F.lidLow * k;
 };
 // Spherical lid band around one eyeball: wraps the eye from its margin up (upper) or down (lower) under the skin.
-function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number): THREE.BufferGeometry {
+function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, segsB: number, F: EyeCfg = EYE_REAL): THREE.BufferGeometry {
   const far = upper ? 1.58 : -1.22;
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const LR = F.eyeR + 0.0036;
   for (let i = 0; i <= segsA; i++) {
-    const ap = -LID_A + 2 * LID_A * (i / segsA); const a = ap * side;
-    const b0 = lidMargin(ap, upper);
+    const ap = -F.lidA + 2 * F.lidA * (i / segsA); const a = ap * side;
+    const b0 = lidMargin(ap, upper, F);
     for (let j = 0; j <= segsB; j++) {
       const s = j / segsB;
       const b = b0 + (far - b0) * Math.pow(s, 0.85);
@@ -205,7 +211,7 @@ function makeLidBand(cx: number, side: number, upper: boolean, segsA: number, se
       if (upper) roll -= 0.075 * Math.exp(-(((s - 0.13) / 0.045) ** 2));
       else roll += 0.022 * Math.exp(-(((s - 0.16) / 0.07) ** 2));
       const st = Math.sin(b), ct = Math.cos(b);
-      const px = cx + LID_R * roll * ct * Math.sin(a), py = LID_PIVOT_Y + LID_R * roll * st, pz = LID_PIVOT_Z + LID_R * roll * LID_Z * ct * Math.cos(a);
+      const px = cx + LR * roll * ct * Math.sin(a), py = F.eyeY + LR * roll * st, pz = F.eyeZ + LR * roll * LID_Z * ct * Math.cos(a);
       pos.push(px, py, pz); uv.push(0.5 + px / (2 * FACE_UV.hw), 0.5 + py / (2 * FACE_UV.hh));
     }
   }
@@ -244,8 +250,8 @@ function makeIrisCap(r: number, zs: number, theta: number, segs: number, rings: 
 
 const headCache = new Map<string, THREE.BufferGeometry>();
 // Face mesh geometry: the sculpted head (planar atlas UVs) plus the static lower lids, merged into one mesh.
-function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number): THREE.BufferGeometry {
-  const key = `${ws}_${hs}_${lidSegsA}_${lidSegsB}`; const hit = headCache.get(key); if (hit) return hit;
+function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number, F: EyeCfg = EYE_REAL): THREE.BufferGeometry {
+  const key = `${ws}_${hs}_${lidSegsA}_${lidSegsB}_${F.eyeR}`; const hit = headCache.get(key); if (hit) return hit;
   const src = new THREE.SphereGeometry(1, ws, hs);
   const sp = src.attributes.position;
   const pos = new Float32Array(sp.count * 3), uv = new Float32Array(sp.count * 2);
@@ -288,7 +294,7 @@ function makeHeadGeo(ws: number, hs: number, lidSegsA: number, lidSegsB: number)
   head.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   head.setIndex(src.index!.clone());
   head.computeVertexNormals();
-  const parts = [head, makeLidBand(-FACE.eyeX, -1, false, lidSegsA, lidSegsB), makeLidBand(FACE.eyeX, 1, false, lidSegsA, lidSegsB)];
+  const parts = [head, makeLidBand(-F.eyeX, -1, false, lidSegsA, lidSegsB, F), makeLidBand(F.eyeX, 1, false, lidSegsA, lidSegsB, F)];
   src.dispose();
   const merged = mergeGeometries(parts, false)!;
   headCache.set(key, merged);
@@ -1272,6 +1278,7 @@ export class HeroRig {
     const cream = new THREE.Color(0xfff1d6);
     const brightGold = new THREE.Color(0xffc23a);
     const teal = new THREE.Color(0x2cc4dd);
+    const slate = new THREE.Color(0x56657c); // loose jogger slate (reads mid-grey, not black)
     // Gameplay split stays by line: the Mercenary line swings in melee, the other four lines use the ranged attack.
     this.ranged = !(this.lineId === null || this.lineId === 'mercenary');
     this.rest = restPoseFor(look.weapon, this.ranged);
@@ -1390,32 +1397,49 @@ export class HeroRig {
     t.g(rbox(0.034, 0.17, 0.2, 0.016), 0, 0.83, -0.135, -0.3, 0, 0);
     t.b(rbox(0.022, 0.09, 0.16, 0.01), 0, 0.885, -0.16, -0.36, 0, 0);
     } else {
-      // Skater torso: a loose boxy teal jacket with a cream ribbed hem, a bright gold zip placket and stand collar, a
-      // light sculpted gold half-chest plate with a sunburst crest and gem over the jacket, cream shoulder straps, a
-      // hood folded down the back and a cream back yoke panel.
-      t.add(sph(22, 16), m.cloth, 0, 0.35, 0.0, 0, 0, 0, 0.236, 0.335, 0.184);
-      t.add(cyl(0.232, 0.252, 0.3, 22, true), m.cloth, 0, 0.21, 0.0, 0, 0, 0, 1, 1, 0.82);
-      t.add(cyl(0.254, 0.254, 0.055, 22, true), m.armor, 0, 0.085, 0.0, 0, 0, 0, 1, 1, 0.82, cream);
-      t.add(rbox(0.03, 0.48, 0.022, 0.008), m.armor, 0, 0.4, 0.178, -0.05, 0, 0, 1, 1, 1, brightGold);
-      t.g(sph(28, 20), 0, 0.47, 0.05, 0, 0, 0, 0.204, 0.185, 0.148);
-      t.b(sph(24, 16), 0, 0.315, 0.04, 0, 0, 0, 0.184, 0.085, 0.124);
-      t.g(rbox(0.028, 0.24, 0.04, 0.012), 0, 0.5, 0.194, -0.05, 0, 0);
-      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; t.add(rbox(0.014, 0.054, 0.014, 0.005), m.armor, Math.cos(a) * 0.082, 0.52 + Math.sin(a) * 0.082, 0.203, -0.04, 0, a - Math.PI / 2, 1, 1, 1, brightGold); }
-      t.add(octGeo, m.gem, 0, 0.52, 0.226, 0, 0, 0, 0.04, 0.048, 0.026);
+      // Skater jacket = light armor: an oversized short teal hooded bomber. Natural cloth shape with soft fold rolls,
+      // a cream ribbed hem, a gold zip and drawstrings; the armor is worked INTO the jacket: softly quilted padded
+      // panels across the body, slim low-profile gold-and-bronze trim on the shoulders and a slim armored collar line,
+      // and a flat sunburst emblem with a small aqua gem set cleanly into the chest. No loose plates on top.
+      t.add(sph(22, 16), m.cloth, 0, 0.36, 0.0, 0, 0, 0, 0.232, 0.33, 0.182);
+      t.add(cyl(0.205, 0.246, 0.31, 22, true), m.cloth, 0, 0.20, 0.0, 0, 0, 0, 1, 1, 0.83); // boxy body, nipped waist
+      // Soft padded bomber build: two low cloth panel seams down the front (pressed, not hoops) and soft shoulder
+      // joints that bridge the jacket into the sleeves.
       for (const sx of [-1, 1]) {
-        t.add(rbox(0.06, 0.028, 0.32, 0.01), m.armor, sx * 0.155, 0.688, 0.0, 0, 0, sx * -0.08, 1, 1, 1, cream);
-        t.add(sphereGeo(8, 6), m.armor, sx * 0.16, 0.703, 0.1, 0, 0, 0, 0.022, 0.022, 0.022, brightGold);
+        t.add(rbox(0.012, 0.34, 0.012, 0.006), m.cloth, sx * 0.115, 0.34, 0.142, -0.06, 0, sx * 0.06);
       }
-      t.add(cyl(0.116, 0.15, 0.1, 20, true), m.cloth, 0, 0.765, 0.0);
-      t.add(tor(0.119, 0.012, 22, 6), m.armor, 0, 0.813, 0.0, Math.PI / 2, 0, 0, 1, 1, 1, cream);
-      // Hood folded down the back with a cream lining edge.
+      // Cream ribbed hem and a slim gold hem band.
+      t.add(cyl(0.243, 0.243, 0.055, 22, true), m.armor, 0, 0.06, 0.0, 0, 0, 0, 1, 1, 0.83, cream);
+      t.add(tor(0.243, 0.010, 22, 6), m.armor, 0, 0.09, 0.0, Math.PI / 2, 0, 0, 1, 0.83, 1, brightGold);
+      // Gold zip line from hem to collar with a pull tab, and two cream drawstrings with bronze tips.
+      t.add(rbox(0.02, 0.5, 0.018, 0.008), m.armor, 0, 0.385, 0.176, -0.06, 0, 0, 1, 1, 1, brightGold);
+      t.add(rbox(0.034, 0.05, 0.024, 0.008), m.armor, 0, 0.615, 0.166, -0.16, 0, 0, 1, 1, 1, brightGold);
+      for (const sx of [-1, 1]) {
+        t.add(rbox(0.012, 0.19, 0.012, 0.005), m.armor, sx * 0.05, 0.585, 0.166, -0.12, 0, sx * 0.07, 1, 1, 1, cream);
+        t.add(sphereGeo(6, 5), m.armor, sx * 0.057, 0.49, 0.178, 0, 0, 0, 0.011, 0.02, 0.011, brightGold);
+      }
+      // Slim low-profile armor trim worked into the jacket: a bronze-tipped gold taping line over each shoulder into
+      // the collar, and a slim armored collar band.
+      for (const sx of [-1, 1]) {
+        t.add(rbox(0.044, 0.02, 0.3, 0.009), m.armor, sx * 0.132, 0.688, 0.0, 0, 0, sx * -0.12, 1, 1, 1, brightGold);
+        t.add(rbox(0.05, 0.026, 0.05, 0.009), m.armor, sx * 0.14, 0.682, 0.135, 0, 0, sx * -0.12, 1, 1, 1, pal.bronze);
+      }
+      t.add(tor(0.08, 0.012, 22, 6), m.armor, 0, 0.735, 0.0, Math.PI / 2, 0, 0, 1, 1, 1, cream);
+      t.add(tor(0.1, 0.006, 22, 6), m.armor, 0, 0.702, 0.0, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
+      // Flat sunburst emblem pressed into the chest: a low gold disc, eight short rays, a bronze ring and a small gem.
+      t.add(sph(20, 12), m.armor, 0, 0.50, 0.172, 0, 0, 0, 0.082, 0.082, 0.016, brightGold);
+      for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; t.add(rbox(0.012, i % 2 ? 0.046 : 0.06, 0.012, 0.005), m.armor, Math.cos(a) * 0.082, 0.50 + Math.sin(a) * 0.082, 0.172, 0.15, 0, a - Math.PI / 2, 1, 1, 1, brightGold); }
+      t.add(tor(0.06, 0.008, 20, 6), m.armor, 0, 0.50, 0.180, 0.15, 0, 0, 1, 1, 1, pal.bronze);
+      t.add(octGeo, m.gem, 0, 0.50, 0.186, 0, 0, 0, 0.028, 0.034, 0.018);
+      // Hood down the back: soft folded cloth cowl with a cream lining edge and a gold drawcord toggle.
       t.add(tor(0.174, 0.06, 20, 8), m.cloth, 0, 0.655, -0.14, Math.PI / 2 - 0.36, 0, 0, 1.22, 0.8, 1.0);
       t.add(sph(18, 14), m.cloth, 0, 0.52, -0.205, 0.28, 0, 0, 0.175, 0.2, 0.105);
       t.add(tor(0.132, 0.018, 20, 6), m.armor, 0, 0.73, -0.135, Math.PI / 2 - 0.42, 0, 0, 1.22, 1.05, 1, cream);
-      t.add(sphereGeo(8, 6), m.armor, 0, 0.705, -0.2, 0, 0, 0, 0.022, 1, 1, brightGold);
-      t.add(rbox(0.26, 0.085, 0.03, 0.012), m.armor, 0, 0.43, -0.166, 0.05, 0, 0, 1, 1, 1, cream);
-      t.add(sphereGeo(8, 6), m.armor, 0.06, 0.35, -0.184, 0, 0, 0, 0.018, 0.018, 0.018, brightGold);
-      t.add(sphereGeo(8, 6), m.armor, -0.06, 0.35, -0.184, 0, 0, 0, 0.018, 0.018, 0.018, brightGold);
+      t.add(sph(8, 6), m.armor, 0, 0.705, -0.2, 0, 0, 0, 0.022, 0.022, 0.022, brightGold);
+      // Cream back yoke stripe with two gold studs, and the quilted back panel.
+      t.add(rbox(0.26, 0.075, 0.028, 0.012), m.armor, 0, 0.43, -0.166, 0.05, 0, 0, 1, 1, 1, cream);
+      t.add(sph(8, 6), m.armor, 0.06, 0.36, -0.184, 0, 0, 0, 0.018, 0.018, 0.018, brightGold);
+      t.add(sph(8, 6), m.armor, -0.06, 0.36, -0.184, 0, 0, 0, 0.018, 0.018, 0.018, brightGold);
     }
     // Neck: one smooth lathe that flares from the jaw into the shoulders, with its top buried inside the head, so the
     // head-to-neck join has no ring or step.
@@ -1472,7 +1496,7 @@ export class HeroRig {
       t.g(tor(0.43, 0.014, 26, 6), 0, -1.005, 0.005, Math.PI / 2, 0, 0.36, 1, 0.86, 1);
     }
     t.build(this.torso);
-    addGemGlow(this.torso, 0, 0.52, 0.262, 0.15);
+    addGemGlow(this.torso, 0, skater ? 0.50 : 0.52, skater ? 0.205 : 0.262, skater ? 0.09 : 0.15);
 
     // ============================================================ HEAD (7.5-head heroic proportion)
     this.head.position.set(0, 0.9, 0.012);
@@ -1481,11 +1505,13 @@ export class HeroRig {
     headCore.position.set(0, 0.07, 0.0);
     headCore.scale.setScalar(0.72);
     this.head.add(headCore);
-    const EX = FACE.eyeX, EY = FACE.eyeY, EZ = FACE.eyeZ, ER = FACE.eyeR;
+    // Skater look: big anime eyes (same eye centre, larger eyeball, more open lids and a bigger iris).
+    const eye = skater ? EYE_ANIME : EYE_REAL;
+    const EX = eye.eyeX, EY = eye.eyeY, EZ = eye.eyeZ, ER = eye.eyeR;
     const lidSegA = Math.round(12 * Math.max(0.6, cfg.seg)), lidSegB = Math.max(3, Math.round(5 * Math.max(0.55, cfg.seg)));
     // Face mesh: sculpted head (painted atlas UVs) plus the static lower lids, one draw on the face material.
     {
-      const fm = new THREE.Mesh(makeHeadGeo(cfg.headW, cfg.headH, lidSegA, lidSegB), m.face);
+      const fm = new THREE.Mesh(makeHeadGeo(cfg.headW, cfg.headH, lidSegA, lidSegB, eye), m.face);
       fm.castShadow = true; fm.receiveShadow = true;
       headCore.add(fm);
     }
@@ -1520,7 +1546,7 @@ export class HeroRig {
       this.eyeGaze = new THREE.Group();
       this.eyeGaze.position.set(0, EY, EZ);
       headCore.add(this.eyeGaze);
-      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, 0.0116 / irisR));
+      const irisR = ER + 0.0006, theta = Math.asin(Math.min(0.98, eye.irisR / irisR));
       const iSeg = Math.max(12, Math.round(22 * Math.max(0.6, cfg.seg))), iRing = Math.max(3, Math.round(4 * Math.max(0.6, cfg.seg)));
       const irisParts: THREE.BufferGeometry[] = [], corneaParts: THREE.BufferGeometry[] = [];
       const cSeg = Math.max(10, Math.round(16 * Math.max(0.6, cfg.seg))), cRing = Math.max(6, Math.round(9 * Math.max(0.6, cfg.seg)));
@@ -1538,7 +1564,7 @@ export class HeroRig {
     }
     // Upper lids: both in one mesh, a spherical band over each eyeball; the blink rotates it down around the eye centres.
     {
-      const upper = mergeGeometries([makeLidBand(-EX, -1, true, lidSegA, lidSegB), makeLidBand(EX, 1, true, lidSegA, lidSegB)], false)!;
+      const upper = mergeGeometries([makeLidBand(-EX, -1, true, lidSegA, lidSegB, eye), makeLidBand(EX, 1, true, lidSegA, lidSegB, eye)], false)!;
       this.lidMesh = new THREE.Mesh(upper, m.face);
       this.lidMesh.castShadow = false; this.lidMesh.receiveShadow = true;
       headCore.add(this.lidMesh);
@@ -1552,23 +1578,24 @@ export class HeroRig {
       const LV0 = 0.754, LV1 = 0.996;
       const hv = (a: number, b: number): number => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
       // One dense row of fine lash cards rooted right on the lid margin: it reads as a continuous lash line, not as dots.
-      const nPerRow = this.detail === 'low' ? 14 : this.detail === 'medium' ? 20 : 28;
+      const nPerRow = (this.detail === 'low' ? 14 : this.detail === 'medium' ? 20 : 28) + (eye === EYE_ANIME ? 10 : 0);
+      const LW = eye === EYE_ANIME ? 1.45 : 1; // bold dark anime lash line
       for (const sx of [-1, 1]) {
         for (let i = 0; i < nPerRow; i++) {
           const sd = i + (sx > 0 ? 7 : 0);
           const h1 = hv(sd, 1), h2 = hv(sd, 2), h3 = hv(sd, 3), h4 = hv(sd, 4);
           const u = (i + 0.5 + (h1 - 0.5) * 0.35) / nPerRow, ap = -0.86 + 1.78 * u, a = ap * sx;
           const rowB = 0.0008 + h2 * 0.0016;
-          const b = lidMargin(ap, true) + rowB;
+          const b = lidMargin(ap, true, eye) + rowB;
           const st = Math.sin(b), ct = Math.cos(b), sa = Math.sin(a), ca = Math.cos(a);
-          const rr = LID_R * 1.02;
+          const rr = (ER + 0.0036) * 1.02;
           const bx = sx * EX + rr * ct * sa, by = EY + rr * st, bz = EZ + rr * LID_Z * ct * ca;
           let nx2 = ct * sa, ny2 = st, nz2 = LID_Z * ct * ca; const nl = Math.hypot(nx2, ny2, nz2) || 1; nx2 /= nl; ny2 /= nl; nz2 /= nl;
           let tx = ct * ca, ty2 = 0, tz = -ct * sa; const tl = Math.hypot(tx, ty2, tz) || 1; tx /= tl; tz /= tl;
           const lift = 0.20 + 0.10 * h3;
-          const len = (0.0034 + 0.0024 * u) * (0.85 + 0.30 * h3);
+          const len = (0.0034 + 0.0024 * u) * (0.85 + 0.30 * h3) * LW;
           const dx = nx2 * lift * 0.7 + (0.16 + 0.26 * u) * sx + (h4 - 0.5) * 0.07, dy = ny2 * lift * 0.7 + 0.30 + 0.16 * u, dz = nz2 * lift * 0.7 + 0.08;
-          const wHalf = 0.00060 + 0.00022 * h2;
+          const wHalf = (0.00060 + 0.00022 * h2) * LW;
           const txp = bx + dx * len, typ = by + dy * len, tzp = bz + dz * len;
           const i0 = push(bx - tx * wHalf, by, bz - tz * wHalf); const i1 = push(bx + tx * wHalf, by, bz + tz * wHalf);
           // A tapered quad: the two root corners and two tip corners, the tip narrower than the root.
@@ -1636,7 +1663,7 @@ export class HeroRig {
         const segsA = 10, pos: number[] = [], uv: number[] = [], idx: number[] = [];
         const R = ER + 0.0007;
         for (let i = 0; i <= segsA; i++) {
-          const ap = -0.9 + 1.8 * (i / segsA), a = ap * sx, m0 = lidMargin(ap, upper);
+          const ap = -0.9 + 1.8 * (i / segsA), a = ap * sx, m0 = lidMargin(ap, upper, eye);
           const bs = upper ? [m0 - 0.055, m0 + 0.02] : [m0, m0 + 0.06];
           for (let j = 0; j < 2; j++) {
             const b = bs[j];
@@ -1674,6 +1701,7 @@ export class HeroRig {
     const shell = new THREE.Mesh(makeScalpGeo(scalpSeg, Math.max(3, scalpRings - 1), 0.012, 2, Math.PI, 0.09), m.hairShell);
     shell.castShadow = false; shell.receiveShadow = true;
     hairRoot.add(shell);
+    if (skater) shell.visible = false;
 
     // Flow cards in two groups (back/crown pivots at the crown, front/face-framing pivots at the crown-front).
     const backPivot = new THREE.Vector3(0, 0.16, -0.07), frontPivot = new THREE.Vector3(0, 0.16, -0.01);
@@ -1797,6 +1825,51 @@ export class HeroRig {
       frontMesh.castShadow = false; frontMesh.receiveShadow = true;
       this.hairFront.add(frontMesh);
       this.hairCardCount = bk.length + fr.length;
+      if (skater) {
+        // Spiky anime hair for the skater look: the long flow cards are hidden and a set of chunky flattened spikes take
+        // their place: a side-swept fringe under the beanie cuff, side locks in front of the ears and short flips around
+        // the back and nape. One hair-material bin (same draw budget), roots on the skull surface.
+        this.hairBack.visible = false; this.hairFront.visible = false; this.hairCardCount = 0;
+        const hsp = new Bin(pal, m.hair);
+        let spAll = 0, spKeep = 0;
+        const spike = (rx: number, ry: number, rz: number, lx: number, ly: number, lz: number, len: number, w: number, flat: number, bend: number): void => {
+          const idx = spAll++;
+          // LOD: medium and low keep fewer spikes (the fringe and side locks are kept first).
+          if (this.detail === 'medium' && idx % 4 === 0) return;
+          if (this.detail === 'low' && idx % 2 === 1) return;
+          spKeep++;
+          const k = 1 / Math.hypot(rx / HR.x, ry / HR.y, rz / HR.z);
+          const g = cone(w, len, 6);
+          g.translate(0, len * 0.5, 0);
+          g.scale(1, 1, flat);
+          const pa = g.attributes.position;
+          for (let i = 0; i < pa.count; i++) { const t = pa.getY(i) / len; pa.setZ(i, pa.getZ(i) - bend * t * t * len); }
+          g.computeVertexNormals();
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(lx, ly, lz).normalize());
+          g.applyQuaternion(q);
+          g.translate(rx * k * 0.96, ry * k * 0.96, rz * k * 0.96);
+          hsp.add(g, m.hair, 0, 0, 0);
+        };
+        // Fringe: broad tufts sweeping across the brow from the part on his right toward his left (+x).
+        spike(-0.5, 0.80, 0.78, -0.42, -0.52, 0.72, 0.085, 0.04, 0.40, 0.22);
+        spike(-0.18, 0.78, 0.86, -0.02, -0.56, 0.76, 0.092, 0.044, 0.40, 0.20);
+        spike(0.16, 0.76, 0.86, 0.36, -0.58, 0.62, 0.090, 0.042, 0.40, 0.18);
+        spike(0.48, 0.72, 0.74, 0.58, -0.58, 0.36, 0.085, 0.04, 0.40, 0.16);
+        // Side locks: longer, thicker tufts each side in front of the ear, pointing down and out.
+        for (const sx of [-1, 1]) {
+          spike(sx * 0.86, 0.46, 0.36, sx * 0.44, -0.86, 0.16, 0.190, 0.046, 0.46, 0.30);
+          spike(sx * 0.92, 0.40, -0.04, sx * 0.40, -0.88, -0.12, 0.195, 0.046, 0.46, 0.32);
+          spike(sx * 0.84, 0.42, -0.42, sx * 0.36, -0.86, -0.30, 0.150, 0.042, 0.46, 0.28);
+          // Back-of-head flips below the beanie and short tufts at the temples.
+          spike(sx * 0.62, 0.46, -0.64, sx * 0.36, -0.70, -0.62, 0.130, 0.038, 0.5, 0.24);
+          spike(sx * 0.28, 0.44, -0.88, sx * 0.10, -0.80, -0.60, 0.140, 0.038, 0.5, 0.22);
+          spike(sx * 0.80, 0.62, -0.26, sx * 0.80, -0.30, -0.42, 0.105, 0.032, 0.5, 0.18);
+        }
+        // Nape centre flip.
+        spike(0.0, 0.40, -0.92, 0.04, -0.86, -0.50, 0.115, 0.036, 0.5, 0.20);
+        hsp.build(hairRoot, false);
+        this.hairCardCount = spKeep;
+      }
     }
 
     // Fitted gold circlet that follows the skull surface, with the diamond brow ornament and the brow gem.
@@ -1851,23 +1924,26 @@ export class HeroRig {
 
 
     // ============================================================ ARMS
-    this.armL.position.set(-0.355, 0.615, 0.0);
-    this.armR.position.set(0.355, 0.615, 0.0);
+    // Slightly broader shoulders on the skater look (masculine read); other looks keep the base shoulder width.
+    const armX = skater ? 0.356 : 0.355;
+    this.armL.position.set(-armX, 0.615, 0.0);
+    this.armR.position.set(armX, 0.615, 0.0);
     this.torso.add(this.armL, this.armR);
     for (const [arm, fore, sx] of [[this.armL, this.foreL, -1], [this.armR, this.foreR, 1]] as [THREE.Group, THREE.Group, number][]) {
       const ab = mk();
       ab.k(sph(10, 8), sx * 0.015, -0.01, 0, 0, 0, 0, 0.105, 0.105, 0.105);
       ab.k(cyl(0.098, 0.08, 0.34, 10), 0, -0.21, 0, 0, 0, 0, 1, 1, 0.95);
       if (skater) {
-        // Loose teal jacket sleeve with a cream ribbed elbow band, and a light rounded gold shoulder cap with a rolled
-        // bronze rim, a cream crest strap and an aqua gem over the shoulder joint.
-        ab.add(sph(16, 12), m.cloth, 0, -0.12, 0.004, 0, 0, 0, 0.116, 0.2, 0.114);
-        ab.add(cyl(0.106, 0.1, 0.12, 14, true), m.cloth, 0, -0.335, 0.004);
-        ab.add(tor(0.102, 0.017, 18, 6), m.armor, 0, -0.375, 0.004, Math.PI / 2, 0, 0, 1, 1, 1, cream);
-        ab.g(sph(20, 14), sx * 0.026, 0.038, 0.0, 0.05, 0, sx * -0.38, 0.122, 0.096, 0.142);
-        ab.b(tor(0.112, 0.015, 20, 6), sx * 0.034, 0.0, 0.0, 0.05, 0, sx * -0.38, 1, 1, 1.1);
-        ab.add(rbox(0.03, 0.075, 0.16, 0.012), m.armor, sx * 0.088, 0.092, 0.0, 0, 0, sx * -0.52, 1, 1, 1, cream);
-        ab.add(sphereGeo(8, 6), m.armor, sx * 0.078, 0.084, 0.088, 0, 0, 0, 0.022, 0.022, 0.015, cream);
+        // Loose teal jacket sleeve with a cream ribbed elbow band and a padded roll at the elbow; the sleeve carries
+        // the armor naturally: a slim low-profile gold shoulder band with a bronze edge (no ball cap) and a thin cream
+        // shoulder stripe running into the cuff.
+        ab.add(sph(16, 12), m.cloth, 0, -0.075, 0.004, 0, 0, 0, 0.118, 0.19, 0.118);
+        ab.add(cyl(0.113, 0.104, 0.36, 16, true), m.cloth, 0, -0.23, 0.004, 0, 0, 0, 1, 1, 0.96);
+        ab.add(tor(0.104, 0.016, 18, 6), m.armor, 0, -0.4, 0.004, Math.PI / 2, 0, 0, 1, 1, 1, cream);
+        // Low-profile shoulder armor stitched onto the sleeve top: a slim rounded gold yoke plate with a bronze edge.
+        ab.add(sph(16, 10), m.armor, sx * 0.014, 0.062, 0.0, 0, 0, sx * -0.38, 0.062, 0.016, 0.095, pal.gold);
+        ab.b(rbox(0.086, 0.014, 0.115, 0.007), sx * 0.026, 0.05, 0.0, 0, 0, sx * -0.38);
+        ab.add(rbox(0.022, 0.085, 0.1, 0.011), m.armor, sx * 0.09, 0.045, 0.0, 0, 0, sx * -0.42, 1, 1, 1, cream);
       } else if (!look.robe) {
         // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
         ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
@@ -1889,16 +1965,16 @@ export class HeroRig {
       // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
       if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
       if (skater) {
-        // Lamp-sleeve forearm: teal sleeve with a cream rib cuff, a leather wrist wrap and a light one-piece gold bracer
-        // plate on the outer forearm with bronze straps, a bright gold ridge and a fin.
-        fb.add(cyl(0.096, 0.082, 0.19, 12), m.cloth, 0, -0.11, 0.004);
-        fb.add(tor(0.088, 0.02, 18, 6), m.armor, 0, -0.185, 0.004, Math.PI / 2, 0, 0, 1, 1, 1, cream);
-        fb.b(tor(0.07, 0.015, 18, 6), 0, -0.3, 0.012, Math.PI / 2, 0, 0);
-        fb.g(rbox(0.116, 0.21, 0.07, 0.03), 0, -0.2, 0.062, 0.02, 0, 0);
-        fb.b(rbox(0.126, 0.03, 0.078, 0.012), 0, -0.112, 0.064, 0.02, 0, 0);
-        fb.b(rbox(0.126, 0.03, 0.078, 0.012), 0, -0.28, 0.064, 0.02, 0, 0);
-        fb.add(rbox(0.026, 0.17, 0.026, 0.01), m.armor, 0, -0.2, 0.099, 0.02, 0, 0, 1, 1, 1, brightGold);
-        fb.add(cone(0.032, 0.085, 8), m.armor, sx * 0.062, -0.115, -0.006, 0, 0, sx * 2.25, 1, 1, 1, brightGold);
+        // Skater forearm: teal sleeve with a soft padded roll, a cream ribbed cuff, and the light armor worked into
+        // the sleeve: a slim gold armored wrist band with a bronze edge and a low-profile gold forearm strip with a
+        // thin bright ridge along the outer sleeve (no bulky plate or fin).
+        fb.add(cyl(0.1, 0.09, 0.3, 14, true), m.cloth, 0, -0.15, 0.004);
+        fb.add(tor(0.091, 0.018, 18, 6), m.armor, 0, -0.285, 0.004, Math.PI / 2, 0, 0, 1, 1, 1, cream);
+        fb.add(tor(0.086, 0.010, 20, 6), m.armor, 0, -0.252, 0.004, Math.PI / 2, 0, 0, 1, 1, 1, brightGold);
+        fb.g(rbox(0.106, 0.185, 0.034, 0.015), 0, -0.16, 0.07, 0.1, 0, 0);
+        fb.b(rbox(0.112, 0.02, 0.038, 0.01), 0, -0.074, 0.074, 0.1, 0, 0);
+        fb.b(rbox(0.112, 0.02, 0.038, 0.01), 0, -0.246, 0.058, 0.1, 0, 0);
+        fb.add(rbox(0.018, 0.15, 0.018, 0.008), m.armor, 0, -0.16, 0.09, 0.1, 0, 0, 1, 1, 1, brightGold);
       } else if (!look.robe) {
         fb.g(sph(16, 12), 0, 0.005, 0.005, 0, 0, sx * 0.1, 0.097, 0.096, 0.101);
         fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
@@ -1933,12 +2009,25 @@ export class HeroRig {
       const hf = sx > 0 ? handFrameFor(look.weapon, 'R') : (dualBlade ? handFrameFor(look.weapon, 'L') : HAND_FRAME.L);
       const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
       // The empty off-hand hangs relaxed (half-curled fingers, thumb alongside); a fist only holds a weapon or shield.
-      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, M);
+      // Skater look: slightly bigger hands (chunky anime gloves read).
+      const hMat = M.clone();
+      if (skater) hMat.multiply(new THREE.Matrix4().makeScale(1.12, 1.12, 1.12));
+      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, hMat);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
       const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
       const plate = (g: THREE.BufferGeometry, tint: THREE.Color, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): void => {
         fb.addM(g, m.armor, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(s, s, s))), tint);
       };
+      if (skater) {
+        // Fingerless glove: dark cloth wraps over the palm, back of the hand and knuckles; the fingers stay bare skin,
+        // so the glove reads as fingerless. The armor hand plates sit over it.
+        const glove = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sc = 1): void => {
+          fb.addM(g, m.cloth, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sc, sc, sc))), slate);
+        };
+        glove(rbox(0.078, 0.04, 0.042, 0.018), 0, 0.014, 0.004);
+        glove(rbox(0.068, 0.022, 0.05, 0.014), 0, 0.058, 0.008, -0.12);
+        glove(rbox(0.024, 0.042, 0.03, 0.01), 0.036, 0.022, -0.004, 0.3, 0.2, -0.3);
+      }
       plate(rbox(0.058, 0.044, 0.014, 0.010), pal.gold, 0, 0.040, 0.026);                    // back-of-hand plate
       plate(rbox(0.090, 0.013, 0.014, 0.005), pal.bronze, 0, 0.091, 0.018, -0.18, 0, 0);      // knuckle bar
       plate(tor(0.040, 0.013, 12, 5), pal.gold, 0, -0.004, 0.002, Math.PI / 2, 0, 0);          // wrist collar at the cuff mouth
@@ -1957,10 +2046,11 @@ export class HeroRig {
       if (skater) {
         // Slate jogger thigh with a bright teal side stripe, a slim light gold outer-thigh guard with a bronze top rim and
         // a cream cargo pocket flap at the back.
-        lb.add(sph(14, 10), m.armor, 0, -0.2, 0.0, 0, 0, 0, 0.132, 0.235, 0.124, pal.dark);
+        lb.add(sph(14, 10), m.armor, 0, -0.2, 0.0, 0, 0, 0, 0.132, 0.235, 0.124, slate);
         lb.add(rbox(0.03, 0.2, 0.07, 0.008), m.armor, sx * 0.112, -0.22, 0.0, 0, 0, sx * 0.03, 1, 1, 1, teal);
-        lb.add(rbox(0.03, 0.26, 0.115, 0.012), m.armor, sx * 0.13, -0.25, 0.03, 0.02, 0, sx * -0.06, 1, 1, 1, brightGold);
-        lb.b(rbox(0.036, 0.03, 0.125, 0.01), sx * 0.138, -0.135, 0.03, 0.02, 0, sx * -0.06);
+        lb.add(rbox(0.024, 0.21, 0.1, 0.012), m.armor, sx * 0.13, -0.25, 0.03, 0.02, 0, sx * -0.06, 1, 1, 1, pal.bronze);
+        lb.add(rbox(0.012, 0.185, 0.028, 0.006), m.armor, sx * 0.142, -0.25, 0.03, 0.02, 0, sx * -0.06, 1, 1, 1, brightGold);
+        lb.b(rbox(0.03, 0.024, 0.11, 0.008), sx * 0.136, -0.15, 0.03, 0.02, 0, sx * -0.06);
         lb.add(rbox(0.11, 0.085, 0.02, 0.008), m.armor, 0, -0.3, -0.118, -0.06, 0, 0, 1, 1, 1, cream);
         lb.add(tor(0.098, 0.02, 18, 6), m.armor, 0, -0.455, 0.0, Math.PI / 2, 0, 0, 1, 1, 1, cream);
       } else if (!look.robe) {
