@@ -397,8 +397,9 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
 const HAND_GRIP = { cy: 0.056, cz: -0.034, y: 0.062 };
 // Forearm/cuff distal axis (forearm space): the hand wrist axis follows it so the wrist stays straight and the cuff seam closes.
 const WRIST_AXIS = new THREE.Vector3(0, -0.108, 0.088).normalize();
-// Open off-hand curl: a few degrees per joint toward the palm (not a fist).
-const RELAX_TILT = 0.04, RELAX_CURL = 0.09;
+// Open off-hand curl: a relaxed half-curled hanging hand (as in a real relaxed hand, not a flat paddle), so the
+// fingertips tuck toward the thigh and never dangle below the hand as a straight thin strip.
+const RELAX_TILT = 0.30, RELAX_CURL = 0.42;
 // Finger layout: x = root across the palm, y = knuckle line height (the middle knuckle is highest, the little finger
 // lowest, like a real hand), splay = outward fan at the knuckle, rc = curl radius of the relaxed hand (a tighter radius
 // curls the finger more; the little finger curls most).

@@ -23,7 +23,7 @@ const ctx2d: any = new Proxy({}, {
 (globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
 
 import * as THREE from 'three';
-import { HeroRig, handFrameFor, weaponMount, type RigAnim } from '../src/entities/rig';
+import { HeroRig, handFrameFor, weaponMount, HAND_FRAME, type RigAnim } from '../src/entities/rig';
 
 const DT = 1 / 60;
 type Driver = { name: string; frames: number; anim: (i: number, t: number) => RigAnim };
@@ -130,5 +130,32 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
     }
     hg.dispose();
     assert.ok(wrap > 20, `${tag}: thumb does not wrap over the fingers across the grip (${wrap} wrap verts)`);
+  }
+});
+
+test('no free-hanging thin finger on either hand: the sword fist is closed and the open left hand is half-curled', () => {
+  for (const line of [null, 'adventurer', 'mercenary'] as (string | null)[]) {
+    const rig = new HeroRig(line, 0, null, { detail: 'high' });
+    rig.update(1 / 60, 0.8, { state: 'idle', move: 0, attack: -1, cast: -1 });
+    rig.root.updateMatrixWorld(true);
+    let hr: any = null, hl: any = null;
+    rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand) { if (o.parent === rig.foreR) hr = o; if (o.parent === rig.foreL) hl = o; } });
+    assert.ok(hr && hl, `${line ?? 'null'}: both hand meshes`);
+    const bounds = (mesh: any, hf: any): THREE.Box3 => {
+      const g = mesh.geometry.clone();
+      g.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
+      g.computeBoundingBox(); const b = g.boundingBox!.clone(); g.dispose(); return b;
+    };
+    // Right (sword) hand: all hand skin stays in the closed fist; the fingers wrap the grip and end before the
+    // knuckle line (hand-local y max about 0.127 at the 1.12 hand scale). A finger left hanging below the fist would
+    // push y well past this limit.
+    const br = bounds(hr, handFrameFor(rig.weaponKind, 'R'));
+    assert.ok(br.max.y < 0.135, `${line ?? 'null'}: a finger hangs below the sword fist (hand-local y max ${br.max.y.toFixed(3)})`);
+    // Left (open) hand: the fingers curl toward the palm (palm side is -Z; a flat straight hand only reaches z -0.03,
+    // the relaxed half-curl reaches about -0.089) and the tips stop well above a straight dangling hand (a flat hand
+    // reaches y 0.207, the half-curl about 0.159). A free-hanging straight thin finger would fail both limits.
+    const bl = bounds(hl, HAND_FRAME.L);
+    assert.ok(bl.min.z < -0.065, `${line ?? 'null'}: open left hand fingers do not curl toward the palm (${bl.min.z.toFixed(3)})`);
+    assert.ok(bl.max.y < 0.17, `${line ?? 'null'}: open left hand finger tips dangle below the hand (${bl.max.y.toFixed(3)})`);
   }
 });
