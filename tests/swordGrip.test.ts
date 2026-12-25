@@ -69,7 +69,7 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
     const gripY = weaponMount('vow').gripY;
     const gripLocal = new THREE.Vector3(0, gripY, 0);
     const guardLocal = new THREE.Vector3(0, 0.315, 0);
-    const pommelLocal = new THREE.Vector3(0, 0.055, 0);
+    const pommelLocal = new THREE.Vector3(0, 0.080, 0);
     const up = new THREE.Vector3(0, 1, 0);
 
     for (const c of clips()) {
@@ -95,10 +95,40 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
         const gd = guardLocal.clone().applyMatrix4(rig.weapon.matrixWorld).sub(gripW).dot(axisWeaponW);
         const pd = pommelLocal.clone().applyMatrix4(rig.weapon.matrixWorld).sub(gripW).dot(axisWeaponW);
         assert.ok(gd > 0.09 && gd < 0.16, `${tag} ${c.name} frame ${i}: crossguard above the fist (${gd.toFixed(3)} m)`);
-        assert.ok(pd < -0.11 && pd > -0.17, `${tag} ${c.name} frame ${i}: pommel below the fist (${pd.toFixed(3)} m)`);
+        assert.ok(pd < -0.09 && pd > -0.13, `${tag} ${c.name} frame ${i}: pommel below the fist (${pd.toFixed(3)} m)`);
       }
       // Check a few frames inside the clip, not only the start/end.
       void step;
     }
+
+    // 5. The pommel is a low, slim cap on the grip bottom: no heavy ball, and it fits just over the grip width.
+    let low = 9, maxR = 0;
+    rig.weapon.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const y = p.getY(i); if (y > 0.13 || y < 0.0) continue;
+        low = Math.min(low, y); maxR = Math.max(maxR, Math.hypot(p.getX(i), p.getZ(i)));
+      }
+    });
+    assert.ok(low >= 0.04, `${tag}: pommel does not hang below the grip bottom (lowest hilt point y ${low.toFixed(3)})`);
+    assert.ok(maxR <= 0.043, `${tag}: pommel fits the grip width (max radius ${maxR.toFixed(3)} m, grip 0.033)`);
+
+    // 6. Thumb wrap: on the sword hand the thumb crosses the grip over the index and middle fingers on the outer
+    // side of the handle (in hand-local coords, pole at y 0.056, z -0.034), not a peg along the handle.
+    let hand: any = null;
+    rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand && o.parent === rig.foreR) hand = o; });
+    assert.ok(hand, `${tag}: right hand mesh`);
+    const hg = hand.geometry.clone();
+    hg.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
+    const hp = hg.attributes.position;
+    let wrap = 0;
+    for (let i = 0; i < hp.count; i++) {
+      const x = hp.getX(i) / 1.12, y = hp.getY(i) / 1.12, z = hp.getZ(i) / 1.12;
+      const r = Math.hypot(y - 0.056, z + 0.034), phi = Math.atan2(y - 0.056, z + 0.034);
+      if (x > -0.01 && x < 0.03 && r > 0.064 && r < 0.082 && phi > 0.8 && phi < 1.35) wrap++;
+    }
+    hg.dispose();
+    assert.ok(wrap > 20, `${tag}: thumb does not wrap over the fingers across the grip (${wrap} wrap verts)`);
   }
 });

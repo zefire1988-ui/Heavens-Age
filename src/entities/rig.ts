@@ -651,21 +651,31 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
     }
     for (const g of finger) parts.push(g);
   }
-  // Thumb: metacarpal stub from the heel of the palm, then two phalanges. Grip: wraps from the radial side and lies
-  // over the fingers on the near side of the shaft. Open: rests alongside the index finger on the radial edge.
-  const T0 = new V(0.028, 0.020, -0.006), TM = new V(0.040, 0.034, -0.018);
-  const T1 = relaxed ? new V(0.048, 0.056, -0.022) : new V(0.048, 0.050, -0.026);
-  const T2 = relaxed ? new V(0.044, 0.082, -0.020) : new V(0.016, 0.070, -0.020);
-  const chain: [THREE.Vector3, THREE.Vector3, number, number, boolean][] = [
-    [T0, TM, 0.0152, 0.0130, false], [TM, T1, 0.0128, 0.0112, false], [T1, T2, 0.0110, 0.0094, true]
-  ];
+  // Thumb: metacarpal stub from the heel of the palm, then two phalanges (three for the sword fist). Grip: the thumb
+  // comes round the radial side by the index knuckle, then wraps across the grip and lies over the index and middle
+  // fingers, its pad on the fingers and the nail facing out — a human sword hold, not a peg along the handle.
+  // Open: rests alongside the index finger on the radial edge.
+  const T0 = new V(0.028, 0.020, -0.006);
+  const chain: [THREE.Vector3, THREE.Vector3, number, number, boolean][] = relaxed
+    ? [
+        [T0, new V(0.040, 0.034, -0.018), 0.0152, 0.0130, false],
+        [new V(0.040, 0.034, -0.018), new V(0.048, 0.056, -0.022), 0.0128, 0.0112, false],
+        [new V(0.048, 0.056, -0.022), new V(0.044, 0.082, -0.020), 0.0110, 0.0094, true]
+      ]
+    : [
+        [T0, new V(0.030, 0.056, -0.020), 0.0155, 0.0150, false],
+        [new V(0.030, 0.056, -0.020), new V(0.048, 0.070, 0.006), 0.0150, 0.0122, false],
+        [new V(0.048, 0.070, 0.006), new V(0.046, 0.084, 0.022), 0.0120, 0.0112, false],
+        [new V(0.046, 0.084, 0.022), new V(0.028, 0.096, 0.012), 0.0110, 0.0098, false],
+        [new V(0.028, 0.096, 0.012), new V(0.008, 0.100, 0.006), 0.0096, 0.0080, true]
+      ];
   for (const [p0, p1, r0, r1, tip] of chain) {
     const dir = p1.clone().sub(p0); const L = dir.length(); dir.normalize();
     parts.push(bend(handBone(L, r0, r1, radial + 1, rows), p0, dir));
     if (tip) {
       const out = relaxed
         ? new V(0, Math.sin(RELAX_TILT + RELAX_CURL * 3), Math.cos(RELAX_TILT + RELAX_CURL * 3))
-        : new V(0, T2.y - C0.y, T2.z - C0.z).normalize();
+        : new V(0, p1.y - C0.y, p1.z - C0.z).normalize();
       parts.push(handNail(p0.clone().addScaledVector(dir, L * 0.72).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.14));
     }
   }
@@ -1113,7 +1123,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
   switch (kind) {
     case 'vow': {
       // Sunward Vow greatsword, rebuilt as one solid hilt on the grip axis (x = 0): a straight leather-wrapped grip
-      // from y 0.10 to 0.31 with the fist at y = 0.19, a gold ferrule and faceted gem pommel touching the grip bottom,
+      // from y 0.10 to 0.31 with the fist at y = 0.19, a gold ferrule and a low faceted bronze pommel cap on the grip bottom,
       // and a crossguard bar seated across the blade base with the house ring guard flat around it and two matching
       // quillons. The blade keeps its old size, outline, offset and ice-blue material; the fine detail (bevel facets,
       // bright edge lines, raised fuller ridge, rune/frost marks) is extra geometry in the same two materials.
@@ -1123,12 +1133,13 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       // Ferrule collar between grip and pommel, seated on the grip bottom.
       wb.g(cyl(0.037, 0.039, 0.024, 14), 0, 0.098, 0);
       wb.b(tor(0.037, 0.005, 14, 5), 0, 0.098, 0, Math.PI / 2, 0, 0);
-      // Faceted gold pommel touching the ferrule; gem on the front, gold cap on the back.
-      wb.g(sph(16, 12), 0, 0.055, 0, 0, 0, 0, 0.052, 0.05, 0.052);
-      wb.b(tor(0.044, 0.008, 16, 6), 0, 0.055, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, 0.055, 0.049, 0, 0, 0, 0.025, 0.03, 0.02);
-      wb.g(octGeo, 0, 0.055, -0.048, 0, 0, 0, 0.02, 0.024, 0.016);
-      if (trim) addGemGlow(wgroup, 0, 0.055, 0.072, 0.2);
+      // Pommel: a low faceted bronze cap that closes the grip bottom (about the grip width, no gap and no ball),
+      // with a slim gold collar at its widest point, a small gold end finial and a slim gem on the face.
+      wb.b(octGeo, 0, 0.080, 0, 0, 0, 0, 0.038, 0.024, 0.038);
+      wb.g(tor(0.033, 0.0055, 16, 6), 0, 0.080, 0, Math.PI / 2, 0, 0);
+      wb.g(octGeo, 0, 0.060, 0, 0, 0, 0, 0.015, 0.014, 0.015);
+      wb.add(octGeo, m.gem, 0, 0.080, 0.030, 0, 0, 0, 0.015, 0.015, 0.010);
+      if (trim) addGemGlow(wgroup, 0, 0.080, 0.040, 0.12);
       // Crossguard bar across the blade base (blade sits at x 0.03, base y 0.26): gold bar, bronze edge lips, seated
       // just above the fist. The ring guard circles the blade base flat in the blade plane, and two matching quillons
       // hang from the bar ends.
@@ -2364,9 +2375,13 @@ export class HeroRig {
         const glove = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sc = 1): void => {
           fb.addM(g, m.cloth, MA.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x * sx, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sc, sc, sc))), slate);
         };
-        glove(rbox(0.078, 0.04, 0.042, 0.018), 0, 0.014, 0.004);
-        glove(rbox(0.068, 0.022, 0.05, 0.014), 0, 0.058, 0.008, -0.12);
-        glove(rbox(0.024, 0.042, 0.03, 0.01), 0.036, 0.022, -0.004, 0.3, 0.2, -0.3);
+        // The sword hand (sx > 0) stays bare skin: the glove panels sat across the grip and poked out of the fist
+        // between the wrapped fingers as a peg, so they are left off the weapon hand only.
+        if (sx < 0) {
+          glove(rbox(0.078, 0.04, 0.042, 0.018), 0, 0.014, 0.004);
+          glove(rbox(0.068, 0.022, 0.05, 0.014), 0, 0.058, 0.008, -0.12);
+          glove(rbox(0.024, 0.042, 0.03, 0.01), 0.036, 0.022, -0.004, 0.3, 0.2, -0.3);
+        }
       }
       fb.build(fore);
     }
