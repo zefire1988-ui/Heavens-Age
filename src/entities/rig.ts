@@ -388,11 +388,14 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
 // Hand-local frame: +X = thumb side, +Y = fingers, +Z = back of the hand; the palm faces -Z (left-hand chirality,
 // so the -X arm uses the mirrored copy). The fist wraps a pole along X at (y 0.080, z -0.046), radius 0.035.
 const HAND_GRIP = { cy: 0.080, cz: -0.046, y: 0.062 };
-const HAND_FINGERS: { x: number; l: [number, number, number]; r: [number, number, number] }[] = [
-  { x: 0.030, l: [0.040, 0.026, 0.022], r: [0.0104, 0.0096, 0.0086] },
-  { x: 0.010, l: [0.043, 0.028, 0.023], r: [0.0108, 0.0100, 0.0088] },
-  { x: -0.010, l: [0.041, 0.026, 0.022], r: [0.0102, 0.0094, 0.0084] },
-  { x: -0.028, l: [0.034, 0.021, 0.019], r: [0.0092, 0.0084, 0.0074] }
+// Finger layout: x = root across the palm, y = knuckle line height (the middle knuckle is highest, the little finger
+// lowest, like a real hand), splay = outward fan at the knuckle, rc = curl radius of the relaxed hand (a tighter radius
+// curls the finger more; the little finger curls most).
+const HAND_FINGERS: { x: number; y: number; splay: number; rc: number; l: [number, number, number]; r: [number, number, number] }[] = [
+  { x: 0.030, y: 0.084, splay: -0.07, rc: 0.074, l: [0.040, 0.026, 0.022], r: [0.0104, 0.0096, 0.0086] },
+  { x: 0.010, y: 0.088, splay: -0.01, rc: 0.080, l: [0.043, 0.028, 0.023], r: [0.0108, 0.0100, 0.0088] },
+  { x: -0.010, y: 0.086, splay: 0.045, rc: 0.071, l: [0.041, 0.026, 0.022], r: [0.0102, 0.0094, 0.0084] },
+  { x: -0.028, y: 0.079, splay: 0.11, rc: 0.060, l: [0.034, 0.021, 0.019], r: [0.0092, 0.0084, 0.0074] }
 ];
 // Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the grip pole; the -X
 // fist is the mirror image. Every class weapon is seated from this pose, and the shield grip bar from the left one.
@@ -414,24 +417,38 @@ const cockFrame = (f: HandFrame, q: THREE.Quaternion): HandFrame => {
   const A = rotV(f.A);
   return { O: f.O, ex: rotV(f.ex), ey: rotV(f.ey), ez: rotV(f.ez), A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: f.euler, quat: q.clone().multiply(f.quat) };
 };
-const baseFrame = (() => {
-  const euler = new THREE.Euler(2.92, 0, 0.3);
-  const A = new THREE.Vector3(0, 1, 0).applyEuler(euler);      // grip axis, toward the guard (blade down)
-  const quat = new THREE.Quaternion().setFromEuler(euler);    // fist frame: +Y runs down the grip axis
-  const ex = A.clone().negate();                               // thumb side of the +X hand (up the handle)
-  const ey = new THREE.Vector3(0.26, 0, 0.966); ey.addScaledVector(ex, -ey.dot(ex)).normalize();
+/** Builds a hand frame from a forearm-space basis: ex = thumb side, ey = fingers (wrist to knuckles), ez = back of hand. */
+const frameFromBasis = (O: THREE.Vector3, ex0: THREE.Vector3, ey0: THREE.Vector3): HandFrame => {
+  const ex = ex0.clone().normalize();
+  const ey = ey0.clone().addScaledVector(ex, -ey0.dot(ex)).normalize();
   const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
-  const O = new THREE.Vector3(0.01, -0.40, 0.10);
+  const A = ex.clone().negate();                               // grip axis, toward the guard (down the handle)
   const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
-  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler, quat } as HandFrame;
-})();
-export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: baseFrame, L: mirrorFrame(baseFrame) };
-// Blade weapons (vow, twin, sunblade): the wrist is cocked back and inward so the handle runs across the palm at an
-// angle to the forearm. The pommel then sits forward of the wrist and clears the bracer, and the blade hangs down,
-// forward and out to the weapon side, clear of the legs and the body. Staffs, polearms and bows keep the straight set.
-const BLADE_WRIST = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45, -0.2, 0.6, 'YXZ'));
-const BLADE_R = cockFrame(baseFrame, BLADE_WRIST);
+  // The weapon socket turns the weapon's +Y onto A (the handle runs through the fist) and its +X edge onto the back of the hand.
+  const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ez, A, new THREE.Vector3().crossVectors(ez, A).normalize()));
+  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: new THREE.Euler().setFromQuaternion(quat), quat };
+};
+const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01, -0.40, 0.10);
+// Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
+// forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
+const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
+// Sword wrist, as three natural wrist motions from the grip frame: radial/ulnar deviation about the back-of-hand axis (beta)
+// aims the long blade down, forward and out; a sideways tilt about the finger axis (delta) keeps it clear of the legs; the
+// roll about the handle (alpha) turns the knuckles to the side instead of folding the wrist back.
+const BLADE_BETA = 0.55, BLADE_DELTA = -0.5, BLADE_ALPHA = -1.6;
+const bladeWrist = (beta: number, delta: number, alpha: number): THREE.Quaternion => {
+  const qz = new THREE.Quaternion().setFromAxisAngle(gripFrame.ez, beta);
+  const qy = new THREE.Quaternion().setFromAxisAngle(gripFrame.ey, delta);
+  const qx = new THREE.Quaternion().setFromAxisAngle(gripFrame.ex, alpha);
+  return qx.multiply(qz).multiply(qy);
+};
+const BLADE_WRIST = bladeWrist(BLADE_BETA, BLADE_DELTA, BLADE_ALPHA);
+const BLADE_R = cockFrame(gripFrame, BLADE_WRIST);
 const BLADE_L = mirrorFrame(BLADE_R);
+// Relaxed off-hand (mirrored mesh on the -X arm): fingers hang down and slightly forward, palm faces the thigh, back of
+// the hand outward, thumb forward. The old free hand reused the grip frame and pointed its palm up and back.
+const RELAX_L = frameFromBasis(O_L, new THREE.Vector3(-0.242, -0.233, -0.941), new THREE.Vector3(0, -0.97, 0.24));
+export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: gripFrame, L: RELAX_L };
 const BLADE_KINDS: readonly WeaponKind[] = ['vow', 'twin', 'sunblade'];
 /** Hand frame for a weapon kind and arm side: the cocked blade frame for swords, the base carry frame otherwise. */
 export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame {
@@ -439,9 +456,9 @@ export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame
   return side === 'L' ? BLADE_L : BLADE_R;
 }
 // Rest arm pose of the weapon arm: the sword arm rests forward and a little out, the staff and bow arm hangs straighter.
-const BLADE_REST = { ax: -0.35, az: 0.25, fx: -0.66 };
+const BLADE_REST = { ax: -0.52, az: 0.2, fx: -0.7 };
 // Sunblade: mounted higher on the handle, so the arm rests a little higher and further out to keep the long tip clear.
-const SUNBLADE_REST = { ax: -0.35, az: 0.30, fx: -0.74 };
+const SUNBLADE_REST = { ax: -0.55, az: 0.24, fx: -0.78 };
 const RANGED_REST = { ax: -0.06, az: 0.16, fx: -0.12 };
 /** Rest arm pose of the weapon arm for a weapon kind. */
 export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
@@ -531,7 +548,7 @@ function handHull(radial: number): THREE.BufferGeometry {
       // Dorsal tendons and knuckle ridges.
       let td = 0, kn = 0;
       for (const fxp of tx) { td += Math.exp(-(((x - fxp) / 0.0065) ** 2)); kn += Math.exp(-(((x - fxp) / 0.009) ** 2)); }
-      z += (0.0022 * td * sm(0.005, 0.055, y) + 0.0030 * kn * Math.exp(-(((y - 0.085) / 0.010) ** 2))) * dorsal;
+      z += (0.0030 * td * sm(0.005, 0.055, y) + 0.0048 * kn * Math.exp(-(((y - 0.086) / 0.011) ** 2))) * dorsal;
       // Ulnar bump on the pinky side of the wrist.
       if (x < -0.018) x -= 0.0032 * Math.exp(-(((y + 0.018) / 0.018) ** 2)) * Math.exp(-(((z - 0.007) / 0.014) ** 2));
       pos.push(x, y, z);
@@ -563,7 +580,7 @@ const handCache = new Map<string, THREE.BufferGeometry>();
  * hangs half-curled with the thumb alongside the index instead of gripping air.
  */
 function handGeo(relaxed = false): THREE.BufferGeometry {
-  const radial = D.seg >= 0.9 ? 7 : D.seg >= 0.7 ? 6 : 5, rows = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
+  const radial = D.seg >= 0.9 ? 8 : D.seg >= 0.7 ? 6 : 5, rows = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
   const hRad = D.seg >= 0.9 ? 12 : D.seg >= 0.7 ? 10 : 8;
   const key = `${radial}_${rows}_${hRad}_${relaxed ? 'r' : 'f'}`;
   const hit = handCache.get(key); if (hit) return hit;
@@ -571,26 +588,36 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [handHull(hRad)];
   const C0 = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
   const R0 = Math.hypot(0.086 - C0.y, 0.002 - C0.z);
-  const Rc = relaxed ? 0.072 : R0;
-  // Same finger roots (knuckles at y 0.086, z 0.002), same start angle: only the curl radius changes.
-  const C = relaxed ? { y: 0.086 - Rc * ((0.086 - C0.y) / R0), z: 0.002 - Rc * ((0.002 - C0.z) / R0) } : C0;
+  const dirY = (0.086 - C0.y) / R0, dirZ = (0.002 - C0.z) / R0;
+  // Thumb circle (relaxed): same as the old single relaxed circle.
+  const Ct = relaxed ? { y: 0.086 - 0.072 * dirY, z: 0.002 - 0.072 * dirZ } : C0;
   const bend = (g: THREE.BufferGeometry, p: THREE.Vector3, dir: THREE.Vector3): THREE.BufferGeometry => g.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), dir), new V(1, 1, 1)));
   // Fingers: each phalanx follows the finger's circle (tight grip circle, or a wide relaxed one), so the knuckles bulge at the joints.
   for (const f of HAND_FINGERS) {
-    const P0 = new V(f.x, 0.086, 0.002);
+    const P0 = new V(f.x, f.y, 0.002);
+    // Each finger has its own knuckle height and curl radius (the little finger curls more than the middle).
+    const Rc = relaxed ? f.rc : R0;
+    const C = relaxed ? { y: P0.y - Rc * dirY, z: P0.z - Rc * dirZ } : C0;
+    const finger: THREE.BufferGeometry[] = [];
     let phi = Math.atan2(P0.y - C.y, P0.z - C.z), J = P0.clone();
     for (let s = 0; s < 3; s++) {
       const L = f.l[s], r0 = f.r[s], r1 = f.r[s + 1] ?? f.r[s] * 0.9;
       const phi2 = phi + 2 * Math.asin(Math.min(0.98, L / (2 * Rc)));
       const J2 = new V(f.x, C.y + Rc * Math.sin(phi2), C.z + Rc * Math.cos(phi2));
       const dir = J2.clone().sub(J).normalize();
-      parts.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
+      finger.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
       if (s === 2) {
         const out = new V(0, Math.sin(phi2), Math.cos(phi2));
-        parts.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+        finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
       }
       J = J2; phi = phi2;
     }
+    // Fan the finger out from its own knuckle (turn about the palm normal through the root).
+    if (Math.abs(f.splay) > 1e-4) {
+      const piv = new THREE.Matrix4().makeTranslation(P0.x, P0.y, P0.z).multiply(new THREE.Matrix4().makeRotationZ(f.splay)).multiply(new THREE.Matrix4().makeTranslation(-P0.x, -P0.y, -P0.z));
+      for (const g of finger) g.applyMatrix4(piv);
+    }
+    for (const g of finger) parts.push(g);
   }
   // Thumb: metacarpal stub from the palm heel, then two phalanges. Grip: wraps the pole from the radial side.
   // Relaxed: lies forward along the index finger.
@@ -604,7 +631,7 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
     const dir = p1.clone().sub(p0); const L = dir.length(); dir.normalize();
     parts.push(bend(handBone(L, r0, r1, radial + 1, rows), p0, dir));
     if (tip) {
-      const out = new V(0, T2.y - C.y, T2.z - C.z).normalize();
+      const out = new V(0, T2.y - Ct.y, T2.z - Ct.z).normalize();
       parts.push(handNail(p0.clone().addScaledVector(dir, L * 0.72).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.14));
     }
   }
@@ -649,15 +676,21 @@ function makeCapeGeo(sw: number, sh: number, H = 1.18, W = 0.74): THREE.BufferGe
     const xn = p.getX(i) / (W / 2);
     let y = p.getY(i);
     const t = Math.max(0, Math.min(1, -y / H));
-    const x = xn * (W / 2) * (0.6 + 0.4 * Math.min(1, t * 2.0));
+    // Shoulders: rounded start, then a gentle bell to the hem (not a straight board).
+    const width = 0.56 + 0.30 * sstep(0, 0.22, t) + 0.14 * sstep(0.2, 1.0, t);
+    const x = xn * (W / 2) * width;
     // V notch between the two tails.
-    const notch = sstep(0.5, 1.0, t) * (1 - sstep(0.02, 0.22, Math.abs(xn))) * 0.5;
+    const notch = sstep(0.55, 1.0, t) * (1 - sstep(0.0, 0.2, Math.abs(xn))) * 0.42;
     y += notch;
-    // Baked folds: deep pleats growing toward the hem, a soft hem wave, an outward billow and a top roll that
-    // carries the cloth forward over the shoulders (the rig raises the shoulders and the tail swings back).
-    let z = 0.07 * Math.sin(xn * 7.2 + 0.5) * t + 0.024 * Math.sin(xn * 15.5 + t * 2.4) * t - 0.02 * t - 0.09 * t * t;
-    z += 0.058 * Math.max(0, 1 - t / 0.16);
-    y += 0.022 * Math.sin(xn * 6.0 + 0.8) * t;
+    // Baked drape: big pleats that start at the neck and deepen to the hem, a slow hem wave, a shallow trough down the
+    // middle of the back, the wrap that pulls the side edges forward round the shoulders, and the top roll that brings
+    // the cloth forward over the shoulder line (the rig raises the shoulders and the tail swings back).
+    const foldT = Math.pow(t, 0.55);
+    let z = 0.08 * foldT * Math.cos(xn * 5.6 + 0.35) + 0.026 * foldT * Math.sin(xn * 12.5 + 1.3 - t * 2.0);
+    z += -0.06 - 0.12 * t - 0.035 * t - 0.10 * t * t;
+    z += 0.15 * xn * xn * (0.35 + 0.65 * t);
+    z += 0.06 * Math.max(0, 1 - t / 0.14);
+    y += 0.03 * Math.sin(xn * 5.6 + 0.35) * t + 0.014 * Math.sin(xn * 11.0 + 0.4) * t;
     p.setXYZ(i, x, y, z);
   }
   g.computeVertexNormals();
@@ -1274,9 +1307,10 @@ export class HeroRig {
     t.b(rbox(0.3, 0.024, 0.022, 0.008), 0, 0.635, 0.14, -0.25, 0, 0);
     for (let i = 0; i < 6; i++) { const sx = i < 3 ? -1 : 1; const k = i % 3; rivet(t, sx * (0.05 + k * 0.06), 0.285 + k * 0.004, 0.202 - k * 0.017 * k, 0.012); }
     // Fauld: four overlapping lames around the waist.
+    // Each lame overlaps the one below it (0.070 tall on a 0.060 pitch) and its bronze hem band rides on the lame edge.
     for (let i = 0; i < 4; i++) {
-      t.g(cyl(0.198 + i * 0.012, 0.208 + i * 0.012, 0.058, 28, true), 0, 0.115 - i * 0.062, 0.005, 0, 0, 0, 1, 1, 0.8);
-      t.b(cyl(0.2 + i * 0.012, 0.2 + i * 0.012, 0.012, 28, true), 0, 0.084 - i * 0.062, 0.005, 0, 0, 0, 1, 1, 0.8);
+      t.g(cyl(0.198 + i * 0.011, 0.212 + i * 0.011, 0.070, 28, true), 0, 0.112 - i * 0.060, 0.005, 0, 0, 0, 1, 1, 0.8);
+      t.b(cyl(0.214 + i * 0.011, 0.214 + i * 0.011, 0.013, 28, true), 0, 0.079 - i * 0.060, 0.005, 0, 0, 0, 1, 1, 0.8);
     }
     // Backplate and spine ridge.
     t.g(sph(18, 14), 0, 0.43, -0.07, 0, 0, 0, 0.205, 0.24, 0.155);
@@ -1346,7 +1380,7 @@ export class HeroRig {
       t.g(tor(0.43, 0.014, 26, 6), 0, -1.005, 0.005, Math.PI / 2, 0, 0.36, 1, 0.86, 1);
     }
     t.build(this.torso);
-    addGemGlow(this.torso, 0, 0.52, 0.262, 0.3);
+    addGemGlow(this.torso, 0, 0.52, 0.262, 0.15);
 
     // ============================================================ HEAD (7.5-head heroic proportion)
     this.head.position.set(0, 0.9, 0.012);
@@ -1724,9 +1758,10 @@ export class HeroRig {
       if (!look.robe) {
         // Rerebrace: shaped upper-arm plate with two bronze bands and rivets.
         ab.g(sph(18, 14), sx * 0.012, -0.1, 0.008, 0, 0, sx * -0.05, 0.11, 0.125, 0.105);
-        ab.g(rbox(0.148, 0.16, 0.142, 0.04), 0, -0.22, 0.008);
-        ab.b(tor(0.094, 0.012, 18, 6), 0, -0.3, 0, Math.PI / 2, 0, 0);
-        ab.b(tor(0.104, 0.012, 18, 6), 0, -0.14, 0, Math.PI / 2, 0, 0);
+        // The plate runs down into the couter (no sleeve gap at the elbow); the bands hug the plate faces.
+        ab.g(rbox(0.148, 0.24, 0.142, 0.04), 0, -0.215, 0.008);
+        ab.b(tor(0.081, 0.011, 18, 6), 0, -0.318, 0.008, Math.PI / 2, 0, 0);
+        ab.b(tor(0.100, 0.011, 18, 6), 0, -0.145, 0.008, Math.PI / 2, 0, 0);
         if (cfg.rivets) for (let i = 0; i < 3; i++) ab.b(sph(8, 6), sx * (0.02 + i * 0.03), -0.16 - (i % 2) * 0.06, 0.08, 0, 0, 0, 0.011);
       } else {
         // Robe sleeve: dark upper arm under a wide cloth sleeve with a bronze shoulder cord.
@@ -1745,11 +1780,9 @@ export class HeroRig {
         fb.b(rbox(0.05, 0.07, 0.05, 0.016), 0, 0.01, 0.082);
         fb.g(cone(0.04, 0.1, 10), sx * 0.07, 0.03, -0.03, 0, 0, sx * 2.2);
         // Vambrace: shaped forearm plate, bronze bands, raised ridge, rivet.
-        // Inner forearm sleeve: dark steel on high/medium (one less draw); the low copy keeps the leather liner.
-        if (this.detail === 'low') fb.add(cyl(0.086, 0.068, 0.3, 10), m.leather, 0, -0.16, 0); else fb.k(cyl(0.086, 0.068, 0.3, 10), 0, -0.16, 0);
         fb.g(rbox(0.136, 0.27, 0.132, 0.035), 0, -0.165, 0.012);
-        fb.b(tor(0.075, 0.012, 18, 6), 0, -0.305, 0, Math.PI / 2, 0, 0);
-        fb.b(tor(0.088, 0.011, 18, 6), 0, -0.045, 0, Math.PI / 2, 0, 0);
+        fb.b(tor(0.073, 0.012, 18, 6), 0, -0.305, 0.012, Math.PI / 2, 0, 0);
+        fb.b(tor(0.071, 0.011, 18, 6), 0, -0.045, 0.012, Math.PI / 2, 0, 0);
         fb.g(rbox(0.034, 0.24, 0.03, 0.012), 0, -0.17, 0.076, 0.02, 0, 0);
         fb.b(rbox(0.045, 0.07, 0.02, 0.008), 0, -0.17, 0.088);
         rivet(fb, 0, -0.17, 0.1, 0.013);
@@ -1784,8 +1817,8 @@ export class HeroRig {
       };
       plate(rbox(0.058, 0.044, 0.014, 0.010), pal.gold, 0, 0.040, 0.026);                    // back-of-hand plate
       plate(rbox(0.090, 0.013, 0.014, 0.005), pal.bronze, 0, 0.091, 0.018, -0.18, 0, 0);      // knuckle bar
-      plate(tor(0.038, 0.013, 14, 6), pal.gold, 0, -0.016, 0.002, Math.PI / 2, 0, 0);          // wrist collar over the cuff join
-      for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(8, 6), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0052);
+      plate(tor(0.040, 0.013, 12, 5), pal.gold, 0, -0.004, 0.002, Math.PI / 2, 0, 0);          // wrist collar at the cuff mouth
+      for (const txx of [0.030, 0.010, -0.010, -0.028]) plate(sphereGeo(6, 4), pal.gold, txx, 0.094, 0.023, 0, 0, 0, 0.0056);
       plate(rbox(0.024, 0.030, 0.012, 0.006), pal.gold, 0.043, 0.026, -0.004, 0.30, 0.20, -0.30); // thumb plate
       fb.build(fore);
     }
@@ -1800,9 +1833,9 @@ export class HeroRig {
       if (!look.robe) {
         // Cuisse: shaped thigh plate, raised centre, bronze bands and rivets.
         lb.g(sph(22, 16), sx * 0.004, -0.16, 0.05, 0.06, 0, sx * -0.03, 0.128, 0.16, 0.12);
-        lb.g(rbox(0.19, 0.2, 0.045, 0.035), 0, -0.27, 0.088, 0.08, 0, 0);
-        lb.b(rbox(0.195, 0.038, 0.05, 0.012), 0, -0.365, 0.096, 0.08, 0, 0);
-        lb.b(tor(0.106, 0.014, 18, 8), 0, -0.09, 0, Math.PI / 2, 0, 0);
+        lb.g(rbox(0.19, 0.235, 0.045, 0.035), 0, -0.275, 0.088, 0.08, 0, 0);
+        lb.b(rbox(0.195, 0.038, 0.05, 0.012), 0, -0.372, 0.096, 0.08, 0, 0);
+        lb.b(tor(0.113, 0.014, 18, 8), 0, -0.09, 0, Math.PI / 2, 0, 0);
         if (cfg.rivets) { rivet(lb, sx * 0.06, -0.36, 0.125, 0.012); rivet(lb, sx * -0.06, -0.36, 0.125, 0.012); }
       }
       lb.build(leg);
@@ -1812,7 +1845,7 @@ export class HeroRig {
       const sb = mk();
       if (!look.robe) {
         // Poleyn (knee cop) with side fan and stud.
-        sb.g(sph(20, 14), 0, 0.0, 0.05, 0, 0, 0, 0.104, 0.102, 0.102);
+        sb.g(sph(20, 14), 0, 0.0, 0.05, 0, 0, 0, 0.106, 0.118, 0.112);
         sb.b(rbox(0.135, 0.048, 0.045, 0.014), 0, -0.04, 0.098);
         sb.g(cone(0.045, 0.1, 10), sx * 0.108, -0.01, 0.02, 0, 0, sx * 1.9);
         // Greave: shaped shin plate with a centre ridge, two bronze bands and rivets.
@@ -2116,7 +2149,7 @@ export class HeroRig {
     // Gems: emissive pulse above the bloom threshold, plus the small additive glow sprites.
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
     this.mats.gem.emissiveIntensity = this.gemBase * (0.82 + 0.36 * pulse);
-    for (const sp of this.gemGlow) (sp.material as THREE.SpriteMaterial).opacity = 0.5 + 0.32 * pulse;
+    for (const sp of this.gemGlow) (sp.material as THREE.SpriteMaterial).opacity = 0.24 + 0.30 * pulse;
 
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;

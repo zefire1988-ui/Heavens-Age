@@ -321,7 +321,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   const eye = eyeWhite;
   const energy = new THREE.MeshBasicMaterial({ color: c.glow }) as unknown as THREE.MeshStandardMaterial;
   const gemGlow = new THREE.SpriteMaterial({
-    map: tex.glow, color: new THREE.Color(c.gem).multiplyScalar(2.0), transparent: true, opacity: 0.6,
+    map: tex.glow, color: new THREE.Color(c.gem).multiplyScalar(1.05), transparent: true, opacity: 0.4,
     blending: THREE.AdditiveBlending, depthWrite: false
   });
   const shadow = new THREE.MeshBasicMaterial({ map: tex.blob, transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });

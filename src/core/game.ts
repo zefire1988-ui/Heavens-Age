@@ -2053,7 +2053,7 @@ export class Game {
     this.camYaw -= this.input.mouseDX * sens;
     // Full 360-degree orbit including above and below the hero (tight clamps so the camera never flips over).
     this.camPitch = clamp(this.camPitch + this.input.mouseDY * sens * 0.85, -1.25, 1.45);
-    this.camDistTarget = clamp(this.camDistTarget + this.input.wheel * 0.9, 3.4, 22);
+    this.camDistTarget = clamp(this.camDistTarget + this.input.wheel * 0.9, 4.2, 22);
 
     const inArena = !!this.arena;
     const frozen = this.paused || this.input.enabled === false || (this.arena?.over ?? false);
@@ -2220,6 +2220,20 @@ export class Game {
       for (let k = 0; k < 5; k++) { const mid = (lo + hi) * 0.5; if (blockedAt(mid)) hi = mid; else lo = mid; }
       maxFrac = Math.max(0.06, lo);
     }
+    // Never let a wall, slope or building squeeze the boom into the hero's back: keep a minimum boom and lift the
+    // camera over the blocker instead. The player can still zoom closer on purpose (the default boom is 10.5 m).
+    let lift = 0;
+    const minBoom = showcase ? boom : Math.min(boom, 5.2);
+    const minFrac = Math.min(1, minBoom / boom);
+    if (minFrac > maxFrac) {
+      const px = lookX + dirX * boom * minFrac, pz = lookZ + dirZ * boom * minFrac;
+      for (let i = 0; i < 24; i++) {
+        const py = baseLookY + dirY * boom * minFrac + lift;
+        if (py >= groundAt(px, pz) + 0.65 && !this.world.cameraBlocked(px, py, pz)) break;
+        lift += 0.3;
+      }
+      maxFrac = minFrac;
+    }
     // When a wall or the terrain blocks the boom, the camera rises above the hero and looks slightly down,
     // so the hero stays in view from the feet up instead of filling the screen from waist height.
     const squeeze = 1 - maxFrac;
@@ -2229,12 +2243,12 @@ export class Game {
     const lookY = baseLookY - squeeze * 0.95;
     const dist = boom * maxFrac;
     const tx = lookX + dirXe * dist, tz = lookZ + dirZe * dist;
-    let ty = lookY + spE * dist + squeeze * 2.2;
+    let ty = lookY + spE * dist + squeeze * 2.2 + lift;
     if (this.dungeon) ty = Math.min(ty, 13.5);
     const g = groundAt(tx, tz);
     if (ty < g + 0.6) ty = g + 0.6;
     // Smooth damping toward the desired boom position (faster when something pushes the camera in).
-    const k = 1 - Math.exp(-(maxFrac < 1 ? 22 : 14) * dt);
+          const k = 1 - Math.exp(-(maxFrac < 1 || lift > 0 ? 22 : 14) * dt);
     _v1.set(tx + sx, ty + sy, tz + sx);
     this.camera.position.lerp(_v1, k);
     // Hard safety clamp after damping: never under the terrain and never inside a building.
