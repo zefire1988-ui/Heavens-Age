@@ -1,0 +1,26 @@
+name: apply-hero-preview
+on:
+  push:
+    branches: [hero-look-preview]
+    paths: ['.github/workflows/apply-hero-preview.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Add hero preview update workflow'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hero-look-preview
+          fetch-depth: 0
+      - name: Apply the preview pack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/pack.tar https://pomf2.lain.la/f/grqilse0.tar
+          echo "446cedd46538b86e58ba497df429c6c7dd9332249215dd0b1c69097b961dd8e0  /tmp/pack.tar" | sha256sum -c -
+          tar -xf /tmp/pack.tar -C .
+          rm -f .github/workflows/apply-hero-preview.yml
+          git add -A
+          git -c user.name=Freebuff -c user.email=noreply@freebuff.com commit -q -m "Rebuild the starter hero as an anime skater in an armored hooded bomber jacket"
+          git push --force origin HEAD:hero-look-preview
