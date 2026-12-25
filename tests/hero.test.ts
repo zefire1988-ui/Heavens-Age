@@ -357,7 +357,7 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
   assert.ok(counts('high') <= 2 && counts('low') <= 2, 'hands add at most two draws');
 });
 
-test('hand frames: sword fingers run square to the hilt, the hilt runs through the palm centre, the off-hand hangs open at the cuff', () => {
+test('hand frames: sword fingers run square to the hilt, the hilt rests outside the palm hollow, the off-hand hangs open at the cuff', () => {
   const cuff = new THREE.Vector3(0, -0.108, 0.088).normalize();
   for (const d of HERO_DETAILS) {
     const rig = hero(d);
@@ -386,10 +386,12 @@ test('hand frames: sword fingers run square to the hilt, the hilt runs through t
     }
     g.dispose();
     assert.ok(n > 50, `${d}: palm region vertices (${n})`);
-    // Hilt axis in hand-local space runs along +X through the grip pole (y 0.056, z -0.034); distance is in the YZ plane.
+    // Hilt axis in hand-local space runs along +X through the grip pole (y 0.056, z -0.055), on the palm side of the
+    // palm centre, so the handle rests against the palm hollow and the fingers wrap round the outside of the grip.
     const palm = new THREE.Vector3(cx / n, cy / n, cz / n);
-    const lineDist = Math.hypot(palm.y - 0.056, palm.z + 0.034);
-    assert.ok(lineDist < 0.02, `${d}: hilt sits outside the palm centre (${(lineDist * 100).toFixed(1)} cm from palm, limit 2 cm)`);
+    const lineDist = Math.hypot(palm.y - 0.056, palm.z + 0.055);
+    assert.ok(lineDist > 0.03 && lineDist < 0.05, `${d}: hilt is not seated against the palm hollow (${(lineDist * 100).toFixed(1)} cm from palm centre)`);
+    assert.ok(palm.z > -0.055 + 0.02, `${d}: hilt lies behind the palm centre, inside the hand (palm z ${palm.z.toFixed(3)})`);
     // Left hand: hangs relaxed by the thigh (fingers down, palm toward the inner thigh, thumb forward), with a
     // forgiving wrist angle that follows the cuff closely.
     const hfL = HAND_FRAME.L;

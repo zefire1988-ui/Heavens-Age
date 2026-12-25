@@ -395,6 +395,12 @@ function flowCard(p0: [number, number, number], d0: [number, number, number], le
 // so the -X arm uses the mirrored copy). The fist wraps a pole along X through (y 0.062, z -0.036), radius 0.035,
 // seated in the palm hollow so the shaft sits in the hand and the fingers close round its far side.
 const HAND_GRIP = { cy: 0.056, cz: -0.034, y: 0.062 };
+// Blade-hand grip: the same pole, but 2.1 cm further out of the palm so a sword handle (leather radius 0.030, binding
+// rings 0.0335) rests against the palm hollow instead of passing through the palm. The fist fingers wrap this pole.
+const BLADE_GRIP = { cy: 0.056, cz: -0.055, y: 0.062 };
+// Radius of the grip surface the closed fingers wrap (physical hand-local units): fingers lie on the outside of the
+// leather grip and its bronze binding rings.
+const GRIP_WRAP = 0.035;
 // Forearm/cuff distal axis (forearm space): the hand wrist axis follows it so the wrist stays straight and the cuff seam closes.
 const WRIST_AXIS = new THREE.Vector3(0, -0.108, 0.088).normalize();
 // Open off-hand curl: a relaxed half-curled hanging hand (as in a real relaxed hand, not a flat paddle), so the
@@ -404,10 +410,10 @@ const RELAX_TILT = 0.30, RELAX_CURL = 0.42;
 // lowest, like a real hand), splay = outward fan at the knuckle, rc = curl radius of the relaxed hand (a tighter radius
 // curls the finger more; the little finger curls most).
 const HAND_FINGERS: { x: number; y: number; splay: number; rc: number; l: [number, number, number]; r: [number, number, number] }[] = [
-  { x: 0.030, y: 0.084, splay: -0.07, rc: 0.074, l: [0.040, 0.026, 0.022], r: [0.0104, 0.0096, 0.0086] },
-  { x: 0.010, y: 0.088, splay: -0.01, rc: 0.080, l: [0.043, 0.028, 0.023], r: [0.0108, 0.0100, 0.0088] },
-  { x: -0.010, y: 0.086, splay: 0.045, rc: 0.071, l: [0.041, 0.026, 0.022], r: [0.0102, 0.0094, 0.0084] },
-  { x: -0.028, y: 0.079, splay: 0.11, rc: 0.060, l: [0.034, 0.021, 0.019], r: [0.0092, 0.0084, 0.0074] }
+  { x: 0.031, y: 0.084, splay: -0.09, rc: 0.074, l: [0.040, 0.026, 0.022], r: [0.0096, 0.0088, 0.0080] },
+  { x: 0.011, y: 0.088, splay: -0.02, rc: 0.080, l: [0.043, 0.028, 0.023], r: [0.0098, 0.0090, 0.0082] },
+  { x: -0.010, y: 0.086, splay: 0.06, rc: 0.071, l: [0.041, 0.026, 0.022], r: [0.0093, 0.0085, 0.0077] },
+  { x: -0.029, y: 0.079, splay: 0.14, rc: 0.060, l: [0.034, 0.021, 0.019], r: [0.0084, 0.0076, 0.0068] }
 ];
 // Hand pose in forearm-local space: the +X fist bends forward at the wrist and wraps the grip pole; the -X
 // fist is the mirror image. Every class weapon is seated from this pose, and the shield grip bar from the left one.
@@ -436,14 +442,14 @@ const frameFromBasis = (O: THREE.Vector3, ex0: THREE.Vector3, ey0: THREE.Vector3
 /** Orthonormal grip frame from the hilt axis H and the hand-up vector (wrist axis): ex = H (thumb and index side
  * toward the guard), ey = hand-up perpendicular to H (fingers, wrist to knuckles), ez = back of the hand. The palm
  * faces -ez, so the grip pole (ey*cy + ez*cz, cz < 0) sits in the palm hollow and the palm normal points at the shaft. */
-const gripFrameFromAxis = (O: THREE.Vector3, H: THREE.Vector3, handUp: THREE.Vector3): HandFrame => {
+const gripFrameFromAxis = (O: THREE.Vector3, H: THREE.Vector3, handUp: THREE.Vector3, grip = HAND_GRIP): HandFrame => {
   const ex = H.clone().normalize();
   const ey = handUp.clone().addScaledVector(ex, -handUp.dot(ex)).normalize();
   const ez = new THREE.Vector3().crossVectors(ex, ey).normalize();
   const A = ex.clone();                               // blade axis (weapon +Y) along the hilt, toward the guard
-  const pole = O.clone().addScaledVector(ey, HAND_GRIP.cy).addScaledVector(ez, HAND_GRIP.cz);
+  const pole = O.clone().addScaledVector(ey, grip.cy).addScaledVector(ez, grip.cz);
   const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(ez, A, new THREE.Vector3().crossVectors(ez, A).normalize()));
-  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -HAND_GRIP.y), euler: new THREE.Euler().setFromQuaternion(quat), quat };
+  return { O, ex, ey, ez, A, pole, socket: pole.clone().addScaledVector(A, -grip.y), euler: new THREE.Euler().setFromQuaternion(quat), quat };
 };
 const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01, -0.40, 0.10);
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
@@ -457,7 +463,7 @@ const BLADE_AXIS = new THREE.Vector3(0.2673, 0.9557, 0.1232).normalize();
 // Fingers point forward from the wrist (forearm space at rest) when the hand closes round the upright hilt.
 const BLADE_FINGERS = new THREE.Vector3(0.0586, -0.1437, 0.9879).normalize();
 // The sword hand sits a little forward of the cuff mouth along the fingers, so the hilt clears the gauntlet rim and the wrist stub still reaches into the cuff.
-const BLADE_R = gripFrameFromAxis(O_R.clone().addScaledVector(BLADE_FINGERS, 0.028), BLADE_AXIS, BLADE_FINGERS);
+const BLADE_R = gripFrameFromAxis(O_R.clone().addScaledVector(BLADE_FINGERS, 0.028), BLADE_AXIS, BLADE_FINGERS, BLADE_GRIP);
 const BLADE_L = mirrorFrame(BLADE_R);
 // Relaxed off-hand (mirrored mesh on the -X arm): fingers hang mostly down beside the thigh with a slight forward
 // angle, palm faces the inner thigh (+X forearm space), thumb forward, back of the hand outward.
@@ -600,14 +606,17 @@ const handCache = new Map<string, THREE.BufferGeometry>();
  * relaxed=true is the empty off-hand: the same bones and atlas, but the fingers follow a wider circle, so the hand
  * hangs half-curled with the thumb alongside the index instead of gripping air.
  */
-function handGeo(relaxed = false): THREE.BufferGeometry {
+function handGeo(relaxed = false, grip: { cy: number; cz: number } = HAND_GRIP, scale = 1): THREE.BufferGeometry {
   const radial = D.seg >= 0.9 ? 8 : D.seg >= 0.7 ? 6 : 5, rows = D.seg >= 0.9 ? 4 : D.seg >= 0.7 ? 3 : 2;
   const hRad = D.seg >= 0.9 ? 12 : D.seg >= 0.7 ? 10 : 8;
-  const key = `${radial}_${rows}_${hRad}_${relaxed ? 'r' : 'f'}`;
+  const key = `${radial}_${rows}_${hRad}_${relaxed ? 'r' : 'f'}_${grip.cy.toFixed(4)}_${grip.cz.toFixed(4)}_${scale}`;
   const hit = handCache.get(key); if (hit) return hit;
   const V = THREE.Vector3;
   const parts: THREE.BufferGeometry[] = [handHull(hRad)];
-  const C0 = { y: HAND_GRIP.cy, z: HAND_GRIP.cz };
+  // Blade hands: the mesh is drawn at `scale` about the hand origin, so the pole (which is not scaled) maps to
+  // (cy/scale, cz/scale) in mesh coordinates and the grip radius shrinks by the same factor.
+  const blade = grip === BLADE_GRIP;
+  const C0 = blade ? { y: grip.cy / scale, z: grip.cz / scale } : { y: grip.cy, z: grip.cz };
   const bend = (g: THREE.BufferGeometry, p: THREE.Vector3, dir: THREE.Vector3): THREE.BufferGeometry => g.applyMatrix4(new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(new V(0, 1, 0), dir), new V(1, 1, 1)));
   // Fingers: the fist lays each phalanx on a circle round the grip pole (C0), root on the back side and curling
   // over the top to the far side so the shaft sits in the palm hollow. The open hand runs straight down the fingers
@@ -628,6 +637,28 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
           finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
         }
         J = J2;
+      }
+    } else if (blade) {
+      // Sword fist: the four fingers lie on the outside of the grip. The proximal phalanx bridges from its knuckle
+      // root to the grip surface, then the middle and distal phalanges wrap a circle of radius (grip + finger radius)
+      // round the pole, so each finger lies on the handle and curls to the palm side.
+      const R = GRIP_WRAP / scale + f.r[1];
+      const D = Math.hypot(P0.y - C0.y, P0.z - C0.z);
+      let phi = Math.atan2(P0.y - C0.y, P0.z - C0.z);
+      let s = 0;
+      const rad = (t: number): number => R + (D - R) * Math.max(0, 1 - t / f.l[0]);
+      for (let k = 0; k < 3; k++) {
+        const L = f.l[k], r0 = f.r[k], r1 = f.r[k + 1] ?? f.r[k] * 0.9;
+        const phi2 = phi + L / ((rad(s) + rad(s + L)) / 2);
+        const rb = rad(s + L);
+        const J2 = new V(f.x, C0.y + rb * Math.sin(phi2), C0.z + rb * Math.cos(phi2));
+        const dir = J2.clone().sub(J).normalize();
+        finger.push(bend(handBone(L, r0, r1, radial, rows), J, dir));
+        if (k === 2) {
+          const out = new V(0, Math.sin(phi2), Math.cos(phi2));
+          finger.push(handNail(J.clone().addScaledVector(dir, L * 0.74).addScaledVector(out, r1 * 0.98), dir, out, L * 0.34, r1 * 1.1));
+        }
+        J = J2; phi = phi2; s += L;
       }
     } else {
       const Rc = Math.hypot(P0.y - C0.y, P0.z - C0.z);
@@ -663,7 +694,15 @@ function handGeo(relaxed = false): THREE.BufferGeometry {
         [new V(0.040, 0.034, -0.018), new V(0.048, 0.056, -0.022), 0.0128, 0.0112, false],
         [new V(0.048, 0.056, -0.022), new V(0.044, 0.082, -0.020), 0.0110, 0.0094, true]
       ]
-    : [
+    : blade ? [
+        // Sword hold: the thumb comes round the thumb side, then lies over the index and middle fingers across the
+        // back of the fist, its pad on the fingers and the nail facing up and out.
+        [T0, new V(0.049, 0.038, 0.002), 0.0155, 0.0150, false],
+        [new V(0.049, 0.038, 0.002), new V(0.049, 0.062, 0.008), 0.0150, 0.0122, false],
+        [new V(0.049, 0.062, 0.008), new V(0.046, 0.082, 0.012), 0.0120, 0.0110, false],
+        [new V(0.046, 0.082, 0.012), new V(0.028, 0.090, 0.012), 0.0108, 0.0096, false],
+        [new V(0.028, 0.090, 0.012), new V(0.006, 0.092, 0.006), 0.0094, 0.0078, true]
+      ] : [
         [T0, new V(0.030, 0.056, -0.020), 0.0155, 0.0150, false],
         [new V(0.030, 0.056, -0.020), new V(0.048, 0.070, 0.006), 0.0150, 0.0122, false],
         [new V(0.048, 0.070, 0.006), new V(0.046, 0.084, 0.022), 0.0120, 0.0112, false],
@@ -1128,9 +1167,10 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       // and a crossguard bar seated across the blade base with the house ring guard flat around it and two matching
       // quillons. The blade keeps its old size, outline, offset and ice-blue material; the fine detail (bevel facets,
       // bright edge lines, raised fuller ridge, rune/frost marks) is extra geometry in the same two materials.
-      // Grip: straight leather cylinder, wrapped with five bronze binding rings, in the fist.
-      if (trim) wb.add(cyl(0.03, 0.033, 0.21, 14), m.leather, 0, 0.205, 0); else wb.k(cyl(0.03, 0.033, 0.21, 14), 0, 0.205, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.0325, 0.0045, 14, 5), 0, 0.115 + i * 0.043, 0, Math.PI / 2, 0, 0.18);
+      // Grip: straight leather cylinder, wrapped with five bronze binding rings, in the fist. Slimmer than before
+      // (leather radius 0.027-0.030, rings 0.0335) so the closed fingers lie round it and it rests on the palm.
+      if (trim) wb.add(cyl(0.027, 0.030, 0.21, 14), m.leather, 0, 0.205, 0); else wb.k(cyl(0.027, 0.030, 0.21, 14), 0, 0.205, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.0295, 0.004, 14, 5), 0, 0.115 + i * 0.043, 0, Math.PI / 2, 0, 0.18);
       // Ferrule collar between grip and pommel, seated on the grip bottom.
       wb.g(cyl(0.037, 0.039, 0.024, 14), 0, 0.098, 0);
       wb.b(tor(0.037, 0.005, 14, 5), 0, 0.098, 0, Math.PI / 2, 0, 0);
@@ -1141,36 +1181,36 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       wb.g(octGeo, 0, 0.060, 0, 0, 0, 0, 0.015, 0.014, 0.015);
       wb.add(octGeo, m.gem, 0, 0.080, 0.030, 0, 0, 0, 0.015, 0.015, 0.010);
       if (trim) addGemGlow(wgroup, 0, 0.080, 0.040, 0.12);
-      // Crossguard bar across the blade base (blade sits at x 0.03, base y 0.26): gold bar, bronze edge lips, seated
-      // just above the fist. The ring guard circles the blade base flat in the blade plane, and two matching quillons
-      // hang from the bar ends.
-      wb.g(rbox(0.33, 0.055, 0.08, 0.02), 0.03, 0.315, 0);
-      wb.b(rbox(0.34, 0.016, 0.088, 0.007), 0.03, 0.345, 0);
-      wb.b(rbox(0.34, 0.014, 0.088, 0.007), 0.03, 0.286, 0);
+      // Guard: the golden ring guard hangs below the blade base, flat in the blade plane, with its top touching the
+      // blade's lowest point so the blade rises out of the top of the ring and nothing of the blade sits below or
+      // behind it. A gold crossguard bar caps the ring and carries the blade base on its top face; the ring's lower
+      // arc clears the top of the fist by about a centimetre.
+      const ringR = 0.115, ringT = 0.022, guardTop = 0.550, ringY = guardTop - (ringR + ringT);
+      wb.g(rbox(0.30, 0.055, 0.086, 0.022), 0.03, guardTop - 0.0275, 0);
+      wb.b(rbox(0.31, 0.014, 0.094, 0.006), 0.03, guardTop - 0.010, 0);
+      wb.b(rbox(0.31, 0.014, 0.094, 0.006), 0.03, guardTop - 0.045, 0);
       for (const sx of [-1, 1]) {
-        wb.g(rbox(0.05, 0.06, 0.09, 0.02), 0.03 + sx * 0.16, 0.315, 0);
-        // Matching swept quillon prong on each side, root seated inside the bar end, tip turned down and outward.
-        wb.g(rbox(0.04, 0.08, 0.06, 0.015), 0.03 + sx * 0.18, 0.272, 0, 0, 0, sx * 0.35);
-        wb.b(sph(8, 6), 0.03 + sx * 0.1015, 0.372, 0, 0, 0, 0, 0.014);
+        wb.g(rbox(0.055, 0.075, 0.096, 0.02), 0.03 + sx * 0.145, guardTop - 0.040, 0);
+        // Swept quillon prong under each bar end, root seated against the bar and the ring side, tip turned down.
+        wb.g(rbox(0.042, 0.10, 0.06, 0.015), 0.03 + sx * 0.165, guardTop - 0.10, 0, 0, 0, sx * 0.45);
       }
-      // Ring guard: the house ring, flat across the blade base (same plane as the blade), with a thinner bronze inner
-      // ring and a small gem boss at its top and bottom so the ring reads as one guard, not a loose hoop.
-      wb.g(tor(0.148, 0.024, 24, 8), 0.03, 0.345, 0);
-      wb.b(tor(0.124, 0.009, 24, 6), 0.03, 0.345, 0.024);
-      wb.b(tor(0.124, 0.007, 24, 6), 0.03, 0.345, -0.024);
-      wb.add(octGeo, m.gem, 0.03, 0.493, 0, 0, 0, 0, 0.022, 0.026, 0.018);
-      wb.g(sph(10, 8), 0.03, 0.345, 0, 0, 0, 0, 0.036, 0.036, 0.07);
-      // Blade: same geometry, size and ice-blue material as before.
+      wb.g(tor(ringR, ringT, 24, 8), 0.03, ringY, 0);
+      // Gold oval boss with a faceted gem set proud of both faces at the ring centre, below the blade.
+      wb.g(sph(12, 8), 0.03, ringY, 0, 0, 0, 0, 0.042, 0.050, 0.032);
+      wb.add(octGeo, m.gem, 0.03, ringY, 0, 0, 0, 0, 0.030, 0.040, 0.052);
+      // Blade: same geometry, size and ice-blue material as before. Its origin sits 0.02 above the guard top because
+      // the bevel edge reaches 0.02 below the blade origin, so the blade's lowest point ends exactly at guardTop.
+      const by = guardTop + 0.02;
       if (!bladeGeo) bladeGeo = makeBladeGeo();
-      wb.add(bladeGeo, m.blade, 0.03, 0.26, 0);
+      wb.add(bladeGeo, m.blade, 0.03, by, 0);
       // Fine blade detail (all in the existing blade / bladeCore materials, 1-3 mm proud of the two flat faces).
       if (!bladeDetail) bladeDetail = makeBladeDetailGeos();
-      wb.add(bladeDetail.bevel, m.blade, 0.03, 0.26, 0);
-      wb.add(bladeDetail.fuller, m.blade, 0.03, 0.26, 0);
-      wb.add(bladeDetail.edge, m.bladeCore, 0.03, 0.26, 0);
+      wb.add(bladeDetail.bevel, m.blade, 0.03, by, 0);
+      wb.add(bladeDetail.fuller, m.blade, 0.03, by, 0);
+      wb.add(bladeDetail.edge, m.bladeCore, 0.03, by, 0);
       // Rune and frost marks down the fuller and along the lower belly, on both faces.
       for (let i = 0; i < 5; i++) {
-        const y = 0.62 + i * 0.26;
+        const y = by + 0.36 + i * 0.26;
         for (const z of [-1, 1]) {
           wb.add(octGeo, m.bladeCore, 0.05, y, z * 0.0545, 0, 0, 0, 0.014, 0.018, 0.003);
           wb.add(octGeo, m.bladeCore, 0.05, y + 0.13, z * 0.0545, 0, 0, 0, 0.007, 0.013, 0.0025);
@@ -2365,9 +2405,14 @@ export class HeroRig {
       const M = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O);
       // The empty off-hand hangs relaxed (half-curled fingers, thumb alongside); a fist only holds a weapon or shield.
       // Skater look: slightly bigger hands (chunky anime gloves read).
+      const handScale = skater ? 1.12 : 1;
       const hMat = M.clone();
-      if (skater) hMat.multiply(new THREE.Matrix4().makeScale(1.12, 1.12, 1.12));
-      fb.addM(sx > 0 ? handGeo() : mirrorXGeo(handGeo(!dualBlade)), m.hand, hMat);
+      if (skater) hMat.multiply(new THREE.Matrix4().makeScale(handScale, handScale, handScale));
+      // Sword hands wrap the blade-hand grip pole (outside the palm); other weapons keep the base fist, the empty
+      // off-hand keeps the relaxed half-curl.
+      const swordHand = sx > 0 ? BLADE_KINDS.includes(look.weapon) : dualBlade;
+      const grip = swordHand ? BLADE_GRIP : HAND_GRIP;
+      fb.addM(sx > 0 ? handGeo(false, grip, handScale) : mirrorXGeo(handGeo(!dualBlade, grip, handScale)), m.hand, hMat);
       // Proper rotation frame for the plates on the -X arm (the skin frame is a mirror for that arm).
       const MA = sx > 0 ? M : new THREE.Matrix4().makeBasis(hf.ex.clone().negate(), hf.ey, hf.ez).setPosition(hf.O);
       if (skater) {
