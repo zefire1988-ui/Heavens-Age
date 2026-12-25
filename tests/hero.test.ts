@@ -310,11 +310,12 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
         g.computeBoundingBox(); const bb = g.boundingBox!;
         g.dispose();
         // Thumb side reaches past the palm edge, the fist fingertips wrap to the far side of the grip while the empty
-        // off-hand stays open (only a small relaxed curl toward the palm), and the wrist stub runs up into the cuff.
+        // off-hand hangs in a relaxed half-curl (fingers bend toward the palm and do not dangle straight as a thin
+        // strip), and the wrist stub runs up into the cuff.
         assert.ok(mir > 0 ? bb.max.x > 0.055 : bb.min.x < -0.055, `${d}/${line}: thumb missing (x ${(mir > 0 ? bb.max.x : bb.min.x).toFixed(3)})`);
         const fist = mir > 0 || !!rig.offhand;
         assert.ok(bb.min.z < (fist ? -0.082 : -0.025), `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
-        if (!fist) assert.ok(bb.min.z > -0.05 && bb.max.y > 0.16, `${d}/${line}: empty hand must rest open, not clawed (min z ${bb.min.z.toFixed(3)}, max y ${bb.max.y.toFixed(3)})`);
+        if (!fist) assert.ok(bb.min.z > -0.11 && bb.min.z < -0.06 && bb.max.y > 0.13 && bb.max.y < 0.18, `${d}/${line}: empty hand must rest in a relaxed half-curl, not a flat strip or a claw (min z ${bb.min.z.toFixed(3)}, max y ${bb.max.y.toFixed(3)})`);
         assert.ok(bb.max.z > 0.018, `${d}/${line}: back of hand missing (${bb.max.z.toFixed(3)})`);
         assert.ok(bb.max.y > 0.11 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
         // Atlas usage: finger tubes, back of hand, palm and five nails (the nail tile is the bottom-right quarter).
