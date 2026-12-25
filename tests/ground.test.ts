@@ -6,6 +6,26 @@ import assert from 'node:assert/strict';
 import { TOWN_FLATS, TOWN_FLOOR_Y, CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight, groundHeight, townFloorAt } from '../shared/world-data';
 import { TOWN_PLACES } from '../shared/constants';
 
+// Minimal canvas / image stub for the generated hero maps (the hero rig builds its textures on construction).
+const ctx2d: any = new Proxy({}, {
+  get: (_t, k) => {
+    if (k === 'createImageData') return (w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) });
+    if (k === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) });
+    if (k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern') return () => ({ addColorStop: () => {} });
+    if (k === 'measureText') return () => ({ width: 0 });
+    return () => {};
+  },
+  set: () => true
+});
+(globalThis as any).document = {
+  createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => ctx2d }),
+  createElementNS: () => ({ style: {}, addEventListener: () => {}, removeEventListener: () => {} })
+};
+(globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
+
+import * as THREE from 'three';
+import { HeroRig } from '../src/entities/rig';
+
 // Lowest vertex of the hero's boot soles in rig space (src/entities/rig.ts: leg y 1.12, shin -0.5, sole box -0.606 +/- 0.015).
 const HERO_SOLE_Y = 1.12 - 0.5 - 0.606 - 0.015;
 const capitals = TOWN_FLATS.filter((t) => TOWN_PLACES.find((p) => p.id === t.id)?.capital);
@@ -76,4 +96,53 @@ test('player foot height equals the ground height in a town, on a stair and in t
   // Collision and terrain are untouched: the terrain height at a town centre is still the flat plateau.
   assert.ok(Math.abs(worldHeight(town.x, town.z) - town.y) < 1e-3, 'terrain plateau unchanged');
   assert.ok(Math.abs(worldHeight(cap.x, cap.z) - cap.y) < 1e-3, 'citadel terrain plateau unchanged');
+});
+
+test('hero boot soles rest on the ground in Vardfjell: idle, walk, run and attack at several spots', () => {
+  // The real hero rig, posed through its animation update, placed at groundHeight() at spots across a Vardfjell
+  // citadel, its gate stairs, a plain town and the open field. The lowest boot vertex (after every idle / gait / attack
+  // transform, body height and body roll) must sit on the ground line: never hovering above it and never sunk into it.
+  const rig = new HeroRig('mercenary', 0, null, { detail: 'high' });
+  const cap = capitals[0];
+  const town = towns[0];
+  const G = CITADEL_GATE;
+  const open = { x: town.x + 140, z: town.z + 140 };
+  const spots: { name: string; x: number; z: number }[] = [
+    { name: 'citadel centre', x: cap.x, z: cap.z },
+    { name: 'citadel inner ring', x: cap.x + 14, z: cap.z - 6 },
+    { name: 'citadel outer plaza', x: cap.x + 30, z: cap.z + 12 },
+    { name: 'citadel gate landing', x: cap.x, z: cap.z + 51 },
+    { name: 'citadel stair step 2', x: cap.x, z: cap.z + G.z1 + 1.5 * G.stepDepth },
+    { name: 'plain town floor', x: town.x + 20, z: town.z - 10 },
+    { name: 'open field', x: open.x, z: open.z },
+  ];
+  const states: { name: string; anim: (i: number) => { state: 'idle' | 'walk' | 'run' | 'attack'; move: number; attack: number; cast: number } }[] = [
+    { name: 'idle', anim: () => ({ state: 'idle', move: 0, attack: -1, cast: -1 }) },
+    { name: 'walk', anim: () => ({ state: 'walk', move: 1, attack: 1, cast: -1 }) },
+    { name: 'run', anim: () => ({ state: 'run', move: 1, attack: 1, cast: -1 }) },
+    { name: 'attack', anim: (i) => ({ state: 'attack', move: 0, attack: (i % 60) / 60, cast: -1 }) },
+  ];
+  const v = new THREE.Vector3();
+  for (const s of spots) {
+    const ground = groundHeight(s.x, s.z);
+    for (const st of states) {
+      let low = Infinity, high = -Infinity;
+      for (let i = 0; i < 90; i++) {
+        rig.root.position.set(s.x, ground, s.z);
+        rig.root.rotation.set(0, 0.3, 0);
+        rig.update(1 / 60, i / 60, st.anim(i));
+        rig.root.updateMatrixWorld(true);
+        let min = Infinity;
+        for (const leg of [rig.legL, rig.legR]) leg.traverse((o: any) => {
+          if (!o.isMesh || !o.geometry || !o.geometry.attributes || !o.geometry.attributes.position) return;
+          const p = o.geometry.attributes.position;
+          for (let k = 0; k < p.count; k++) { v.fromBufferAttribute(p, k).applyMatrix4(o.matrixWorld); if (v.y < min) min = v.y; }
+        });
+        low = Math.min(low, min - ground); high = Math.max(high, min - ground);
+      }
+      assert.ok(high <= 0.002, `${s.name} / ${st.name}: lowest boot point never hovers above the ground (max ${(high * 1000).toFixed(1)} mm)`);
+      assert.ok(low >= -0.002, `${s.name} / ${st.name}: lowest boot point never sinks under the ground (min ${(low * 1000).toFixed(1)} mm)`);
+    }
+    assert.ok(Number.isFinite(ground), `${s.name}: ground height defined`);
+  }
 });

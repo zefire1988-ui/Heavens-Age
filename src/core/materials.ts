@@ -324,7 +324,14 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
     map: tex.glow, color: new THREE.Color(c.gem).multiplyScalar(1.05), transparent: true, opacity: 0.4,
     blending: THREE.AdditiveBlending, depthWrite: false
   });
-  const shadow = new THREE.MeshBasicMaterial({ map: tex.blob, transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  // Contact shadow map: a private radial blob canvas. The shared texture-pack blob sampled as fully transparent in
+  // the main game renderer (no contact shadow under the hero at all); a fresh canvas texture drawn here renders.
+  const blobC = document.createElement('canvas'); blobC.width = 128; blobC.height = 128;
+  const bg = blobC.getContext('2d')!;
+  const bgrad = bg.createRadialGradient(64, 64, 4, 64, 64, 64);
+  bgrad.addColorStop(0, 'rgba(0,0,0,0.85)'); bgrad.addColorStop(0.45, 'rgba(0,0,0,0.5)'); bgrad.addColorStop(0.8, 'rgba(0,0,0,0.12)'); bgrad.addColorStop(1, 'rgba(0,0,0,0)');
+  bg.fillStyle = bgrad; bg.fillRect(0, 0, 128, 128);
+  const shadow = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blobC), transparent: true, opacity: 0.66, depthWrite: false, color: 0xffffff, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, cape: capeMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;

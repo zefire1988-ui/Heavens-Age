@@ -2124,7 +2124,6 @@ export class Game {
     this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
     this.rig.root.rotation.y = this.yaw;
     this.rig.root.rotation.z = -this.lean * 0.24;
-    this.rig.body.position.y = -rollK * 0.34;
     // Gait by real speed: walk below 5.5 m/s, run above; the rig blends both cycles and breathes when standing.
     const mdx = this.pos.x - this.heroPrevX, mdz = this.pos.z - this.heroPrevZ;
     const jumped = Math.hypot(mdx, mdz) > 2.5;

@@ -442,12 +442,13 @@ const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01,
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
 const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
-// Greatsword hilt axis in forearm space: aimed up with the forearm (the arm hangs down, so the blade stands upright
-// close to the body, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward
-// the thigh; the crossguard sits just above the fist because weaponMount grips high on the handle.
-const BLADE_AXIS = new THREE.Vector3(0.3992, 0.8177, 0.4147).normalize();
+// Greatsword hilt axis in forearm space: aimed up along the forearm (the arm hangs down, so the blade stands upright at
+// the right hip, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward the
+// thigh; the crossguard sits just above the fist because weaponMount grips under the guard and the hilt below the fist
+// is short, with the pommel touching the bottom of the fist.
+const BLADE_AXIS = new THREE.Vector3(0.2673, 0.9557, 0.1232).normalize();
 // Fingers point forward from the wrist (forearm space at rest) when the hand closes round the upright hilt.
-const BLADE_FINGERS = new THREE.Vector3(-0.0198, -0.2163, 0.9761).normalize();
+const BLADE_FINGERS = new THREE.Vector3(0.0586, -0.1437, 0.9879).normalize();
 // The sword hand sits a little forward of the cuff mouth along the fingers, so the hilt clears the gauntlet rim and the wrist stub still reaches into the cuff.
 const BLADE_R = gripFrameFromAxis(O_R.clone().addScaledVector(BLADE_FINGERS, 0.028), BLADE_AXIS, BLADE_FINGERS);
 const BLADE_L = mirrorFrame(BLADE_R);
@@ -466,11 +467,12 @@ export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame
   if (!BLADE_KINDS.includes(kind)) return side === 'L' ? HAND_FRAME.L : HAND_FRAME.R;
   return side === 'L' ? BLADE_L : BLADE_R;
 }
-// Rest arm pose of the weapon arm: the sword arm hangs beside the hip with a slight elbow bend and a small outward
-// angle, so the upright hilt sits close to the body; the staff and bow arm hangs straighter.
-const BLADE_REST = { ax: -0.10, az: 0.20, fx: -0.12 };
-// Sunblade: mounted at the same high grip near the guard, with a touch more outward angle for its wide sun-disc guard.
-const SUNBLADE_REST = { ax: -0.18, az: 0.48, fx: -0.14 };
+// Rest arm pose of the weapon arm: the sword arm hangs naturally beside the right hip (elbow just behind the shoulder
+// line, slight elbow bend, hand slightly forward of the hip), so the upright hilt sits at the outer hip and the blade
+// stands clear of the face, chest and legs; the staff and bow arm hangs straighter.
+const BLADE_REST = { ax: 0.19, az: 0.10, fx: -0.26 };
+// Sunblade: same natural arm, a touch more outward so its wide sun-disc guard clears the thigh.
+const SUNBLADE_REST = { ax: 0.17, az: 0.17, fx: -0.26 };
 const RANGED_REST = { ax: -0.06, az: 0.16, fx: -0.12 };
 /** Rest arm pose of the weapon arm for a weapon kind. */
 export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
@@ -878,11 +880,18 @@ const BOW_MOUNT = (() => {
   const side = new THREE.Vector3().crossVectors(belly, limb).normalize();
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(belly, limb, side));
 })();
+// Boot sole plane in shin space (the flat sole box bottom) and the sole's heel / toe contact corners along z.
+const SOLE_Y = -0.621;
+const SOLE_Z = [-0.108, 0.238];  // flat front/back edges of the sole (inside the 1.2 cm rounded corners)
 const IDENTITY_MOUNT = new THREE.Quaternion();
+// Swords are carried upright with the flat of the blade facing sideways (out from the body) and the cutting edge
+// forward: a quarter turn about the hilt compared with the fist frame. The fist grips a round handle, so the blade
+// rolls in the hand without twisting the wrist, and the wide flat never faces the camera or crosses the chest.
+const SWORD_MOUNT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
 export function weaponMount(kind: WeaponKind): { q: THREE.Quaternion; gripY: number } {
   if (kind === 'longbow' || kind === 'eaglebow' || kind === 'grovebow') return { q: BOW_MOUNT, gripY: -0.09 };  // hand sits just below the bow centre so the lower limb clears the floor
-  if (kind === 'sunblade') return { q: IDENTITY_MOUNT, gripY: 0.28 };   // gripped just under the sun-disc guard
-  if (kind === 'vow' || kind === 'twin') return { q: IDENTITY_MOUNT, gripY: 0.21 }; // gripped just under the crossguard
+  if (kind === 'sunblade') return { q: SWORD_MOUNT, gripY: 0.29 };   // gripped just under the sun-disc guard
+  if (kind === 'vow' || kind === 'twin') return { q: SWORD_MOUNT, gripY: 0.19 }; // gripped just under the crossguard
   return { q: FLIP_MOUNT, gripY: HAND_GRIP.y };
 }
 /** Sits a weapon group in a fist: the weapon's grip point lands on the fist's grip pole and its handle runs along the
@@ -900,13 +909,13 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
   const torArc = (r: number, t: number, seg: number, tube: number, arc: number, rz = 0): THREE.TorusGeometry => { const g = new THREE.TorusGeometry(r, t, tube, seg, arc); g.rotateZ(rz); return g; };
   switch (kind) {
     case 'vow': {
-      // Sunward Vow greatsword: wrapped grip, gem pommel, ring crossguard with two short quillons, single-edged rune blade.
-      if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
-      wb.g(sph(16, 12), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
-      wb.b(tor(0.05, 0.012, 18, 8), 0, -0.125, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
-      if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
+      // Sunward Vow greatsword: short wrapped grip under the guard, gem pommel touching the bottom of the fist, ring crossguard with two short quillons, single-edged rune blade.
+      if (trim) wb.add(cyl(0.031, 0.034, 0.16, 14), m.leather, 0, 0.17, 0); else wb.k(cyl(0.031, 0.034, 0.16, 14), 0, 0.17, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, 0.10 + i * 0.04, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(16, 12), 0, 0.085, 0, 0, 0, 0, 0.058, 0.062, 0.058);
+      wb.b(tor(0.05, 0.012, 18, 8), 0, 0.085, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.gem, 0, 0.082, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
+      if (trim) addGemGlow(wgroup, 0, 0.082, 0.075, 0.22);
       wb.g(tor(0.155, 0.03, 24, 8), 0, 0.33, 0);
       wb.b(tor(0.155, 0.012, 24, 6), 0, 0.33, 0.028);
       for (const sx of [-1, 1]) {
@@ -924,12 +933,12 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
     }
     case 'twin': {
       // Twin Fang blades: one blade in each fist: a long fang in the right hand, a shorter off-hand fang in the left.
-      // Each blade has its own grip, pommel gem and short crossed guard (two quillons and a diamond boss).
-      if (trim) wb.add(cyl(0.031, 0.034, 0.34, 14), m.leather, 0, 0.07, 0); else wb.k(cyl(0.031, 0.034, 0.34, 14), 0, 0.07, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, -0.04 + i * 0.055, 0, Math.PI / 2, 0, 0.2);
-      wb.g(sph(14, 10), 0, -0.125, 0, 0, 0, 0, 0.058, 0.062, 0.058);
-      wb.add(octGeo, m.gem, 0, -0.128, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
-      if (trim) addGemGlow(wgroup, 0, -0.128, 0.075, 0.22);
+      // Each blade has its own short grip under the guard, pommel gem set at the bottom of the fist and short crossed guard.
+      if (trim) wb.add(cyl(0.031, 0.034, 0.16, 14), m.leather, 0, 0.17, 0); else wb.k(cyl(0.031, 0.034, 0.16, 14), 0, 0.17, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, 0.10 + i * 0.04, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(14, 10), 0, 0.085, 0, 0, 0, 0, 0.058, 0.062, 0.058);
+      wb.add(octGeo, m.gem, 0, 0.082, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
+      if (trim) addGemGlow(wgroup, 0, 0.082, 0.075, 0.22);
       wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, 0.62);
       wb.g(rbox(0.32, 0.07, 0.085, 0.026), 0, 0.31, 0, 0, 0, -0.62);
       wb.b(sph(10, 8), 0, 0.31, 0, 0, 0, 0, 0.09, 0.09, 0.078);
@@ -941,13 +950,13 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
       break;
     }
     case 'sunblade': {
-      // Sovereign Sunblade: tall straight blade, sun-disc guard with twelve rays and two swept wing quillons.
-      if (trim) wb.add(cyl(0.032, 0.036, 0.44, 14), m.leather, 0, 0.08, 0); else wb.k(cyl(0.032, 0.036, 0.44, 14), 0, 0.08, 0);
-      for (let i = 0; i < 6; i++) wb.b(tor(0.034, 0.0055, 12, 5), 0, -0.08 + i * 0.062, 0, Math.PI / 2, 0, 0.2);
-      wb.g(sph(16, 12), 0, -0.17, 0, 0, 0, 0, 0.062, 0.066, 0.062);
-      wb.b(tor(0.054, 0.012, 18, 8), 0, -0.17, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, -0.173, 0.056, 0, 0, 0, 0.03, 0.036, 0.026);
-      if (trim) addGemGlow(wgroup, 0, -0.173, 0.078, 0.22);
+      // Sovereign Sunblade: tall straight blade, sun-disc guard with twelve rays and two swept wing quillons, short grip with the pommel at the bottom of the fist.
+      if (trim) wb.add(cyl(0.032, 0.036, 0.13, 14), m.leather, 0, 0.235, 0); else wb.k(cyl(0.032, 0.036, 0.13, 14), 0, 0.235, 0);
+      for (let i = 0; i < 4; i++) wb.b(tor(0.034, 0.0055, 12, 5), 0, 0.19 + i * 0.03, 0, Math.PI / 2, 0, 0.2);
+      wb.g(sph(16, 12), 0, 0.18, 0, 0, 0, 0, 0.062, 0.066, 0.062);
+      wb.b(tor(0.054, 0.012, 18, 8), 0, 0.18, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.gem, 0, 0.177, 0.056, 0, 0, 0, 0.03, 0.036, 0.026);
+      if (trim) addGemGlow(wgroup, 0, 0.177, 0.078, 0.22);
       wb.g(tor(0.205, 0.034, 26, 8), 0, 0.39, 0);
       wb.b(tor(0.205, 0.013, 26, 6), 0, 0.39, 0.03);
       wb.g(cyl(0.17, 0.17, 0.05, 22), 0, 0.39, 0, Math.PI / 2, 0, 0);
@@ -1890,9 +1899,10 @@ export class HeroRig {
       }
       // Sabaton: heel, instep, two overlapping toe lames and a dark sole. The sole sits on y = 0 in world space.
       sb.g(rbox(0.12, 0.15, 0.15, 0.032), 0, -0.545, -0.028);
-      sb.g(rbox(0.125, 0.11, 0.18, 0.032), 0, -0.566, 0.068, 0.1, 0, 0);
+      sb.g(rbox(0.125, 0.11, 0.18, 0.032), 0, -0.558, 0.068, 0.1, 0, 0);
       sb.g(rbox(0.112, 0.07, 0.1, 0.026), 0, -0.578, 0.148, 0.18, 0, 0);
-      sb.g(sph(20, 14), 0, -0.59, 0.178, 0, 0, 0, 0.108, 0.064, 0.12);
+      // Toe cap sits on the sole plane, not under it: the flat sole is the lowest part of the boot.
+      sb.g(sph(20, 14), 0, -0.566, 0.178, 0, 0, 0, 0.108, 0.055, 0.115);
       sb.b(rbox(0.12, 0.038, 0.065, 0.012), 0, -0.562, 0.12, 0.25, 0, 0);
       sb.b(rbox(0.132, 0.05, 0.105, 0.014), 0, -0.5, 0.022);
       sb.k(rbox(0.128, 0.03, 0.37, 0.012), 0, -0.606, 0.065);
@@ -2066,13 +2076,10 @@ export class HeroRig {
     this.tPose = { walkK, runK };
     const gait = Math.max(walkK, runK);
 
-    // Idle breathing lifts the chest and only ever lifts the body, so the soles never dip under the ground line.
+    // Idle breathing lifts the chest only (torso below); the feet stay planted on the ground line.
     const breath = Math.sin(time * 1.5);
-    const idleLift = Math.abs(Math.sin(time * 2.1)) * 0.02 * (1 - gait);
-    // Walk: 1.9 steps a second, low bob. Run: 3.3 steps a second, higher bob.
+    // Walk: 1.9 steps a second. Run: 3.3 steps a second. The body height comes from the ground contact below.
     const walkPh = time * 6.4, runPh = time * 10.4;
-    const bobW = Math.abs(Math.sin(walkPh)) * 0.026, bobR = Math.abs(Math.sin(runPh)) * 0.07;
-    this.body.position.y = idleLift + bobW * walkK + bobR * runK;
     // Idle weight shift and walk hip sway.
     this.body.position.x = gait > 0.01 ? Math.sin(walkPh) * 0.02 * walkK + Math.sin(runPh) * 0.014 * runK : Math.sin(time * 0.65) * 0.012;
     this.body.rotation.z = gait > 0.01 ? 0 : Math.sin(time * 0.65) * 0.012;
@@ -2090,6 +2097,22 @@ export class HeroRig {
     this.legR.rotation.x = swingR;
     this.shinL.rotation.x = Math.max(0, -swingL) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
     this.shinR.rotation.x = Math.max(0, -swingR) * (0.85 + runK * 0.35) + runK * 0.14 + walkK * 0.06;
+    // Ground contact: the legs swing from the hip and the shins fold, so the body rides on the lower foot. Track the
+    // four sole corners of both boots through the leg, shin and body-roll transforms and set the body height so the
+    // lowest sole corner rests exactly on the ground line (y = 0 in root space) in idle, walk, run and attack; the
+    // other foot lifts naturally with the stride. No whole-body lift, so the feet never hover above the floor.
+    const brC = Math.cos(this.body.rotation.z), brS = Math.sin(this.body.rotation.z);
+    let soleMin = 9;
+    for (const leg of [[-1, swingL, this.shinL.rotation.x], [1, swingR, this.shinR.rotation.x]] as [number, number, number][]) {
+      const cs = Math.cos(leg[2]), ss = Math.sin(leg[2]), cl = Math.cos(leg[1]), sl = Math.sin(leg[1]);
+      for (const sz of SOLE_Z) {
+        const y1 = SOLE_Y * cs - sz * ss - 0.5;
+        const z1 = SOLE_Y * ss + sz * cs;
+        const y2 = 1.12 + y1 * cl - z1 * sl;
+        soleMin = Math.min(soleMin, leg[0] * 0.16 * brS + y2 * brC);
+      }
+    }
+    this.body.position.y = -soleMin;
 
     // Left arm rests at the side (a shield, when equipped, hangs from the left hand at the side). A dual-wield class
     // carries its left blade in the same ready pose as the right arm, mirrored, so both blades hang clear of the legs.

@@ -31,7 +31,7 @@ const ctx2d: any = new Proxy({}, {
 import * as THREE from 'three';
 import {
   HeroRig, HERO_DETAILS, HERO_SHOWCASE_VIEWS, HERO_RIM_INTENSITY, HAND_FRAME, handFrameFor, headSculpt,
-  heroDetailForQuality, setHeroDetail, getHeroDetail
+  heroDetailForQuality, setHeroDetail, getHeroDetail, weaponMount
 } from '../src/entities/rig';
 import { QUALITY_PRESETS } from '../shared/constants';
 
@@ -359,7 +359,9 @@ test('hand frames: sword fingers run square to the hilt, the hilt runs through t
     // Right hand: the fingers wrap square to the upright hilt, the wrist follows the cuff closely (a forgiving,
     // natural grip rather than a rigid right angle), and the blade stands close to the forearm line.
     assert.ok(Math.abs(hfR.ey.dot(hfR.A)) < 0.01, `${d}: fingers are not square to the hilt (${hfR.ey.dot(hfR.A).toFixed(4)})`);
-    assert.ok(hfR.ey.dot(cuff) > 0.8, `${d}: sword wrist bends unnaturally far from the cuff (${hfR.ey.dot(cuff).toFixed(4)})`);
+    // The sword hand bends the wrist back about 40 degrees to keep the upright hilt vertical beside the hip while the
+    // elbow is softly bent; the forearm-cuff direction limits the reachable dot product to about 0.75.
+    assert.ok(hfR.ey.dot(cuff) > 0.7, `${d}: sword wrist bends unnaturally far from the cuff (${hfR.ey.dot(cuff).toFixed(4)})`);
     const foreQ = new THREE.Quaternion().setFromRotationMatrix(rig.foreR.matrixWorld);
     const bladeDir = hfR.A.clone().transformDirection(rig.foreR.matrixWorld);
     const foreUp = new THREE.Vector3(0, 1, 0).applyQuaternion(foreQ);
@@ -591,16 +593,41 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     const hfR = handFrameFor(rig.weaponKind, 'R');
     const poleR = hfR.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
     const inW = poleR.clone().applyMatrix4(rig.weapon.matrixWorld.clone().invert());
-    assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - 0.21) < 0.004, `${d}: right fist centre grips high on the sword handle under the guard (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
+    const gripY = weaponMount(rig.weaponKind).gripY;
+    assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - gripY) < 0.004, `${d}: right fist centre grips the wrapped grip just under the guard (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)} vs ${gripY})`);
     const handR = box(rig.foreR, m.hand), handL = box(rig.foreL, m.hand);
     const hcR = handR.getCenter(new THREE.Vector3());
     assert.ok(hcR.distanceTo(poleR) < 0.07, `${d}: right hand mesh wraps the fist centre (${hcR.distanceTo(poleR).toFixed(3)} m)`);
     const legBox = new THREE.Box3().setFromObject(rig.legL).union(new THREE.Box3().setFromObject(rig.legR));
     const bladeBox = box(rig.weapon, m.blade);
     const bladeDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld);
-    assert.ok(bladeDir.y > 0.85, `${d}: greatsword stands upright at rest (blade y ${bladeDir.y.toFixed(3)})`);
-    assert.ok(bladeBox.min.x > legBox.max.x + 0.05, `${d}: upright blade sits clear beside the legs (${bladeBox.min.x.toFixed(3)} vs ${legBox.max.x.toFixed(3)})`);
+    assert.ok(bladeDir.y > 0.95, `${d}: greatsword stands upright at rest (blade y ${bladeDir.y.toFixed(3)})`);
+    // The idle blade stands at the outer side of the right hip and leans slightly out from the body.
+    assert.ok(poleR.x > 0.38 && poleR.x < 0.46, `${d}: sword hand sits at the outer right hip (x ${poleR.x.toFixed(3)})`);
+    assert.ok(poleR.z > 0.04 && poleR.z < 0.2, `${d}: sword hand rests just forward of the right hip (z ${poleR.z.toFixed(3)})`);
+    assert.ok(bladeDir.x > 0.05 && bladeDir.x < 0.25 && Math.abs(bladeDir.z) < 0.12, `${d}: blade leans slightly out from the hip, not across the body (${bladeDir.x.toFixed(3)}, ${bladeDir.z.toFixed(3)})`);
+    // The flat of the blade faces sideways (out from the body) and the wide axis runs front to back, so from the front
+    // the blade shows only its thin edge and never covers the face, chest or camera line of sight.
+    const flatN = new THREE.Vector3(0, 0, 1).transformDirection(rig.weapon.matrixWorld);
+    const wide = new THREE.Vector3(1, 0, 0).transformDirection(rig.weapon.matrixWorld);
+    assert.ok(Math.abs(flatN.x) > 0.9, `${d}: blade flat faces sideways (${flatN.toArray().map((v) => v.toFixed(2)).join(', ')})`);
+    assert.ok(Math.abs(wide.z) > 0.9, `${d}: blade width runs front to back (${wide.toArray().map((v) => v.toFixed(2)).join(', ')})`);
+    assert.ok(bladeBox.min.x > legBox.max.x + 0.03, `${d}: upright blade sits clear beside the legs (${bladeBox.min.x.toFixed(3)} vs ${legBox.max.x.toFixed(3)})`);
+    assert.ok(bladeBox.max.z < 0.5, `${d}: blade stays out of the front body line (max z ${bladeBox.max.z.toFixed(3)})`);
     assert.ok(bladeBox.min.y > 0.03, `${d}: blade tip stays above the pedestal (${bladeBox.min.y.toFixed(3)})`);
+    // No long bare hilt rod under the fist: in weapon space everything below the fist bottom is only the pommel, which
+    // touches the bottom of the fist (hilt below the fist bottom at most one pommel length, about 13 cm).
+    let hiltLow = 9;
+    rig.weapon.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+      const p = o.geometry.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const r = Math.hypot(p.getX(i), p.getZ(i));
+        if (r < 0.075) hiltLow = Math.min(hiltLow, p.getY(i));
+      }
+    });
+    const fistBottom = gripY - 0.056;
+    assert.ok(fistBottom - hiltLow > 0.03 && fistBottom - hiltLow <= 0.13, `${d}: pommel sits at the bottom of the fist with no long bare rod below it (${((fistBottom - hiltLow) * 100).toFixed(1)} cm below the fist bottom)`);
     // 3. Left arm relaxed at the side: the hand hangs below the elbow beside the hip, not held forward in a shield pose.
     const armL = v3(rig.armL);
     const poleL = HAND_FRAME.L.pole.clone().applyMatrix4(rig.foreL.matrixWorld);
