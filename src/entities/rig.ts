@@ -392,7 +392,7 @@ const HAND_GRIP = { cy: 0.056, cz: -0.034, y: 0.062 };
 // Forearm/cuff distal axis (forearm space): the hand wrist axis follows it so the wrist stays straight and the cuff seam closes.
 const WRIST_AXIS = new THREE.Vector3(0, -0.108, 0.088).normalize();
 // Open off-hand curl: a few degrees per joint toward the palm (not a fist).
-const RELAX_TILT = 0.05, RELAX_CURL = 0.11;
+const RELAX_TILT = 0.04, RELAX_CURL = 0.09;
 // Finger layout: x = root across the palm, y = knuckle line height (the middle knuckle is highest, the little finger
 // lowest, like a real hand), splay = outward fan at the knuckle, rc = curl radius of the relaxed hand (a tighter radius
 // curls the finger more; the little finger curls most).
@@ -442,17 +442,22 @@ const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01,
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
 const gripFrame = frameFromBasis(O_R, new THREE.Vector3(-0.289, 0.931, -0.218), new THREE.Vector3(0.185, 0.278, 0.944));
-// Greatsword hilt axis in forearm space: perpendicular to the wrist axis, aimed down, forward and out so the blade
-// clears the legs and floor. The wrist stays straight because the hand frame is built from this H and WRIST_AXIS.
-const BLADE_AXIS = new THREE.Vector3(0.734, -0.429, -0.527).normalize();
-const BLADE_R = gripFrameFromAxis(O_R, BLADE_AXIS, WRIST_AXIS);
+// Greatsword hilt axis in forearm space: aimed up with the forearm (the arm hangs down, so the blade stands upright
+// close to the body, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward
+// the thigh; the crossguard sits just above the fist because weaponMount grips high on the handle.
+const BLADE_AXIS = new THREE.Vector3(0.3992, 0.8177, 0.4147).normalize();
+// Fingers point forward from the wrist (forearm space at rest) when the hand closes round the upright hilt.
+const BLADE_FINGERS = new THREE.Vector3(-0.0198, -0.2163, 0.9761).normalize();
+// The sword hand sits a little forward of the cuff mouth along the fingers, so the hilt clears the gauntlet rim and the wrist stub still reaches into the cuff.
+const BLADE_R = gripFrameFromAxis(O_R.clone().addScaledVector(BLADE_FINGERS, 0.028), BLADE_AXIS, BLADE_FINGERS);
 const BLADE_L = mirrorFrame(BLADE_R);
-// Relaxed off-hand (mirrored mesh on the -X arm): fingers hang straight down the cuff axis, palm faces the inner thigh
-// (+X forearm space), thumb forward, back of the hand outward. Built from the same wrist axis as the weapon hand.
+// Relaxed off-hand (mirrored mesh on the -X arm): fingers hang mostly down beside the thigh with a slight forward
+// angle, palm faces the inner thigh (+X forearm space), thumb forward, back of the hand outward.
 const RELAX_L = (() => {
   const ez = new THREE.Vector3(-1, 0, 0);                 // back of hand outward (-X); palm normal = +X (inner thigh)
-  const ex = new THREE.Vector3().crossVectors(WRIST_AXIS, ez).normalize();
-  return frameFromBasis(O_L, ex, WRIST_AXIS);
+  const ey = new THREE.Vector3(0, -0.99, 0.14).normalize();
+  const ex = new THREE.Vector3().crossVectors(ey, ez).normalize();
+  return frameFromBasis(O_L, ex, ey);
 })();
 export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: gripFrame, L: RELAX_L };
 const BLADE_KINDS: readonly WeaponKind[] = ['vow', 'twin', 'sunblade'];
@@ -461,10 +466,11 @@ export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame
   if (!BLADE_KINDS.includes(kind)) return side === 'L' ? HAND_FRAME.L : HAND_FRAME.R;
   return side === 'L' ? BLADE_L : BLADE_R;
 }
-// Rest arm pose of the weapon arm: the sword arm rests forward and a little out, the staff and bow arm hangs straighter.
-const BLADE_REST = { ax: -0.52, az: 0.2, fx: -0.7 };
-// Sunblade: mounted higher on the handle, so the arm rests a little higher and further out to keep the long tip clear.
-const SUNBLADE_REST = { ax: -0.55, az: 0.24, fx: -0.78 };
+// Rest arm pose of the weapon arm: the sword arm hangs beside the hip with a slight elbow bend and a small outward
+// angle, so the upright hilt sits close to the body; the staff and bow arm hangs straighter.
+const BLADE_REST = { ax: -0.10, az: 0.20, fx: -0.12 };
+// Sunblade: mounted at the same high grip near the guard, with a touch more outward angle for its wide sun-disc guard.
+const SUNBLADE_REST = { ax: -0.18, az: 0.48, fx: -0.14 };
 const RANGED_REST = { ax: -0.06, az: 0.16, fx: -0.12 };
 /** Rest arm pose of the weapon arm for a weapon kind. */
 export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
@@ -875,8 +881,8 @@ const BOW_MOUNT = (() => {
 const IDENTITY_MOUNT = new THREE.Quaternion();
 export function weaponMount(kind: WeaponKind): { q: THREE.Quaternion; gripY: number } {
   if (kind === 'longbow' || kind === 'eaglebow' || kind === 'grovebow') return { q: BOW_MOUNT, gripY: -0.09 };  // hand sits just below the bow centre so the lower limb clears the floor
-  if (kind === 'sunblade') return { q: IDENTITY_MOUNT, gripY: 0.27 };   // held high on the handle so the long tip clears the floor
-  if (kind === 'vow' || kind === 'twin') return { q: IDENTITY_MOUNT, gripY: HAND_GRIP.y };
+  if (kind === 'sunblade') return { q: IDENTITY_MOUNT, gripY: 0.28 };   // gripped just under the sun-disc guard
+  if (kind === 'vow' || kind === 'twin') return { q: IDENTITY_MOUNT, gripY: 0.21 }; // gripped just under the crossguard
   return { q: FLIP_MOUNT, gripY: HAND_GRIP.y };
 }
 /** Sits a weapon group in a fist: the weapon's grip point lands on the fist's grip pole and its handle runs along the
@@ -2093,18 +2099,34 @@ export class HeroRig {
     // Weapon arm swing per gait: the elbow folds as the arm swings back so the blade keeps its idle angle and the tip
     // stays above the ground through the whole stride.
     const gW = Math.sin(walkPh) * walkK, gR = Math.sin(runPh) * runK;
-    const swingComp = this.ranged ? 0 : -(gW * 0.24 + gR * 0.30);
-    let rx = restX - gW * 0.26 - gR * 0.34 - runK * 0.15;
+    const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
+    // A sword held upright runs with the forearm, so damp its gait swing: the hand moves a little with the stride
+    // while the upright blade stays clear of the shoulder, hip and legs.
+    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
+    const swingComp = this.ranged ? 0 : -(gW * 0.24 + gR * 0.30) * swordGait;
+    let rx = restX - (gW * 0.26 + gR * 0.34 + runK * 0.15) * swordGait;
     let rz = restZ;
     let fx = restFore - runK * 0.35 - swingComp - walkK * 0.08;
     let sy = 0;
+    // The off-hand sunblade's wide swept guard needs a little more outward angle on the left so its wing clears the chest.
+    const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
     this.armL.rotation.x = dual ? rx : 0.02 + gW * 0.14 + gR * 0.2;
-    this.armL.rotation.z = dual ? -restZ : -0.07;
+    this.armL.rotation.z = dual ? -(restZ + leftOut) : -0.07;
     this.foreL.rotation.x = dual ? fx : -0.12 + walkK * 0.08;
 
     if (anim.attack >= 0) {
       const p = anim.attack;
-      if (!this.ranged) {
+      if (bladeMelee) {
+        // Sword hold: the blade runs with the forearm, so the swing lifts the elbow and folds the forearm to carry the
+        // upright blade forward through a clear arc in front of the hip, then returns to rest.
+        const sm = (k: number): number => k * k * (3 - 2 * k);
+        const wx = -0.60, wz = restZ + 0.22, wf = 0.70;
+        const sx = -1.25, sz = restZ + 0.46, sf = 2.00;
+        if (p < 0.30) { const e = sm(p / 0.30); rx = restX + (wx - restX) * e; rz = restZ + (wz - restZ) * e; fx = restFore + (wf - restFore) * e; }
+        else if (p < 0.62) { const e = sm((p - 0.30) / 0.32); rx = wx + (sx - wx) * e; rz = wz + (sz - wz) * e; fx = wf + (sf - wf) * e; }
+        else { const e = sm((p - 0.62) / 0.38); rx = sx + (restX - sx) * e; rz = sz + (restZ - sz) * e; fx = sf + (restFore - sf) * e; }
+        sy = Math.sin(p * Math.PI) * 0.22 * (p < 0.62 ? -1 : 1);
+      } else if (!this.ranged) {
         // Melee chop: the arm lifts back and overhead while the elbow folds, then swings down to the guard in front
         // with the elbow opening out. The arc ends at the guard (not behind the hip), so the blade clears the floor,
         // and the arm stays out to the weapon side so the blade never crosses the torso or the legs.
@@ -2123,18 +2145,26 @@ export class HeroRig {
       }
     } else if (anim.cast >= 0) {
       const p = anim.cast;
-      // Cast: the weapon arm lifts the weapon overhead. Ranged arms sweep inward across the body; sword arms lift
-      // out to the weapon side so the blade stands beside the head, not through it.
       const sp = Math.sin(p * Math.PI);
-      rx = -1.3 - sp * 0.95;
-      rz = this.ranged ? -0.3 - sp * 0.25 : restZ + 0.1 + sp * 0.15;
-      this.armL.rotation.x = -0.45 - sp * 0.6;
-      fx = this.ranged ? -0.2 : restFore - sp * 0.35;
+      if (bladeMelee) {
+        // Sword cast: raise the elbow and keep the blade upright and out to the weapon side, clear of the head and cape.
+        rx = restX + (-1.8 - restX) * sp;
+        rz = restZ + 0.28 * sp;
+        fx = restFore + (2.0 - restFore) * sp;
+        this.armL.rotation.x = -0.45 - sp * 0.6;
+      } else {
+        // Cast: the weapon arm lifts the weapon overhead. Ranged arms sweep inward across the body; staff arms lift
+        // out to the weapon side so the weapon stands beside the head, not through it.
+        rx = -1.3 - sp * 0.95;
+        rz = this.ranged ? -0.3 - sp * 0.25 : restZ + 0.1 + sp * 0.15;
+        this.armL.rotation.x = -0.45 - sp * 0.6;
+        fx = this.ranged ? -0.2 : restFore - sp * 0.35;
+      }
     }
     this.foreR.rotation.x = fx;
     // Twin blades swing together: the left arm mirrors the right arm through the melee slash.
     if (dual && anim.attack >= 0 && !this.ranged) {
-      this.armL.rotation.x = rx; this.armL.rotation.z = -rz;
+      this.armL.rotation.x = rx; this.armL.rotation.z = -(rz + leftOut);
       this.foreL.rotation.x = fx;
     }
     this.armR.rotation.x = rx;

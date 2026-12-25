@@ -331,7 +331,7 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
       if (!rig.ranged) {
         assert.ok(Math.abs(Math.abs(poleDir.dot(wDir)) - 1) < 1e-3, `${d}/${line}: fist axis ${poleDir.dot(wDir).toFixed(4)} is not parallel to the weapon handle`);
         assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004, `${d}/${line}: weapon handle misses the fist centre (${inW.x.toFixed(3)}, ${inW.z.toFixed(3)})`);
-        assert.ok(inW.y > -0.02 && inW.y < 0.14, `${d}/${line}: fist grips outside the handle (${inW.y.toFixed(3)})`);
+        assert.ok(inW.y > 0.14 && inW.y < 0.32, `${d}/${line}: fist grips outside the handle (${inW.y.toFixed(3)})`);
       }
       // Shield hand: the shield's grip bar behind the dome sits in the fist and runs along the fist's grip axis.
       if (rig.shield) {
@@ -356,9 +356,14 @@ test('hand frames: sword fingers run square to the hilt, the hilt runs through t
     const rig = hero(d);
     rig.update(1 / 60, 0.5, { state: 'idle', move: 0, attack: -1, cast: -1 }); rig.root.updateMatrixWorld(true);
     const hfR = handFrameFor(rig.weaponKind, 'R');
-    // Right hand: finger direction is perpendicular to the hilt axis, and the wrist axis follows the cuff axis.
+    // Right hand: the fingers wrap square to the upright hilt, the wrist follows the cuff closely (a forgiving,
+    // natural grip rather than a rigid right angle), and the blade stands close to the forearm line.
     assert.ok(Math.abs(hfR.ey.dot(hfR.A)) < 0.01, `${d}: fingers are not square to the hilt (${hfR.ey.dot(hfR.A).toFixed(4)})`);
-    assert.ok(hfR.ey.dot(cuff) > 0.999, `${d}: sword wrist is not straight with the cuff (${hfR.ey.dot(cuff).toFixed(4)})`);
+    assert.ok(hfR.ey.dot(cuff) > 0.8, `${d}: sword wrist bends unnaturally far from the cuff (${hfR.ey.dot(cuff).toFixed(4)})`);
+    const foreQ = new THREE.Quaternion().setFromRotationMatrix(rig.foreR.matrixWorld);
+    const bladeDir = hfR.A.clone().transformDirection(rig.foreR.matrixWorld);
+    const foreUp = new THREE.Vector3(0, 1, 0).applyQuaternion(foreQ);
+    assert.ok(bladeDir.dot(foreUp) > 0.75, `${d}: blade does not run close to the forearm (${bladeDir.dot(foreUp).toFixed(3)})`);
     // Right hand mesh in its own frame: palm centre is the mean of the palm-side vertices across the palm region.
     let hr: any = null;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand && o.parent === rig.foreR) hr = o; });
@@ -375,10 +380,12 @@ test('hand frames: sword fingers run square to the hilt, the hilt runs through t
     // Hilt axis in hand-local space runs along +X through the grip pole (y 0.056, z -0.034); distance is in the YZ plane.
     const palm = new THREE.Vector3(cx / n, cy / n, cz / n);
     const lineDist = Math.hypot(palm.y - 0.056, palm.z + 0.034);
-    assert.ok(lineDist < 0.02, `${d}: hilt axis is ${(lineDist * 100).toFixed(1)} cm from the palm centre (limit 2 cm)`);
-    // Left hand: wrist straight along the cuff, palm faces the inner thigh (+X), thumb forward (+Z after mirroring).
+    assert.ok(lineDist < 0.02, `${d}: hilt sits outside the palm centre (${(lineDist * 100).toFixed(1)} cm from palm, limit 2 cm)`);
+    // Left hand: hangs relaxed by the thigh (fingers down, palm toward the inner thigh, thumb forward), with a
+    // forgiving wrist angle that follows the cuff closely.
     const hfL = HAND_FRAME.L;
-    assert.ok(hfL.ey.dot(cuff) > 0.999, `${d}: off-hand wrist is not straight with the cuff`);
+    assert.ok(hfL.ey.y < -0.9, `${d}: off-hand fingers do not hang down (${hfL.ey.y.toFixed(3)})`);
+    assert.ok(hfL.ey.dot(cuff) > 0.8, `${d}: off-hand wrist bends unnaturally far from the cuff (${hfL.ey.dot(cuff).toFixed(3)})`);
     assert.ok(-hfL.ez.x > 0.99, `${d}: off-hand palm does not face the inner thigh`);
     assert.ok(-hfL.ex.z > 0.5, `${d}: off-hand thumb is not forward (${(-hfL.ex.z).toFixed(3)})`);
     assert.ok(Math.abs(hfL.ey.dot(hfL.ex)) < 1e-6 && Math.abs(hfL.ex.dot(hfL.ez)) < 1e-6, `${d}: off-hand frame is orthonormal`);
@@ -584,14 +591,15 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     const hfR = handFrameFor(rig.weaponKind, 'R');
     const poleR = hfR.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
     const inW = poleR.clone().applyMatrix4(rig.weapon.matrixWorld.clone().invert());
-    assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - 0.062) < 0.004, `${d}: right fist centre on the sword handle (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
+    assert.ok(Math.abs(inW.x) < 0.004 && Math.abs(inW.z) < 0.004 && Math.abs(inW.y - 0.21) < 0.004, `${d}: right fist centre grips high on the sword handle under the guard (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
     const handR = box(rig.foreR, m.hand), handL = box(rig.foreL, m.hand);
     const hcR = handR.getCenter(new THREE.Vector3());
     assert.ok(hcR.distanceTo(poleR) < 0.07, `${d}: right hand mesh wraps the fist centre (${hcR.distanceTo(poleR).toFixed(3)} m)`);
     const legBox = new THREE.Box3().setFromObject(rig.legL).union(new THREE.Box3().setFromObject(rig.legR));
     const bladeBox = box(rig.weapon, m.blade);
-    assert.ok(bladeBox.min.z > legBox.max.z + 0.05, `${d}: blade is clear in front of the legs (${bladeBox.min.z.toFixed(3)} vs ${legBox.max.z.toFixed(3)})`);
-    assert.ok(!bladeBox.intersectsBox(legBox), `${d}: blade box does not touch the legs`);
+    const bladeDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld);
+    assert.ok(bladeDir.y > 0.85, `${d}: greatsword stands upright at rest (blade y ${bladeDir.y.toFixed(3)})`);
+    assert.ok(bladeBox.min.x > legBox.max.x + 0.05, `${d}: upright blade sits clear beside the legs (${bladeBox.min.x.toFixed(3)} vs ${legBox.max.x.toFixed(3)})`);
     assert.ok(bladeBox.min.y > 0.03, `${d}: blade tip stays above the pedestal (${bladeBox.min.y.toFixed(3)})`);
     // 3. Left arm relaxed at the side: the hand hangs below the elbow beside the hip, not held forward in a shield pose.
     const armL = v3(rig.armL);
