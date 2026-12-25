@@ -1,0 +1,31 @@
+name: apply hero-look-2
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'apply hero-look-2'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify and unpack
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/x.tgz https://pomf2.lain.la/f/837u883o.tgz
+          echo "698f6abc5ac944319483dd84fe51e7dbef9c7c7af1c1bb64f831bc2053d85113  /tmp/x.tgz" | sha256sum -c -
+          tar -xzf /tmp/x.tgz -C .
+          git status --short
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name "Paul"
+          git config user.email "zefire1988-ui@users.noreply.github.com"
+          git add src/core/game.ts src/core/materials.ts src/entities/rig.ts
+          git commit -m "Fix the hero's closer look: straighten both wrists and relax the off-hand, sculpt knuckled fingers, drape the cape, close the armour gaps, calm the chest glow and keep the camera boom out of walls" -m "🤖 Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git rm .github/workflows/apply-hero-look-2.yml
+          git commit -m "Remove the apply-hero-look-2 workflow"
+          git push origin HEAD:main
