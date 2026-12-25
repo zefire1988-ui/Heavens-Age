@@ -23,6 +23,8 @@ export class ClassGalleryPage {
   private renders = 0;
   private maxTris = 0;
   private maxDraws = 0;
+  /** The shared portrait renderer while the gallery renders; disposed on finish and in stop(). */
+  private stage: PortraitStage | null = null;
 
   constructor() {
     document.body.classList.add('classes-mode');
@@ -58,9 +60,10 @@ export class ClassGalleryPage {
   async start(): Promise<void> {
     if (this.renders > 0) return;
     const stage = new PortraitStage(SNAP_W, SNAP_H);
+    this.stage = stage;
     if (!(await stage.ready())) {
       this.statusEl.textContent = 'WebGL is not available on this device. The class list is shown without portraits.';
-      this.done = true; return;
+      this.done = true; if (this.stage === stage) this.stage = null; stage.dispose(); return;
     }
     for (let i = 0; i < this.cards.length; i++) {
       if (this.done) break;
@@ -73,6 +76,7 @@ export class ClassGalleryPage {
       }
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
     }
+    if (this.stage === stage) this.stage = null;
     stage.dispose();
     this.done = true;
     this.statusEl.textContent = `15 classes · ${this.cards.filter((c) => c.rendered).length} portraits · ${this.detail === 'low' ? 'phone' : 'PC'} detail · one body rig, shared textures`;
@@ -86,5 +90,10 @@ export class ClassGalleryPage {
       sprites: 0, maxTris: this.maxTris, maxDraws: this.maxDraws
     };
   }
-  stop(): void { this.done = true; this.root.remove(); document.body.classList.remove('classes-mode'); }
+  stop(): void {
+    this.done = true;
+    // Free the portrait WebGL context if the page is closed before or after rendering finishes (dispose is idempotent).
+    if (this.stage) { this.stage.dispose(); this.stage = null; }
+    this.root.remove(); document.body.classList.remove('classes-mode');
+  }
 }

@@ -20,7 +20,8 @@ import { snapshot } from './economy';
 import { siegeState } from './guilds';
 import { maskProfanity, wordListPath } from './chatFilter';
 import { PartyManager } from './parties';
-import { dungeonsById } from './content';
+import { dungeonsById, bossesById } from './content';
+import { holidayBossById, holidayBossStats } from '../shared/holidayBosses';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -59,6 +60,16 @@ async function readJson(req: http.IncomingMessage, limit = 64 * 1024): Promise<a
     req.on('data', (c: Buffer) => { size += c.length; if (size <= limit) chunks.push(c); });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { resolve({}); } });
     req.on('error', () => resolve({}));
+  });
+}
+
+// Raw request text, used where a signature must be checked over the exact bytes that were sent (Polar webhook).
+async function readText(req: http.IncomingMessage, limit = 64 * 1024): Promise<string> {
+  return new Promise((resolve) => {
+    let size = 0; const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => { size += c.length; if (size <= limit) chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', () => resolve(''));
   });
 }
 
@@ -153,24 +164,26 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (req.method === 'POST' && p === '/api/polar/webhook') {
     // Standard-Webhooks style signature verification when POLAR_WEBHOOK_SECRET is configured.
     const secret = process.env.POLAR_WEBHOOK_SECRET;
-    const raw = await readJson(req);
-    const meta = raw?.data?.metadata ?? raw?.metadata ?? {};
-    const cid = String(meta.cid || raw?.data?.checkout_id || '');
-    const type = String(raw?.type || '');
+    // Verify the signature over the raw request bytes (Polar signs the exact body text, not a re-serialised copy).
+    const rawText = await readText(req);
+    let body: any = {}; try { body = JSON.parse(rawText || '{}'); } catch { body = {}; }
+    const meta = body?.data?.metadata ?? body?.metadata ?? {};
+    const cid = String(meta.cid || body?.data?.checkout_id || '');
+    const type = String(body?.type || '');
     if (secret) {
       const id = String(req.headers['webhook-id'] || ''); const ts = String(req.headers['webhook-timestamp'] || ''); const sig = String(req.headers['webhook-signature'] || '');
-      const signed = `${id}.${ts}.${JSON.stringify(raw)}`;
+      const signed = `${id}.${ts}.${rawText}`;
       let valid = false;
       try {
         const key = Buffer.from(secret.replace(/^polar_whs_/, ''), 'base64');
         const mac = crypto.createHmac('sha256', key).update(signed).digest('base64');
-        valid = sig.split(' ').some((part) => part.replace(/^v1,/, '') === mac);
+        valid = !!sig && id !== '' && ts !== '' && sig.split(' ').some((part) => part.replace(/^v1,/, '') === mac);
       } catch { valid = false; }
-      if (!valid && sig) { json(res, 401, { error: 'Invalid signature.' }); return true; }
+      if (!valid) { json(res, 401, { error: 'Invalid signature.' }); return true; }
     }
     if (type === 'order.paid' || type === 'checkout.updated') {
-      const rec = [...checkouts.values()].find((c) => c.polarId === raw?.data?.id || (cid && checkouts.get(cid) === c));
-      if (rec && (type === 'order.paid' || ['succeeded', 'confirmed'].includes(String(raw?.data?.status || '')))) {
+      const rec = [...checkouts.values()].find((c) => c.polarId === body?.data?.id || (cid && checkouts.get(cid) === c));
+      if (rec && (type === 'order.paid' || ['succeeded', 'confirmed'].includes(String(body?.data?.status || '')))) {
         rec.redeemed = false; paidOrders.set([...checkouts.entries()].find(([, c]) => c === rec)![0], { kind: rec.kind, id: rec.id, qty: rec.qty, token: rec.token });
       }
     }
@@ -188,7 +201,7 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, url: U
   if (!fs.existsSync(DIST)) { res.writeHead(503, { 'Content-Type': 'text/plain' }); res.end('Client build not found. Run "npm run build" first (or use "npm run dev").'); return; }
   let rel = decodeURIComponent(url.pathname); if (rel === '/') rel = '/index.html';
   const file = path.resolve(DIST, '.' + rel);
-  if (!file.startsWith(DIST)) { res.writeHead(403); res.end(); return; }
+  if (file !== DIST && !file.startsWith(DIST + path.sep)) { res.writeHead(403); res.end(); return; }
   const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(DIST, 'index.html');
   const ext = path.extname(target).toLowerCase();
   const isAsset = target.includes(`${path.sep}assets${path.sep}`);
@@ -290,7 +303,13 @@ function endDuel(dm: Duel, winner: string, reason: string): void {
 function handleMessage(c: Conn, msg: ClientMessage): void {
   switch (msg.t) {
     case 'hello': {
-      c.token = String(msg.token || '').slice(0, 80) || 'anon_' + crypto.randomBytes(4).toString('hex');
+      // A token is only accepted when it is not already owned by another live connection: a second socket cannot
+      // hijack an existing player's token (trades, party and duel messages are routed by token).
+      let tok = String(msg.token || '').slice(0, 80);
+      const usedByOther = !!tok && conns.has(tok) && conns.get(tok) !== c;
+      if (!tok || usedByOther) tok = 'p_' + crypto.randomBytes(8).toString('hex');
+      if (c.token && c.token !== tok && conns.get(c.token) === c) conns.delete(c.token);
+      c.token = tok;
       if (msg.auth) {
         const acc = accountFromSession(String(msg.auth));
         if (acc) { c.accountId = acc.id; c.accountName = acc.username; c.key = 'acct:' + acc.id; guard.resetMove(c.key); }
@@ -313,7 +332,7 @@ function handleMessage(c: Conn, msg: ClientMessage): void {
       const dm = duelOf(c.token);
       if (dm) {
         const foe = conns.get(dm.other(c.token));
-        if (!foe || foe.continent !== c.continent || nd || foe.inDungeon || Math.hypot(foe.x - nx, foe.z - nz) > 90) endDuel(dm, foe ? foe.token : '', 'left the area');
+        if (!foe || foe.continent !== c.continent || nd || foe.inDungeon || c.inCitadel || foe.inCitadel || Math.hypot(foe.x - nx, foe.z - nz) > 90) endDuel(dm, foe ? foe.token : '', 'left the area');
       }
       break;
     }
@@ -347,7 +366,12 @@ function handleMessage(c: Conn, msg: ClientMessage): void {
         bosses.delete(key); st = undefined;
       }
       if (!st) {
-        const maxHp = Math.max(1, Math.round(Number(msg.maxHp) || 1));
+        // Shared boss HP is set from the server's boss tables, never from the client packet. A modified client that
+        // reports a tiny maxHp cannot one-shot the boss; the packet value is only a fallback for an unknown boss id.
+        const wb = bossesById.get(bossId);
+        const hb = holidayBossById(bossId);
+        const refHp = wb ? Number(wb.hp) : hb ? holidayBossStats(hb, continent).hp : 0;
+        const maxHp = refHp > 0 ? Math.max(1, Math.round(refHp)) : Math.max(1, Math.round(Number(msg.maxHp) || 1));
         st = { bossId, continent, hp: maxHp, maxHp, deadAt: 0 }; bosses.set(key, st);
         // Scale shared HP to 1.5x when more than one adventurer is on the continent so co-op feels like co-op.
         const playersHere = [...conns.values()].filter((o) => o.continent === continent && !o.inDungeon).length;
@@ -403,9 +427,11 @@ function handleMessage(c: Conn, msg: ClientMessage): void {
       if (!other) { send(c.ws, { t: 'error', message: 'Trade partner left.' }); break; }
       const key = tradeKey(c.token, other.token);
       let tr = trades.get(key); if (!tr) { tr = { a: { items: [], coins: '0', confirmed: false }, b: { items: [], coins: '0', confirmed: false } }; trades.set(key, tr); }
-      const side = tr.a === undefined ? tr.a : (c.token < other.token ? tr.a : tr.b);
+      const side = c.token < other.token ? tr.a : tr.b;
       const items: TradeItem[] = Array.isArray(msg.items) ? msg.items.slice(0, 12).map((i) => ({ baseId: String(i.baseId).slice(0, 80), count: Math.max(1, Math.floor(Number(i.count) || 1)), plus: Math.max(0, Number(i.plus) || 0), uid: i.uid ? String(i.uid).slice(0, 48) : undefined })) : [];
       side.items = items; side.coins = /^\d+$/.test(String(msg.coins || '0')) ? String(msg.coins) : '0';
+      // A new offer starts a new agreement: clear both confirmations so a stale confirm cannot carry over.
+      tr.a.confirmed = false; tr.b.confirmed = false;
       send(other.ws, { t: 'trade:offer', from: c.token, fromName: c.name, items: side.items, coins: side.coins });
       break;
     }
@@ -467,6 +493,11 @@ function handleMessage(c: Conn, msg: ClientMessage): void {
       const reqKey = `${from.token}>${c.token}`; const req = duelRequests.get(reqKey);
       if (!req || req.exp < Date.now()) { send(c.ws, { t: 'error', message: 'The duel request expired.' }); break; }
       if (siegeState().open) { send(c.ws, { t: 'error', message: 'Duels are refused during a siege.' }); break; }
+      // The state may have changed while the request waited: re-check the same duel rules as duel:request.
+      if (c.inCitadel || from.inCitadel) { send(c.ws, { t: 'error', message: 'Duels are refused inside any citadel.' }); break; }
+      if (c.inDungeon || from.inDungeon) { send(c.ws, { t: 'error', message: 'Duels are refused inside dungeons.' }); break; }
+      if (c.continent !== from.continent) { send(c.ws, { t: 'error', message: 'Duels are refused across continents.' }); break; }
+      if (duelByToken.has(c.token) || duelByToken.has(from.token)) { send(c.ws, { t: 'error', message: 'One of you is already in a duel.' }); break; }
       duelRequests.delete(reqKey);
       startDuel(from, c);
       break;

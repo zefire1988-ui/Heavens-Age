@@ -280,6 +280,8 @@ export class StartFlow {
   private guestChars: GuestChar[] = [];
   private activeId: number | null = null;
   private modalEl: HTMLElement | null = null;
+  /** The Escape handler of the open modal, so closeModal() always removes it (no leaked listeners). */
+  private modalEsc: ((e: KeyboardEvent) => void) | null = null;
   private msgEl: HTMLElement | null = null;
   private busy = false;
   /** Saved session found on this device: only ever shown as "Continue as <name>" on the login screen. */
@@ -366,7 +368,7 @@ export class StartFlow {
     this.backdrop?.stop(); this.backdrop = null;
     this.portrait?.dispose(); this.portrait = null; this.portraitGen++;
     window.removeEventListener('resize', this.resizeHandler);
-    this.modalEl = null; this.msgEl = null;
+    this.closeModal(); this.msgEl = null;
     this.root.innerHTML = ''; this.root.classList.add('hidden');
   }
 
@@ -832,11 +834,15 @@ export class StartFlow {
     el.addEventListener('mousedown', (e) => { if (e.target === el) this.closeModal(); });
     this.root.appendChild(el);
     this.modalEl = el;
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') { this.closeModal(); window.removeEventListener('keydown', esc, true); } };
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') this.closeModal(); };
+    this.modalEsc = esc;
     window.addEventListener('keydown', esc, true);
   }
 
-  private closeModal(): void { this.modalEl?.remove(); this.modalEl = null; }
+  private closeModal(): void {
+    if (this.modalEsc) { window.removeEventListener('keydown', this.modalEsc, true); this.modalEsc = null; }
+    this.modalEl?.remove(); this.modalEl = null;
+  }
 }
 
 /** A hero that has not played yet gets the welcome banner. */

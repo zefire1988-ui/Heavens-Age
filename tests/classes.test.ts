@@ -169,3 +169,57 @@ test('the gallery page shows all 15 classes as cards with colour background, nam
   assert.ok(/\.cls-grid \{ display: grid; grid-template-columns: 1fr;/.test(css), 'single column on a phone');
   assert.ok(/@media \(min-width: 1100px\) \{ \.cls-grid \{ grid-template-columns: repeat\(5/.test(css), 'five-column grid on PC');
 });
+
+test('adventurer skater light-armor look: taller hero, teal hooded jacket, separate gold light armor, beanie and sneakers, inside budget', () => {
+  for (const detail of ['high', 'low'] as const) {
+    const rig = new HeroRig(null, 0, null, { detail });
+    try {
+      assert.equal(rig.look.id, 'adventurer', 'starter look is the adventurer');
+      assert.equal(rig.weaponKind, 'vow', 'adventurer keeps the ring-guard greatsword');
+      assert.equal(rig.look.pauldron, 'none', 'no house plate pauldrons on the skater look');
+      assert.equal(rig.look.mantle, 'none', 'no fur or half mantle on the skater look');
+      assert.equal(rig.look.cape, 'none', 'no cloak on the skater look');
+      assert.equal(rig.look.head, 'none', 'no circlet: the beanie is built by the skater kit');
+      assert.equal((rig as any).capeMesh, null, 'no cape mesh');
+      // Slightly taller than the base hero: the rig is scaled up about the soles (5.5% taller, 3.5% wider).
+      assert.ok(Math.abs(rig.root.scale.y - 1.055) < 1e-6 && Math.abs(rig.root.scale.x - 1.035) < 1e-6, `root scale ${rig.root.scale.toArray().join(', ')}`);
+      rig.update(1 / 60, 0.5, { state: 'idle', move: 0, attack: -1, cast: -1 });
+      rig.root.updateMatrixWorld(true);
+      let top = -9; const v = new THREE.Vector3();
+      rig.root.traverse((o: any) => {
+        if (!o.isMesh || !o.geometry || !o.geometry.attributes.position || o === rig.contactShadow) return;
+        const p = o.geometry.attributes.position;
+        for (let i = 0; i < p.count; i += 3) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); if (v.y > top) top = v.y; }
+      });
+      assert.ok(top > 2.3, `taller hero stands over 2.3 m with the beanie (top ${top.toFixed(3)})`);
+      // Separate light armor pieces over cloth: the teal jacket and cream/gold trim share the torso with a gold chest
+      // plate and gem; each arm carries a cloth sleeve and a gold shoulder cap / bracer; the legs carry joggers under
+      // gold thigh, knee and greave plates; the shin carries the teal sneaker with its cream midsole.
+      // Direct child meshes only: each body part's merged bins, without the child groups (head, arms, weapon).
+      const matsIn = (parent: any): Set<any> => { const s = new Set<any>(); for (const c of parent.children) if (c.isMesh) s.add(c.material); return s; };
+      const tm = matsIn(rig.torso), am = matsIn(rig.armR), fm = matsIn(rig.foreR), lm = matsIn(rig.legR), sm = matsIn(rig.shinR);
+      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm], ['thigh', lm], ['shin', sm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.armor), `${detail}: ${name} carries light armor plates`);
+      }
+      for (const [name, set] of [['torso', tm], ['upper arm', am], ['forearm', fm], ['shin', sm]] as [string, Set<any>][]) {
+        assert.ok(set.has(rig.mats.cloth), `${detail}: ${name} carries the teal clothes`);
+      }
+      assert.ok(tm.has(rig.mats.gem), `${detail}: chest gem on the chest plate`);
+      // Beanie: a teal cloth cap with a cream cuff sits on the head above the brow.
+      const hm = matsIn(rig.head);
+      assert.ok(hm.has(rig.mats.cloth) && hm.has(rig.mats.armor), `${detail}: beanie on the head`);
+      // Clothes over plate: the torso has no fur mantle and no leather belt / tasset band (the old full plate kit).
+      assert.ok(!tm.has(rig.mats.fur) && !tm.has(rig.mats.leather), `${detail}: no fur mantle or leather plate belt on the skater jacket`);
+      const torsoMats = [...tm].length;
+      assert.ok(torsoMats <= 5, `${detail}: torso uses ${torsoMats} materials (cloth, plate, gem, skin, cape-free)`);
+      // Budget: the high skater hero stays inside the hero limits.
+      if (detail === 'high') {
+        assert.ok(rig.stats.triangles <= 52000, `high adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 48, `high adventurer uses ${rig.stats.meshDraws} draws`);
+      } else {
+        assert.ok(rig.stats.triangles < 28000, `low adventurer is ${rig.stats.triangles} tris`);
+        assert.ok(rig.stats.meshDraws <= 46, `low adventurer uses ${rig.stats.meshDraws} draws`);
+      }
+    } finally { rig.dispose(); }
+  }
+});

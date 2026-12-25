@@ -1,19 +1,27 @@
 // Server-backed player mail. Every player can read, send, and delete letters; recipients get them across devices.
-import { raw } from './db';
+import { raw, loadSaveJson, legacySaveJson } from './db';
 import { guard } from './guard';
 import { maskProfanity } from './chatFilter';
 
 export interface MailRow { id: number; from: string; subject: string; body: string; ts: number; read: boolean; }
 const MAX_SUBJECT = 80, MAX_BODY = 600;
 
+// The hero name of an account: the active character save (current accounts) first, then the legacy single save.
 function heroNameOf(accountId: number): string {
-  const sv = raw.get('SELECT save_json FROM saves WHERE account_id = ?', accountId);
-  if (sv) { try { return String(JSON.parse(sv.save_json).name || 'Adventurer'); } catch { /* ignore */ } }
+  const active = loadSaveJson(accountId);
+  if (active && active.name) return String(active.name);
+  const legacy = legacySaveJson(accountId);
+  if (legacy && legacy.name) return String(legacy.name);
   return 'Adventurer';
 }
 export function findAccountByHero(input: string): any | null {
   const name = String(input ?? '').trim().toLowerCase(); if (name.length < 2) return null;
   const byUser = raw.get('SELECT * FROM accounts WHERE username = ? COLLATE NOCASE', name); if (byUser) return byUser;
+  // Current accounts: every character save in `characters` (active or not).
+  for (const row of raw.all('SELECT account_id, save_json FROM characters')) {
+    try { if (String(JSON.parse(row.save_json).name || '').trim().toLowerCase() === name) return raw.get('SELECT * FROM accounts WHERE id = ?', row.account_id); } catch { /* ignore */ }
+  }
+  // Legacy accounts: the single save in `saves` (migrated accounts included until they are moved).
   for (const sv of raw.all('SELECT account_id, save_json FROM saves')) {
     try { if (String(JSON.parse(sv.save_json).name || '').trim().toLowerCase() === name) return raw.get('SELECT * FROM accounts WHERE id = ?', sv.account_id); } catch { /* ignore */ }
   }

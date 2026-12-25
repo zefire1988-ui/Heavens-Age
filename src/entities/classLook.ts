@@ -49,10 +49,10 @@ interface Seed {
 const SEEDS: Record<string, Seed> = {
   // ---------------------------------------------------------------- Mercenary line (gold steel and navy cloth)
   mercenary: {
-    id: 'mercenary', name: 'Mercenary', blurb: 'Full plate · fur mantle · ring-guard greatsword',
-    bg: ['#2f5a96', '#0c1830'],
-    colors: { primary: 0xffc23a, trim: 0x8a5a22, dark: 0x4a3118, cloth: 0x1b2c4e, gem: 0xff2a2a, glow: 0xffd24a, accent: 0xfff0c0, hair: 0xc6cedc },
-    weapon: 'vow', grip: 'fist', robe: false, pauldron: 'large', mantle: 'fur', head: 'circlet', cape: 'full',
+    id: 'mercenary', name: 'Mercenary', blurb: 'Light skater armor · teal jacket · beanie · greatsword',
+    bg: ['#2fa6c4', '#0b2233'],
+    colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x1f9fbd, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x3a2a22 },
+    weapon: 'vow', grip: 'fist', robe: false, pauldron: 'none', mantle: 'none', head: 'none', cape: 'none',
   },
   blademaster: {
     id: 'blademaster', name: 'BladeMaster', blurb: 'Spiked plate · crimson sash · twin fang blades',
@@ -159,11 +159,14 @@ for (const line of JOB_LINES) {
 }
 
 const LOOK_BY_ID = new Map(CLASS_LOOKS.map((l) => [l.id, l]));
-/** Fallback look for the starter Adventurer and for unknown class ids (the Mercenary plate, in steel grey). */
+/** Fallback look for the starter Adventurer and for unknown class ids: the light skater armor look — teal hooded
+ *  jacket, cream rib trim, bright gold light armor pieces (shoulder caps, chest plate, bracers, greaves), slate joggers,
+ *  chunky cream-soled sneakers and a knitted beanie; the ring-guard greatsword stays in the right fist. */
 export const ADVENTURER_LOOK: ClassLook = {
   ...CLASS_LOOKS[0], id: 'adventurer', name: 'Adventurer', lineId: null, lineName: 'Adventurer', tier: 0,
-  blurb: 'Steel plate · grey cloak · ring-guard greatsword', bg: ['#6a7688', '#1a2230'],
-  colors: { primary: 0x9aa4b2, trim: 0x8a6a3a, dark: 0x2e3642, cloth: 0x27364e, gem: 0x8fd8ff, glow: 0xffd9a0, accent: 0xe8eef6, hair: 0xc6cedc },
+  blurb: 'Light skater armor · teal hooded jacket · beanie · ring-guard greatsword', bg: ['#2fa6c4', '#0b2233'],
+  colors: { primary: 0xffc23a, trim: 0xc98a3a, dark: 0x2f3744, cloth: 0x1f9fbd, gem: 0x3ce6d6, glow: 0x9af0ff, accent: 0xfff1d6, hair: 0x3a2a22 },
+  pauldron: 'none', mantle: 'none', head: 'none', cape: 'none',
   shield: true,
 };
 

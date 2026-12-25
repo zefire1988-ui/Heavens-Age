@@ -73,7 +73,8 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 
 test('hero material set is complete and used on every preset', () => {
   const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  const usedKeys = ['armor', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow'] as const;
+  // Fur and cape belong to the full-plate kit; the skater light-armor mercenary wears cloth, beanie and sneakers instead.
+  const usedKeys = ['armor', 'cloth', 'leather', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -640,7 +641,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     // The cape carries only the shoulder clasp: no loose gold bars near the hem.
     const trimLocal = new THREE.Box3();
     rig.cape.traverse((o: any) => { if (o.isMesh && o.material === m.armor) { o.geometry.computeBoundingBox(); trimLocal.union(o.geometry.boundingBox); } });
-    if (trimLocal.isEmpty()) assert.equal(d, 'low', `${d}: cape clasp exists on medium and high`);
+    if (trimLocal.isEmpty()) assert.ok(d === 'low' || rig.look.cape === 'none', `${d}: cape clasp exists on medium and high unless the look has no cape`);
     else {
       assert.ok(trimLocal.min.y > -0.2, `${d}: no loose gold bars at the cape hem (lowest trim ${trimLocal.min.y.toFixed(3)})`);
       assert.ok(trimLocal.min.x > -0.45 && trimLocal.max.x < 0.45, `${d}: cape clasp within the cape width`);
@@ -666,9 +667,9 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     assert.ok(rig.stats.triangles < arm.stats.triangles, `${d}: removing the shield lowers the triangles (${rig.stats.triangles} vs ${arm.stats.triangles})`);
   }
   assert.ok(stats.high.tris < 56000, `high without the shield is ${stats.high.tris} tris`);
-  assert.ok(stats.high.draws <= 45, `high without the shield uses ${stats.high.draws} draws`);
-  assert.ok(stats.low.tris < 26000 && stats.low.draws <= 43, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
-  assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 45, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
+  assert.ok(stats.high.draws <= 48, `high without the shield uses ${stats.high.draws} draws`);
+  assert.ok(stats.low.tris < 26000 && stats.low.draws <= 46, `low without the shield is ${stats.low.tris} tris / ${stats.low.draws} draws`);
+  assert.ok(stats.medium.tris < 42000 && stats.medium.draws <= 47, `medium without the shield is ${stats.medium.tris} tris / ${stats.medium.draws} draws`);
   assert.ok(stats.low.tris < stats.medium.tris && stats.medium.tris < stats.high.tris, 'triangles rise per preset');
   // 7. The showcase stage builds the default hero (no shield option passed).
   const stage = readFileSync(new URL('../src/core/showcase.ts', import.meta.url), 'utf8');

@@ -242,11 +242,16 @@ export function applyAction(accountId: number, accountName: string, action: any,
       }
       case 'jobStarter': {
         const line = jobLine(String(action.lineId ?? '')); if (!line) return fail('Unknown job line.');
+        // Starter gear is granted once per class line; a repeated request returns the save unchanged.
+        const starterKey = `starter_${line.id}`;
+        if (save.flags?.[starterKey]) return finish();
         const added: ItemInstance[] = [];
         const left = addToBag(added, `reg_${line.id}_t0_v0_weapon`, 1, items, 3);
         addToBag(added, `reg_${line.id}_t0_v0_chest`, 1, items, 3); addToBag(added, `reg_${line.id}_t0_v0_boots`, 1, items, 3);
         void left;
         for (const inst of added) { const room = addToBag(save.inventory, inst.baseId, 1, items, INVENTORY_SIZE); if (room > 0) addToBag(save.bank, inst.baseId, 1, items, BANK_SIZE); }
+        if (!save.flags) save.flags = {};
+        save.flags[starterKey] = 1;
         return finish();
       }
       case 'premiumGrant': {

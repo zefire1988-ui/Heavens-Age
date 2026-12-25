@@ -121,8 +121,15 @@ function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadConten
   const net = new NetClient();
   g.onNetworkSend = (msg) => net.send(msg);
   ui.onChatSend = (channel, text, to) => {
-    if (net.connected) net.send({ t: 'chat', channel, text, to });
-    else ui.toast('Chat server is offline — message is shown locally only.', 'warn');
+    if (net.connected) {
+      net.send({ t: 'chat', channel, text, to });
+      // In a dungeon the server does not echo world/zone chat back to the sender, so show our own line here.
+      if (g.dungeon && (channel === 'world' || channel === 'zone')) ui.addChat(save.name, text, channel);
+      return;
+    }
+    ui.toast('Chat server is offline — message is shown locally only.', 'warn');
+    // Offline nobody echoes the line back, so show world and zone chat locally here (once).
+    if (channel === 'world' || channel === 'zone') ui.addChat(save.name, text, channel);
   };
   ui.onArenaQueue = (bracket) => net.send({ t: 'arena:queue', bracket, name: save.name, lineId: save.lineId, tier: save.tier, maxHp: g.stats.maxHp });
   ui.onArenaCancelQueue = () => net.send({ t: 'arena:cancelQueue' });
