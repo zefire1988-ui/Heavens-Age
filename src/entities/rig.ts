@@ -698,6 +698,103 @@ function makeBladeGeo(): THREE.ExtrudeGeometry {
 }
 let bladeGeo: THREE.ExtrudeGeometry | null = null;
 
+/** Fine blade detail geometry, built once: edge bevel facets, bright edge lines and a raised centre fuller ridge.
+ *  Every piece sits 1-6 mm proud of the two flat faces (z = +-0.049) of the 2.1 m blade in blade-local space, in the
+ *  same two existing materials, so the outline, size and ice look do not change. */
+let bladeDetail: { bevel: THREE.BufferGeometry; edge: THREE.BufferGeometry; fuller: THREE.BufferGeometry } | null = null;
+
+/** Non-indexed ribbon strip on both faces along a 2D outline path. Each point is [x, y]; the strip runs from the
+ *  outer edge at zOuter inward by `width` to zInner, with the inward direction taken toward the blade centre line. */
+function bladeRibbon(path: number[][], width: number, zOuter: number, zInner: number, inset = 0): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const n = path.length;
+  const cx = 0.02;
+  for (let i = 0; i < n - 1; i++) {
+    const ax = path[i][0], ay = path[i][1], bx = path[i + 1][0], by = path[i + 1][1];
+    let tx = bx - ax, ty = by - ay; const tl = Math.hypot(tx, ty) || 1; tx /= tl; ty /= tl;
+    // Inward normal (toward the blade centre line x = cx).
+    let nx = -ty, ny = tx; if (nx * (cx - ax) + ny * (0.8 - ay) < 0) { nx = -nx; ny = -ny; }
+    for (const s of [-1, 1]) {
+      const zO = s * zOuter, zI = s * zInner;
+      const a0x = ax - nx * inset, a0y = ay - ny * inset, b0x = bx - nx * inset, b0y = by - ny * inset;
+      const a1x = a0x + nx * width, a1y = a0y + ny * width, b1x = b0x + nx * width, b1y = b0y + ny * width;
+      // Outward-facing winding for each face.
+      if (s > 0) pos.push(a0x, a0y, zO, a1x, a1y, zI, b0x, b0y, zO, b0x, b0y, zO, a1x, a1y, zI, b1x, b1y, zI);
+      else pos.push(a0x, a0y, zO, b0x, b0y, zO, a1x, a1y, zI, b0x, b0y, zO, b1x, b1y, zI, a1x, a1y, zI);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const uv = new Float32Array((pos.length / 3) * 2);
+  for (let i = 0, k = 0; i < pos.length; i += 3, k += 2) { uv[k] = pos[i] * 0.5 + 0.5; uv[k + 1] = pos[i + 1] * 0.5; }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}
+
+function makeBladeDetailGeos(): { bevel: THREE.BufferGeometry; edge: THREE.BufferGeometry; fuller: THREE.BufferGeometry } {
+  // Cutting edge (belly) and spine paths of the blade outline.
+  const belly: number[][] = [];
+  for (let i = 0; i <= 9; i++) { const t = i / 9, u = 1 - t; belly.push([u * u * 0.07 + 2 * u * t * 0.125 + t * t * 0.118, u * u * 0 + 2 * u * t * 1.15 + t * t * 1.48]); }
+  for (let i = 1; i <= 3; i++) { const t = i / 3; belly.push([0.118 + (0.062 - 0.118) * t, 1.48 + (1.84 - 1.48) * t]); }
+  for (let i = 1; i <= 3; i++) { const t = i / 3; belly.push([0.062 + (-0.02 - 0.062) * t, 1.84 + (2.1 - 1.84) * t]); }
+  const spine: number[][] = [];
+  for (let i = 0; i <= 7; i++) { const t = i / 7; spine.push([-0.088 + 0.003 * t, 1.76 * t]); }
+  for (let i = 1; i <= 3; i++) { const t = i / 3; spine.push([-0.085 + 0.065 * t, 1.76 + 0.34 * t]); }
+  // Bevel facets along each edge (same material as the blade: new normals catch the light).
+  const bv: THREE.BufferGeometry[] = [];
+  const mp = (g: THREE.BufferGeometry): THREE.BufferGeometry => g;
+  bv.push(mp(bladeRibbon(belly, 0.026, 0.0525, 0.0495, 0.001)));
+  bv.push(mp(bladeRibbon(spine, 0.016, 0.052, 0.0495, 0.001)));
+  const bevel = mergeGeos(bv);
+  // Bright edge lines, thin, along the cutting edge and the spine.
+  const edge = mergeGeos([bladeRibbon(belly, 0.007, 0.054, 0.0532, 0.0015), bladeRibbon(spine, 0.004, 0.0535, 0.053, 0.0015)]);
+  // Raised centre fuller ridge: a long narrow ridge that tapers toward the point, with sloped sides so the highlight
+  // runs down the blade; plus two shallow side facets next to it.
+  const pos: number[] = [];
+  const rows = 9;
+  for (let i = 0; i < rows; i++) {
+    const t0 = i / rows, t1 = (i + 1) / rows;
+    const y0 = 0.46 + t0 * 1.44, y1 = 0.46 + t1 * 1.44;
+    const hw0 = 0.016 - 0.01 * t0, hw1 = 0.016 - 0.01 * t1;
+    for (const s of [-1, 1]) {
+      const zE0 = s * 0.0495, zE1 = s * 0.0495, zP0 = s * 0.0565, zP1 = s * 0.0565;
+      const l0 = 0.02 - hw0, r0 = 0.02 + hw0, l1 = 0.02 - hw1, r1 = 0.02 + hw1;
+      if (s > 0) {
+        pos.push(l0, y0, zE0, 0.02, y0, zP0, l1, y1, zE1, l1, y1, zE1, 0.02, y0, zP0, 0.02, y1, zP1);
+        pos.push(0.02, y0, zP0, r0, y0, zE0, 0.02, y1, zP1, 0.02, y1, zP1, r0, y0, zE0, r1, y1, zE1);
+      } else {
+        pos.push(l0, y0, zE0, l1, y1, zE1, 0.02, y0, zP0, l1, y1, zE1, 0.02, y1, zP1, 0.02, y0, zP0);
+        pos.push(0.02, y0, zP0, 0.02, y1, zP1, r0, y0, zE0, 0.02, y1, zP1, r1, y1, zE1, r0, y0, zE0);
+      }
+    }
+  }
+  const fuller = new THREE.BufferGeometry();
+  fuller.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const fuv = new Float32Array((pos.length / 3) * 2);
+  for (let i = 0, k = 0; i < pos.length; i += 3, k += 2) { fuv[k] = pos[i] * 0.5 + 0.5; fuv[k + 1] = pos[i + 1] * 0.5; }
+  fuller.setAttribute('uv', new THREE.BufferAttribute(fuv, 2));
+  fuller.computeVertexNormals();
+  return { bevel, edge, fuller };
+}
+
+/** Merges non-indexed detail geometries (position and uv, same layout). */
+function mergeGeos(gs: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let total = 0;
+  for (const g of gs) total += g.attributes.position.count;
+  const pos = new Float32Array(total * 3), uv = new Float32Array(total * 2);
+  let o = 0, u = 0;
+  for (const g of gs) {
+    const a = g.attributes.position.array as Float32Array; pos.set(a, o); o += a.length;
+    const b = g.attributes.uv.array as Float32Array; uv.set(b, u); u += b.length;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  out.computeVertexNormals();
+  return out;
+}
+
 // Split cloak: shoulders narrow at the top, two long tails with a V notch at the hem and baked drape folds.
 const capeCache = new Map<string, THREE.BufferGeometry>();
 function makeCapeGeo(sw: number, sh: number, H = 1.18, W = 0.74): THREE.BufferGeometry {
@@ -1015,26 +1112,60 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
   const torArc = (r: number, t: number, seg: number, tube: number, arc: number, rz = 0): THREE.TorusGeometry => { const g = new THREE.TorusGeometry(r, t, tube, seg, arc); g.rotateZ(rz); return g; };
   switch (kind) {
     case 'vow': {
-      // Sunward Vow greatsword: short wrapped grip under the guard, gem pommel touching the bottom of the fist, ring crossguard with two short quillons, single-edged rune blade.
-      if (trim) wb.add(cyl(0.031, 0.034, 0.16, 14), m.leather, 0, 0.17, 0); else wb.k(cyl(0.031, 0.034, 0.16, 14), 0, 0.17, 0);
-      for (let i = 0; i < 4; i++) wb.b(tor(0.033, 0.0055, 12, 5), 0, 0.10 + i * 0.04, 0, Math.PI / 2, 0, 0.2);
-      wb.g(sph(16, 12), 0, 0.085, 0, 0, 0, 0, 0.058, 0.062, 0.058);
-      wb.b(tor(0.05, 0.012, 18, 8), 0, 0.085, 0, Math.PI / 2, 0, 0);
-      wb.add(octGeo, m.gem, 0, 0.082, 0.054, 0, 0, 0, 0.028, 0.034, 0.024);
-      if (trim) addGemGlow(wgroup, 0, 0.082, 0.075, 0.22);
-      wb.g(tor(0.155, 0.03, 24, 8), 0, 0.33, 0);
-      wb.b(tor(0.155, 0.012, 24, 6), 0, 0.33, 0.028);
+      // Sunward Vow greatsword, rebuilt as one solid hilt on the grip axis (x = 0): a straight leather-wrapped grip
+      // from y 0.10 to 0.31 with the fist at y = 0.19, a gold ferrule and faceted gem pommel touching the grip bottom,
+      // and a crossguard bar seated across the blade base with the house ring guard flat around it and two matching
+      // quillons. The blade keeps its old size, outline, offset and ice-blue material; the fine detail (bevel facets,
+      // bright edge lines, raised fuller ridge, rune/frost marks) is extra geometry in the same two materials.
+      // Grip: straight leather cylinder, wrapped with five bronze binding rings, in the fist.
+      if (trim) wb.add(cyl(0.03, 0.033, 0.21, 14), m.leather, 0, 0.205, 0); else wb.k(cyl(0.03, 0.033, 0.21, 14), 0, 0.205, 0);
+      for (let i = 0; i < 5; i++) wb.b(tor(0.0325, 0.0045, 14, 5), 0, 0.115 + i * 0.043, 0, Math.PI / 2, 0, 0.18);
+      // Ferrule collar between grip and pommel, seated on the grip bottom.
+      wb.g(cyl(0.037, 0.039, 0.024, 14), 0, 0.098, 0);
+      wb.b(tor(0.037, 0.005, 14, 5), 0, 0.098, 0, Math.PI / 2, 0, 0);
+      // Faceted gold pommel touching the ferrule; gem on the front, gold cap on the back.
+      wb.g(sph(16, 12), 0, 0.055, 0, 0, 0, 0, 0.052, 0.05, 0.052);
+      wb.b(tor(0.044, 0.008, 16, 6), 0, 0.055, 0, Math.PI / 2, 0, 0);
+      wb.add(octGeo, m.gem, 0, 0.055, 0.049, 0, 0, 0, 0.025, 0.03, 0.02);
+      wb.g(octGeo, 0, 0.055, -0.048, 0, 0, 0, 0.02, 0.024, 0.016);
+      if (trim) addGemGlow(wgroup, 0, 0.055, 0.072, 0.2);
+      // Crossguard bar across the blade base (blade sits at x 0.03, base y 0.26): gold bar, bronze edge lips, seated
+      // just above the fist. The ring guard circles the blade base flat in the blade plane, and two matching quillons
+      // hang from the bar ends.
+      wb.g(rbox(0.33, 0.055, 0.08, 0.02), 0.03, 0.315, 0);
+      wb.b(rbox(0.34, 0.016, 0.088, 0.007), 0.03, 0.345, 0);
+      wb.b(rbox(0.34, 0.014, 0.088, 0.007), 0.03, 0.286, 0);
       for (const sx of [-1, 1]) {
-        wb.g(rbox(0.07, 0.06, 0.08, 0.022), sx * 0.155, 0.31, 0, 0, 0, sx * 0.5);
-        wb.b(cone(0.032, 0.13, 8), sx * 0.22, 0.22, 0, 0, 0, sx * 0.25 + Math.PI);
-        wb.b(sph(8, 6), sx * 0.095, 0.33, 0.036, 0, 0, 0, 0.014);
+        wb.g(rbox(0.05, 0.06, 0.09, 0.02), 0.03 + sx * 0.16, 0.315, 0);
+        // Matching swept quillon prong on each side, root seated inside the bar end, tip turned down and outward.
+        wb.g(rbox(0.04, 0.08, 0.06, 0.015), 0.03 + sx * 0.18, 0.272, 0, 0, 0, sx * 0.35);
+        wb.b(sph(8, 6), 0.03 + sx * 0.1015, 0.372, 0, 0, 0, 0, 0.014);
       }
-      wb.g(rbox(0.12, 0.075, 0.085, 0.024), 0, 0.245, 0);
-      wb.b(rbox(0.05, 0.05, 0.03, 0.01), 0, 0.245, 0.046, 0, 0, Math.PI / 4);
+      // Ring guard: the house ring, flat across the blade base (same plane as the blade), with a thinner bronze inner
+      // ring and a small gem boss at its top and bottom so the ring reads as one guard, not a loose hoop.
+      wb.g(tor(0.148, 0.024, 24, 8), 0.03, 0.345, 0);
+      wb.b(tor(0.124, 0.009, 24, 6), 0.03, 0.345, 0.024);
+      wb.b(tor(0.124, 0.007, 24, 6), 0.03, 0.345, -0.024);
+      wb.add(octGeo, m.gem, 0.03, 0.493, 0, 0, 0, 0, 0.022, 0.026, 0.018);
+      wb.g(sph(10, 8), 0.03, 0.345, 0, 0, 0, 0, 0.036, 0.036, 0.07);
+      // Blade: same geometry, size and ice-blue material as before.
       if (!bladeGeo) bladeGeo = makeBladeGeo();
       wb.add(bladeGeo, m.blade, 0.03, 0.26, 0);
-      wb.add(rbox(0.018, 1.22, 0.064, 0.008), m.bladeCore, 0.04, 0.98, 0);
-      wb.g(rbox(0.1, 0.09, 0.076, 0.02), 0.025, 0.33, 0);
+      // Fine blade detail (all in the existing blade / bladeCore materials, 1-3 mm proud of the two flat faces).
+      if (!bladeDetail) bladeDetail = makeBladeDetailGeos();
+      wb.add(bladeDetail.bevel, m.blade, 0.03, 0.26, 0);
+      wb.add(bladeDetail.fuller, m.blade, 0.03, 0.26, 0);
+      wb.add(bladeDetail.edge, m.bladeCore, 0.03, 0.26, 0);
+      // Rune and frost marks down the fuller and along the lower belly, on both faces.
+      for (let i = 0; i < 5; i++) {
+        const y = 0.62 + i * 0.26;
+        for (const z of [-1, 1]) {
+          wb.add(octGeo, m.bladeCore, 0.05, y, z * 0.0545, 0, 0, 0, 0.014, 0.018, 0.003);
+          wb.add(octGeo, m.bladeCore, 0.05, y + 0.13, z * 0.0545, 0, 0, 0, 0.007, 0.013, 0.0025);
+          wb.add(rbox(0.003, 0.04, 0.0025, 0.001), m.bladeCore, 0.074, y - 0.02, z * 0.0545, 0, 0, 0.35);
+          wb.add(rbox(0.003, 0.028, 0.0025, 0.001), m.bladeCore, 0.066, y + 0.06, z * 0.0545, 0, 0, -0.4);
+        }
+      }
       break;
     }
     case 'twin': {
@@ -1436,7 +1567,10 @@ export class HeroRig {
     const hoodUp = look.head === 'hood' || look.mantle === 'hood';
     const longCoat = look.robe || look.cape === 'full';
     // Gameplay split stays by line: the Mercenary line swings in melee, the other four lines use the ranged attack.
-    this.ranged = !(this.lineId === null || this.lineId === 'mercenary');
+    // The starter Adventurer fallback look carries the greatsword too, so it must stay a melee blade even when a save
+    // stores its id as 'adventurer' instead of null.
+    const starterBlade = look.id === 'adventurer';
+    this.ranged = !(starterBlade || this.lineId === null || this.lineId === 'mercenary');
     this.rest = restPoseFor(look.weapon, this.ranged);
     // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option (mercenary and
     // priest lines), so the shield can be equipped later as an item.
