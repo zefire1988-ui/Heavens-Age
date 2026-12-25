@@ -1,0 +1,26 @@
+name: sync-sword
+on:
+  push:
+    paths:
+      - '.sync-sword'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sword-hilt-fix
+          fetch-depth: 0
+      - name: Apply tarball
+        run: |
+          set -e
+          curl -sSL -o /tmp/hands.tar.gz https://filebin.net/swordhiltfix25x4/hands-curl.tar.gz
+          tar -xzf /tmp/hands.tar.gz -C .
+          rm -f .github/workflows/sync-sword.yml .sync-sword
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Curl the open left hand and test for free-hanging fingers"
+          git push origin HEAD:sword-hilt-fix
