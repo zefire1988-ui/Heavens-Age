@@ -36,6 +36,7 @@ import { activeEvent } from '../../shared/events';
 import { mergeGuestDaily, progressGuestDaily, takeGuestDaily, utcDayKey, type GuestDailyKind, type GuestDailyStore } from './guestDaily';
 import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
 import { getHolidayTemplate } from '../entities/holidayBosses';
+import { lockReach, lockEndReason, stepLockChase, type ChaseStep } from './attackLock';
 
 /** Live holiday event as served by /api/events/status (server keeps the schedule). */
 interface HolidayLive { id: string; name: string; icon: string; palette: number[]; bossId: string }
@@ -142,6 +143,10 @@ export class Game {
   private trailColor = 0xbfe0ff; private trailV0 = new THREE.Vector3(); private trailV1 = new THREE.Vector3();
   dodgeT = 0; dodgeCd = 0; private dodgeDx = 0; private dodgeDz = 0; private lean = 0;
   private moveTarget: { x: number; z: number } | null = null;
+  // Click / tap target lock: the locked monster, its ground ring marker and the reused chase scratch object.
+  private lockTarget: Mob | null = null;
+  private lockRing!: THREE.Mesh;
+  private lockStep: ChaseStep = { x: 0, z: 0, mx: 0, mz: 0, moving: false, inReach: false, yaw: 0 };
   private cutIn: { t: number; dur: number; kind: 'bossIntro' | 'bossKill'; x: number; y: number; z: number; name: string } | null = null;
   private bossIntroShown = new Set<string>();
   private fadeOut = 0;
@@ -208,6 +213,11 @@ export class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 4200);
     this.scene.add(this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot);
+    // Target ring: one flat reused mesh in a warm red, no lights, 24 segments (48 triangles). Hidden while no lock is active.
+    const lockGeo = new THREE.RingGeometry(0.78, 1, 24, 1); lockGeo.rotateX(-Math.PI / 2);
+    const lockMat = new THREE.MeshBasicMaterial({ color: 0xff4a32, transparent: true, opacity: 0.88, side: THREE.DoubleSide, depthWrite: false });
+    this.lockRing = new THREE.Mesh(lockGeo, lockMat); this.lockRing.visible = false; this.lockRing.renderOrder = 3;
+    this.mobRoot.add(this.lockRing);
     this.effects = new Effects(this.scene, this.renderer.quality);
     this.effects.onFlash = (color, strength) => this.ui?.flash(color, strength);
     this.effects.setShakeScale(this.save.settings.shakeScale ?? 1);
@@ -1078,6 +1088,7 @@ export class Game {
 
   private killMob(mob: Mob, dmg = 0, crit = false): void {
     if (mob.dead) return;
+    if (mob === this.lockTarget) this.cancelLock();
     mob.dead = true; mob.hp = 0; mob.aggro = false; mob.deathT = 3.2;
     this.lastCombatT = this.time;
     if (mob.kind === 'arena') { if (!this.arena?.pvp) this.finishArena(true); return; }
@@ -1249,6 +1260,7 @@ export class Game {
     if (this.hp <= 0) this.onPlayerDeath();
   }
   private onPlayerDeath(): void {
+    this.cancelLock();
     if (this.arena) { this.finishArena(false); return; }
     if (this.dungeon) { this.exitDungeon(true); }
     // Respawn at the nearest visited town (or Hearthvale).
@@ -1265,6 +1277,7 @@ export class Game {
     this.persist();
   }
   teleport(x: number, z: number, continent: number): void {
+    this.cancelLock();
     const cont = continent !== undefined ? continent : continentAt(x, z);
     if (this.dungeon) this.exitDungeon(true);
     if (this.arena) this.exitArena(true);
@@ -1499,6 +1512,7 @@ export class Game {
   // ============================================================ DUNGEONS
   enterDungeon(def: DungeonDef): void {
     if (this.dungeon) return;
+    this.cancelLock();
     if (this.arena) this.exitArena(true);
     this.mountOn = false;
     const rt = createDungeon(def, this.renderer.quality);
@@ -1540,6 +1554,7 @@ export class Game {
   }
   exitDungeon(silent = false): void {
     if (!this.dungeon) return;
+    this.cancelLock();
     if (this.party) { this.onNetworkSend?.({ t: 'party:done' }); this.clearParty(); }
     const d = this.dungeon;
     d.rt.dispose();
@@ -1585,6 +1600,7 @@ export class Game {
   }
   enterArena(pvp?: { foeToken: string; foeName: string }): void {
     if (this.arena) return;
+    this.cancelLock();
     if (this.dungeon) this.exitDungeon(true);
     this.mountOn = false;
     const built = this.buildArenaScene();
@@ -1646,6 +1662,7 @@ export class Game {
   }
   exitArena(silent = false): void {
     const a = this.arena; if (!a) return;
+    this.cancelLock();
     const dispose = (a as any).disposeScene as (() => void) | undefined;
     for (const m of [a.bot]) m.group.removeFromParent();
     a.botRig.root.removeFromParent();
@@ -1952,7 +1969,10 @@ export class Game {
     this.castAnim = -1; this.castVfxPending = null;
     this.attackKind = 'basic';
     this.attackAnim = 0;
-    const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + (melee ? 2.5 : 5));
+    // A locked target in reach is the one the hero faces and strikes; otherwise use the nearest hostile as before.
+    const lock = this.lockTarget;
+    const lockInRange = !!lock && !lock.dead && Math.hypot(lock.x - this.pos.x, lock.z - this.pos.z) <= basic.range + lock.radius + 2;
+    const target = lockInRange ? lock : this.nearestHostile(this.pos.x, this.pos.z, basic.range + (melee ? 2.5 : 5));
     if (target) this.yaw = Math.atan2(target.x - this.pos.x, target.z - this.pos.z);
     return true;
   }
@@ -1975,7 +1995,9 @@ export class Game {
       this.hitStop = Math.max(this.hitStop, HITSTOP.light);
     } else {
       this.effects.playSkill('burst', basic.style, this.pos.x, this.pos.y, this.pos.z, this.yaw, basic.range, 0, basic.color, 0xffffff);
-      const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + 5);
+      const lock = this.lockTarget;
+      const lockInRange = !!lock && !lock.dead && Math.hypot(lock.x - this.pos.x, lock.z - this.pos.z) <= basic.range + 5;
+      const target = lockInRange ? lock : this.nearestHostile(this.pos.x, this.pos.z, basic.range + 5);
       if (target) this.hitWithBasic(target, basic.pct);
       this.effects.addShake(0.08);
       this.hitStop = Math.max(this.hitStop, HITSTOP.light * 0.6);
@@ -2002,6 +2024,7 @@ export class Game {
     if (this.mountOn) this.toggleMount();
     this.moveTarget = null;
     this.mp -= s.mp;
+    this.cancelLock();
     const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
     this.skillCd[index] = s.cd / Math.min(2.5, Math.max(0.5, haste));
     if (this.duel) { const d = s.kind === 'heal' || s.kind === 'shield' || s.kind === 'buff' ? 0 : (s.pct ?? 1) * 1.15; if (d > 0) this.duelStrike(d, Math.max(6, s.range ?? 8)); else this.ui?.toast(`${s.name} used.`, 'info'); this.audio.play('cast'); return { ok: true }; }
@@ -2104,6 +2127,7 @@ export class Game {
     if (this.paused || this.dodgeCd > 0 || this.arena?.over) return false;
     // Cancel window: a dodge can cancel the windup or the recovery of a swing, never the active frames.
     if (this.attackAnim >= 0 && inActive(this.attackAnim, this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES)) return false;
+    this.cancelLock();
     let dx = 0, dz = 0;
     this.input.readMove(_move);
     if (_move.x !== 0 || _move.y !== 0) {
@@ -2152,18 +2176,31 @@ export class Game {
     }
     return best;
   }
-  /** Click / tap: attack the monster under the cursor, or walk to the clicked ground point. */
+  /** Locks the basic attack on a live monster and shows the target ring at once. */
+  private lockOn(mob: Mob): void {
+    this.lockTarget = mob;
+    this.moveTarget = null;
+    this.updateLockRing();
+  }
+  /** Ends the target lock and hides the target ring at once. Safe to call when no lock is active. */
+  private cancelLock(): void {
+    this.lockTarget = null;
+    this.lockRing.visible = false;
+  }
+  /** Keeps the one reused target ring under the locked monster (position and size only, no allocations). */
+  private updateLockRing(): void {
+    const m = this.lockTarget;
+    if (!m) { this.lockRing.visible = false; return; }
+    this.lockRing.visible = true;
+    this.lockRing.position.set(m.x, m.y + 0.06, m.z);
+    this.lockRing.scale.setScalar(Math.max(0.9, m.radius * 1.25 + 0.3));
+  }
+  /** Click / tap: lock on the monster under the cursor, or walk to the clicked ground point. */
   private handleClick(sx: number, sy: number): void {
     if (this.duel) { this.basicAttack(); return; }
     const mob = this.mobAtScreen(sx, sy);
-    if (mob) {
-      const dx = mob.x - this.pos.x, dz = mob.z - this.pos.z; const d = Math.hypot(dx, dz);
-      const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
-      const reach = Math.max(3.4, basic.range + mob.radius + 0.8);
-      if (d <= reach) { this.moveTarget = null; this.basicAttack(); }
-      else { const k = (d - reach * 0.85) / d; this.moveTarget = { x: this.pos.x + dx * k, z: this.pos.z + dz * k }; }
-      return;
-    }
+    if (mob) { this.lockOn(mob); return; }
+    this.cancelLock();
     const pt = this.groundPointAt(sx, sy);
     if (pt) {
       // Clamp the move order inside the playable bounds.
@@ -2209,13 +2246,36 @@ export class Game {
     const frozen = this.paused || this.input.enabled === false || (this.arena?.over ?? false);
     this.input.readMove(_move);
     const stick = !frozen && (_move.x !== 0 || _move.y !== 0);
-    // A keyboard / stick push overrides a click-to-move order.
-    if (stick) this.moveTarget = null;
+    // A keyboard / stick push overrides a click-to-move order and cancels a target lock.
+    if (stick) { this.moveTarget = null; this.cancelLock(); }
     const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : 8.6 * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? 1.22 : 1);
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
     let mx = 0, mz = 0;
     let moving = false;
-    if (!frozen && this.dodgeT > 0) {
+    let locked = false;
+    if (!frozen && this.lockTarget) {
+      const m = this.lockTarget;
+      const ld = Math.hypot(m.x - this.pos.x, m.z - this.pos.z);
+      if (lockEndReason(!m.dead, m.group.parent === this.mobRoot, ld, this.hp > 0)) this.cancelLock();
+      else {
+        locked = true;
+        const s = this.lockStep;
+        stepLockChase(this.pos.x, this.pos.z, m.x, m.z, lockReach(this.jobId, m.radius), speed, dt, s);
+        if (s.inReach) {
+          // In reach: face the locked monster and swing through the normal basic attack path (cooldown, phases, buffer, hit feedback).
+          this.yaw = s.yaw;
+          this.basicAttack();
+        } else if (s.moving) {
+          // Out of reach: chase the live target position each frame through the normal collision and bounds path.
+          mx = s.mx; mz = s.mz; moving = true;
+          this.moveHero(s.x, s.z);
+        }
+        this.updateLockRing();
+      }
+    }
+    if (locked) {
+      // Movement, facing and attacks for this frame are handled by the target lock above.
+    } else if (!frozen && this.dodgeT > 0) {
       // Dodge roll: a fast burst of movement along the dodge direction.
       this.dodgeT = Math.max(0, this.dodgeT - dt);
       mx = this.dodgeDx; mz = this.dodgeDz; moving = true;
@@ -2502,6 +2562,7 @@ export class Game {
 
   private switchContinent(cont: number, silent = false): void {
     if (cont === this.continentId) return;
+    this.cancelLock();
     this.continentId = cont;
     this.clearOpenMobs(); this.clearDrops(); this.summon = null;
     this.world.setContinent(cont);
