@@ -209,7 +209,8 @@ export function pickFloorField(fields: FloorField[], x: number, z: number): Floo
   return null;
 }
 
-/** Bottom of the service NPC model relative to its group origin: robe cylinder centre 0.9, height 1.35. */
+/** Drop of the service NPC figure's soles below the NPC group origin: the human rig hangs its feet plane at
+ *  -NPC_MODEL_FEET_Y inside the group. seatNpcsOnFloor lifts the group by this much so the soles rest on the floor. */
 export const NPC_MODEL_FEET_Y = 0.9 - 1.35 / 2;
 
 /** Puts every service NPC's feet on the drawn floor height at the NPC's world (x, z). Runs once at town build. */
@@ -224,7 +225,7 @@ export function seatNpcsOnFloor(
     if (!g || !g.parent) continue;
     const f = pickFloorField(fields, n.x, n.z);
     const floorY = f ? f.sample(n.x, n.z, sample).height : groundAt(n.x, n.z);
-    g.position.y = floorY - g.parent.position.y - NPC_MODEL_FEET_Y;
+    g.position.y = floorY - g.parent.position.y + NPC_MODEL_FEET_Y;
     n.y = floorY;
   }
 }

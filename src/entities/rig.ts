@@ -3227,3 +3227,27 @@ export class HeroRig {
     this.root.removeFromParent();
   }
 }
+
+/**
+ * Feet-to-top-of-head height of a built hero rig in metres, measured from the real sculpted skull mesh:
+ * the highest vertex of the face geometry above the root sole plane, with the root scale applied. Hair, hats,
+ * weapons and the contact shadow are excluded. No hard-coded value: the hero's own geometry is the reference.
+ */
+export function heroHeadTopHeight(rig: HeroRig): number {
+  rig.root.updateMatrixWorld(true);
+  // Head layout: headCore (the only scaled Group directly under the head) holds the sculpted face as its first mesh.
+  const core = rig.head.children.find((c): c is THREE.Group => (c as THREE.Group).isGroup) ?? rig.head;
+  const face = core.children.find((c): c is THREE.Mesh => !!(c as THREE.Mesh).isMesh && !!(c as THREE.Mesh).geometry) as THREE.Mesh | undefined;
+  if (!face) throw new Error('Hero rig has no head mesh');
+  const baseY = rig.root.getWorldPosition(new THREE.Vector3()).y;
+  const pos = face.geometry.attributes.position as THREE.BufferAttribute | undefined;
+  if (!pos || pos.count === 0) throw new Error('Hero head mesh has no vertices');
+  const v = new THREE.Vector3();
+  let top = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(face.matrixWorld);
+    const h = v.y - baseY;
+    if (h > top) top = h;
+  }
+  return top;
+}

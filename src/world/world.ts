@@ -19,6 +19,40 @@ import { joinTitleName } from '../../shared/npcPrompt';
 import { addNpcFigure, NpcRig } from '../entities/npcRig';
 import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
+import { safeZoneRadius } from '../core/spawnRules';
+
+/**
+ * Soft pale-gold ground ribbon on the terrain at a town's safe-zone edge (built-up edge + 75 ft). One mesh per town,
+ * no light, no per-frame cost, visible on every quality tier. It reads as a safe boundary, not a glowing wall.
+ */
+export function buildSafeZoneRing(t: { x: number; z: number; y: number; capital?: boolean }): THREE.Mesh {
+  const radius = safeZoneRadius(t), halfWidth = 0.28, segs = 96;
+  const pos: number[] = [], idx: number[] = [];
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+    for (let k = 0; k < 2; k++) {
+      const r = radius + (k === 0 ? -halfWidth : halfWidth);
+      const wx = t.x + ca * r, wz = t.z + sa * r;
+      pos.push(ca * r, worldHeight(wx, wz) - t.y + 0.14, sa * r);
+    }
+    if (i < segs) { const b = i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeBoundingSphere();
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffe6b0, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'town_safe_zone_ring';
+  mesh.renderOrder = 1;
+  mesh.userData.decor = true;
+  mesh.userData.noCamBlock = true;
+  mesh.userData.safeZoneRing = true;
+  return mesh;
+}
 
 const CHUNK = 200;
 const MAX_TREES = 1600;
@@ -1491,6 +1525,7 @@ export class World {
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
         buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high', conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
+        g.add(buildSafeZoneRing(t));
       } else this.buildTown(t, c);
     }
     this.buildWindowShafts(c);
@@ -1694,6 +1729,7 @@ export class World {
       box(gh, wallM, 11, 6, 8, 0, 3.2, 0); box(gh, roofM, 12, 2.2, 9, 0, 7.2, 0); box(gh, beamM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); box(gh, goldM, 11.4, 0.5, 8.4, 0, 6.25, 0);
       for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 0.95, glowHex);
     }
+    g.add(buildSafeZoneRing(t));
   }
 
   // ---------------- Dungeon portals ----------------

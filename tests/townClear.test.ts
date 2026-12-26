@@ -103,7 +103,8 @@ test('service NPC feet sit on the drawn floor in all nine citadels', () => {
     root.updateMatrixWorld(true);
     for (const n of ctx.npcs as any[]) {
       const s = field.sample(n.x, n.z);
-      const feetWorld = root.position.y + n.group.position.y + NPC_MODEL_FEET_Y;
+      // The human figure hangs its feet at -NPC_MODEL_FEET_Y inside the NPC group (seating lifts the group by +NPC_MODEL_FEET_Y).
+      const feetWorld = root.position.y + n.group.position.y - NPC_MODEL_FEET_Y;
       assert.ok(Math.abs(feetWorld - s.height) < 1e-4, `${t.id} ${n.id}: feet at ${feetWorld.toFixed(3)} vs drawn floor ${s.height.toFixed(3)}`);
       assert.ok(Math.abs(n.y - s.height) < 1e-4, `${t.id} ${n.id}: reported y matches the drawn floor`);
       // The human figure hangs its feet plane at local -NPC_MODEL_FEET_Y inside the NPC group, and every part of

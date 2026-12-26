@@ -19,7 +19,7 @@ const ctx2d: any = new Proxy({}, {
   },
   set: () => true
 });
-(globalThis as any).document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => ctx2d }) };
+(globalThis as any).document = { createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => ctx2d }), createElementNS: () => ({ style: {}, addEventListener: () => {}, removeEventListener: () => {} }) };
 
 import * as THREE from 'three';
 import { buildCitadel, CITADEL_DESIGNS, CITADEL_STYLES } from '../src/world/citadel';

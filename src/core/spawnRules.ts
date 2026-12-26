@@ -1,14 +1,70 @@
-// Open-world monster spawn rules shared by the game and its tests.
-/** Monsters stay out of the built-up town/citadel area. The plateau is 52 m across and the citadel walls are 50 m
- *  from the centre, so 60 m keeps the spawn ring outside every town while still leaving room for the first pack. */
-export const TOWN_SPAWN_EXCLUSION = 60;
+// Open-world monster rules shared by the game and its tests: town spawning, the town safe zone and the
+// boundary of that safe zone. All functions are pure distance checks and allocate nothing.
+import { TOWN_FLATS } from '../../shared/world-data';
 
-/** True when (x, z) lies inside the no-spawn radius around any town centre. */
-export function inTownSpawnExclusion(x: number, z: number, towns: readonly { x: number; z: number }[]): boolean {
-  const r2 = TOWN_SPAWN_EXCLUSION * TOWN_SPAWN_EXCLUSION;
+/** One foot in metres. 75 feet is the no-attack / no-kill ring width promised to the player: 22.86 m. */
+export const FEET_TO_METRE = 0.3048;
+export const SAFE_ZONE_WIDTH_FT = 75;
+export const SAFE_ZONE_WIDTH = SAFE_ZONE_WIDTH_FT * FEET_TO_METRE;
+
+/** Built-up edge radius of a capital citadel (outer face of the curtain wall) and of a small town. */
+export const CITADEL_EDGE_RADIUS = 50;
+/** Small towns: raised stone floor radius 42 m, outer field radius 48 m. The safe zone starts at the field edge. */
+export const TOWN_FLOOR_RADIUS = 42;
+export const TOWN_FIELD_RADIUS = 48;
+
+/** Normal open-world monsters never spawn, and are removed on load and travel, within this radius of a town. */
+export const TOWN_CLEAR_RADIUS = 150;
+
+/** Minimal town description needed by the rules (a TownFlat or a TownDef both satisfy it). */
+export interface TownCentre {
+  x: number;
+  z: number;
+  capital?: boolean;
+}
+
+/** Radius of the built-up area of a town: the citadel wall for a capital, the field edge for a small town. */
+export function townEdgeRadius(town: TownCentre): number {
+  return town.capital ? CITADEL_EDGE_RADIUS : TOWN_FIELD_RADIUS;
+}
+
+/** Outer radius of the protected zone around a town: built-up edge + 75 ft ring. */
+export function safeZoneRadius(town: TownCentre): number {
+  return townEdgeRadius(town) + SAFE_ZONE_WIDTH;
+}
+
+/** True when (x, z) lies inside the no-spawn clear area (150 m) around any town centre. */
+export function inTownSpawnExclusion(x: number, z: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
+  const r2 = TOWN_CLEAR_RADIUS * TOWN_CLEAR_RADIUS;
   for (let i = 0; i < towns.length; i++) {
     const dx = x - towns[i].x, dz = z - towns[i].z;
     if (dx * dx + dz * dz < r2) return true;
   }
   return false;
+}
+
+/** True when (x, z) lies inside a town's protected zone: the built-up area plus the 75 ft ring around it. */
+export function inTownSafeZone(x: number, z: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
+  for (let i = 0; i < towns.length; i++) {
+    const t = towns[i];
+    const dx = x - t.x, dz = z - t.z;
+    const r = safeZoneRadius(t);
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
+}
+
+/** True when a monster may step to (nx, nz) in the open world: it never enters a town safe zone. */
+export function monsterMayStep(nx: number, nz: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
+  return !inTownSafeZone(nx, nz, towns);
+}
+
+/** True when open-world combat is allowed between the hero and a monster: neither may stand in a safe zone. */
+export function openWorldEngageAllowed(heroX: number, heroZ: number, mobX: number, mobZ: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
+  return !inTownSafeZone(heroX, heroZ, towns) && !inTownSafeZone(mobX, mobZ, towns);
+}
+
+/** True when a normal monster spawn point is allowed: outside the 150 m town clear area. */
+export function spawnPointAllowed(x: number, z: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
+  return !inTownSpawnExclusion(x, z, towns);
 }
