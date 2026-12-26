@@ -6,6 +6,7 @@ import type { GameAudio } from './audio';
 import { World } from '../world/world';
 import { createDungeon, type DungeonRuntime } from '../world/dungeon';
 import { Effects } from '../vfx/effects';
+import { SlowMoTimer, bladeTrailSpan } from '../../shared/vfx';
 import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY, HERO_FILL_INTENSITY, type RigAnim } from '../entities/rig';
 import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
 import type { Content } from '../data';
@@ -125,7 +126,9 @@ export class Game {
   /** Camera framing: wide (60°) for open play, cinematic (46°) for a tighter film look. */
   fovMode: 'wide' | 'cinematic' = 'wide';
   // Combat feel: hit stop, slow motion, dodge, click-to-move, boss cut-ins.
-  private hitStop = 0; private slowMo = 0; private lastDt = 0.016;
+  private hitStop = 0; private slowMo = new SlowMoTimer(true); private lastDt = 0.016;
+  // Blade trail sampling (reused vectors, no per-frame allocation).
+  private trailColor = 0xbfe0ff; private trailV0 = new THREE.Vector3(); private trailV1 = new THREE.Vector3();
   dodgeT = 0; dodgeCd = 0; private dodgeDx = 0; private dodgeDz = 0; private lean = 0;
   private moveTarget: { x: number; z: number } | null = null;
   private cutIn: { t: number; dur: number; kind: 'bossIntro' | 'bossKill'; x: number; y: number; z: number; name: string } | null = null;
@@ -185,8 +188,10 @@ export class Game {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.15, 4200);
     this.scene.add(this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot);
-    this.effects = new Effects(this.scene);
+    this.effects = new Effects(this.scene, this.renderer.quality);
     this.effects.onFlash = (color, strength) => this.ui?.flash(color, strength);
+    this.effects.setShakeScale(this.save.settings.shakeScale ?? 1);
+    this.slowMo.setEnabled(this.effects.budget.slowMo);
     try { if (localStorage.getItem('ha_fov') === 'cinematic') this.fovMode = 'cinematic'; } catch { /* ignore */ }
   }
 
@@ -226,6 +231,11 @@ export class Game {
   }
 
   setUi(ui: GameUi): void { this.ui = ui; }
+
+  /** Applies a graphics preset to the effect budgets (and turns slow motion on/off with the tier). */
+  setVfxTier(q: QualityName): void { this.effects.setTier(q); this.slowMo.setEnabled(this.effects.budget.slowMo); if (!this.slowMo.enabled) this.slowMo.reset(); }
+  /** Camera shake scale from the menu (0 = off). */
+  setShakeScale(v: number): void { this.effects.setShakeScale(v); }
 
   private computeDerived(): DerivedStats {
     return computeStats(this.level, this.save.lineId, this.save.equipment, this.content.items, this.content.sets, this.save.attrs, this.save.rebirths);
@@ -1007,7 +1017,8 @@ export class Game {
     this.effects.damageNumber(mob.x + (Math.random() - 0.5) * 0.8, topY, mob.z, crit ? `${dmg}!` : String(dmg), crit ? '#ffe27a' : color, crit);
     if (weakHit && mob.special?.kind === 'holiday') this.effects.damageNumber(mob.x + 0.6, topY + 0.7, mob.z, `WEAK POINT! ${mob.special.def.weak.name}`, '#ffe27a', true);
     // Hit flash on the struck model plus a bright spark burst.
-    this.effects.hitFlash(mob.x, mob.y + 1.2 * mob.sizeScale, mob.z, 1.4 * mob.sizeScale, crit ? 0xffe27a : 0xffffff);
+    this.effects.hitFlash(mob.x, mob.y + 1.2 * mob.sizeScale, mob.z, 1.4 * mob.sizeScale, crit ? 0xffe27a : 0xfff0c8, crit);
+    if (crit) this.effects.shockwave(mob.x, mob.y, mob.z, 0xffe27a, 2.6 * mob.sizeScale, 0.4, 0, 0.45, 0xffffff, false);
     // Brief hit stop on heavy hits and crits (deliberate impact beat).
     if (source === 'player' && (crit || dmg >= mob.maxHp * 0.18)) this.hitStop = Math.max(this.hitStop, crit ? 0.055 : 0.035);
     // Knockback on crits: small shove away from the hero, bosses only wobble.
@@ -1028,17 +1039,26 @@ export class Game {
     if (this.party && this.dungeon && mob === this.dungeon.boss && this.networkConnected) {
       if (this.time - this.bossSyncT > 0.2) { this.bossSyncT = this.time; this.onNetworkSend?.({ t: 'party:boss', hp: Math.max(0, Math.round(mob.hp)), maxHp: Math.round(mob.maxHp) }); }
     }
-    if (mob.hp <= 0) this.killMob(mob);
+    if (mob.hp <= 0) this.killMob(mob, dmg, crit);
   }
 
-  private killMob(mob: Mob): void {
+  private killMob(mob: Mob, dmg = 0, crit = false): void {
     if (mob.dead) return;
     mob.dead = true; mob.hp = 0; mob.aggro = false; mob.deathT = 3.2;
     this.lastCombatT = this.time;
     if (mob.kind === 'arena') { if (!this.arena?.pvp) this.finishArena(true); return; }
-    // Death visual: a quick collapse pulse and a burst of soul motes while the body stays as a short-lived corpse.
-    this.effects.burst(mob.x, mob.y + 1.0 * mob.sizeScale, mob.z, mob.kind === 'dungeonboss' || mob.kind === 'worldboss' ? 0xffd27a : 0xbfe0ff, mob.kind === 'monster' ? 10 : 30, 3.4, 0.4, 2.2, 0.7, 2);
-    if (mob.kind !== 'monster') this.effects.ring(mob.x, mob.y, mob.z, 0xffd27a, 5.5, 0.7);
+    // Death visual: the body dissolves into embers and ash with a small loot sparkle shower while the corpse fades.
+    const isBoss = mob.kind === 'dungeonboss' || mob.kind === 'worldboss';
+    const isElite = !!mob.elite;
+    this.effects.enemyDissolve(mob.x, mob.y + 0.08, mob.z, mob.sizeScale, isBoss, isElite);
+    if (isBoss) {
+      this.effects.shockwave(mob.x, mob.y, mob.z, 0xffd27a, 9, 0.9, 0, 0.75, 0xffffff, true);
+      this.effects.dust(mob.x, mob.y, mob.z, 0xa89c8c, 16, 2.2);
+    } else if (dmg > 0 && dmg >= mob.maxHp * 0.35) {
+      this.effects.shockwave(mob.x, mob.y, mob.z, 0xffd9a0, 3.4, 0.5, 0, 0.45, 0xffffff, false);
+    }
+    // Short slow motion on big kills (never on the low tier; bosses use the kill moment below).
+    if (!isBoss && (isElite || crit || dmg >= mob.maxHp * 0.3)) this.slowMo.trigger(0.16, 0.42);
     // XP and loot.
     if (mob.xp > 0) this.gainXp(mob.xp);
     this.questEvent('kill', mob.defId, 1);
@@ -1132,8 +1152,9 @@ export class Game {
 
   /** Boss kill moment: brief slow motion, rising loot burst, camera cut-in and a reward panel. */
   private bossKillMoment(title: string, sub: string, rewards: string[]): void {
-    this.slowMo = Math.max(this.slowMo, 1.15);
+    this.slowMo.trigger(0.22, 0.3);
     this.effects.addShake(0.7);
+    this.effects.shockwave(this.pos.x, this.pos.y, this.pos.z, 0xffe08a, 9, 0.9, 0, 0.7, 0xffffff, true);
     this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xffe08a, 9, 0.9);
     this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xffffff, 5.5, 0.7, 0.08);
     this.effects.beam(this.pos.x, this.pos.y, this.pos.z, this.yaw, 0xffe08a, 0, 2.2, 1.0, true, 16);
@@ -1837,6 +1858,7 @@ export class Game {
     if (target) this.yaw = Math.atan2(target.x - this.pos.x, target.z - this.pos.z);
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     if (basic.style === 'melee') {
+      this.trailColor = basic.color;
       this.effects.slash(this.pos.x + fx * 1.3, this.pos.y, this.pos.z + fz * 1.3, this.yaw, basic.color, basic.range, 3.0, 0.28);
       const list = this.activeMobList();
       for (const m of list) {
@@ -1879,7 +1901,7 @@ export class Game {
     if (this.duel) { const d = s.kind === 'heal' || s.kind === 'shield' || s.kind === 'buff' ? 0 : (s.pct ?? 1) * 1.15; if (d > 0) this.duelStrike(d, Math.max(6, s.range ?? 8)); else this.ui?.toast(`${s.name} used.`, 'info'); this.audio.play('cast'); return { ok: true }; }
     const isCast = s.kind === 'buff' || s.kind === 'heal' || s.kind === 'shield' || s.kind === 'summon' || s.kind === 'burst' || s.kind === 'aoe' || s.kind === 'ring';
     this.attackAnim = -1;
-    if (isCast) this.castAnim = 0; else this.attackAnim = 0;
+    if (isCast) this.castAnim = 0; else { this.attackAnim = 0; this.trailColor = s.color; }
     this.lastCombatT = this.time;
     this.effects.addShake(s.shake ?? 0.12);
     this.audio.play(s.kind === 'heal' || s.kind === 'shield' ? 'heal' : s.kind === 'buff' ? 'shield' : 'cast');
@@ -2155,6 +2177,7 @@ export class Game {
     ra.attack = this.attackAnim; ra.cast = this.castAnim;
     ra.speed = this.heroRigSpd; ra.hit = this.heroHitAnim; ra.dodge = this.heroDodgeAnim; ra.jump = -1;
     this.rig.update(dt, time, ra);
+    this.updateBladeTrail();
     this.updateHeroLight();
     if (this.mountOn && this.mountVisual) {
       const mv = this.mountVisual; const mg = mv.group;
@@ -2288,6 +2311,11 @@ export class Game {
     const shoulder = showcase ? 0 : 0.42 * (1 - squeeze * 0.6);
     _v2.set(lookX + rightX * shoulder + sx * 0.4, lookY, lookZ + rightZ * shoulder + sy * 0.4);
     this.camera.lookAt(_v2);
+    // Camera shake is applied after the look-at so the sway is visible (scaled by the menu setting and the tier).
+    if (sh > 0.001) {
+      this.camera.position.x += sx * 0.6; this.camera.position.y += sy * 0.6; this.camera.position.z += sx * 0.4;
+      this.camera.rotation.z += (Math.random() - 0.5) * sh * 0.04;
+    }
     // Field of view: wide (60°) or the narrower cinematic 46°. When the camera is squeezed against a wall it widens a little so the full hero stays in frame.
     this.setFovTarget(showcase ? 38 : (this.fovMode === 'cinematic' ? 46 : 60) + squeeze * 12);
     this.renderer.setDepthOfField(showcase, Math.max(4, this.camDist), 0.00014);
@@ -2553,6 +2581,15 @@ export class Game {
       m.abilityCd[k] = ab.cd;
       m.castAnim = 0;
       this.effects.playSkill(ab.kind, ab.vfx, m.x, m.y, m.z, m.yaw, ab.range, ab.radius, ab.color, 0xffffff);
+      // Boss slam: double shockwave, dust and snow kicked up, heavy camera shake.
+      if ((m.kind === 'dungeonboss' || m.kind === 'worldboss') && (ab.kind === 'ring' || ab.kind === 'aoe')) {
+        const sr = Math.max(5.5, (ab.radius || 5) * 1.15);
+        this.effects.shockwave(m.x, m.y, m.z, ab.color, sr, 0.8, 0, 0.75, 0xffffff, true);
+        this.effects.shockwave(m.x, m.y, m.z, 0xffffff, sr * 0.58, 0.55, 0.08, 0.35, ab.color, false);
+        this.effects.dust(m.x, m.y, m.z, 0xb4a894, 14, Math.max(1.4, sr * 0.35));
+        this.effects.snowPuff(m.x, m.y, m.z, 8, Math.max(1.2, sr * 0.4));
+        this.effects.addShake(0.8);
+      }
       // Holiday boss: every big attack leaves the weak point open for a few seconds.
       if (m.special?.kind === 'holiday' && !((m.exposed ?? 0) > 0)) {
         const hb = m.special.def; m.exposed = WEAK_OPEN_SECONDS;
@@ -2714,8 +2751,9 @@ export class Game {
     }
     // Hit stop (brief freeze on heavy hits) and boss slow motion shorten the simulation step, not the frame rate.
     let sdt = dt;
+    const sm = this.slowMo.step(dt);
     if (this.hitStop > 0) { this.hitStop = Math.max(0, this.hitStop - dt); sdt = dt * 0.08; }
-    else if (this.slowMo > 0) { this.slowMo = Math.max(0, this.slowMo - dt); sdt = dt * 0.32; }
+    else if (sm < 1) sdt = dt * sm;
     this.lastDt = dt;
     // Queued spell impact beats (delayed visuals only; damage is already applied).
     for (let i = this.pendingFx.length - 1; i >= 0; i--) {
@@ -2787,6 +2825,22 @@ export class Game {
         if (f) this.effects.burst(this.pos.x + (Math.random() - 0.5) * 0.9, this.pos.y + 0.8 + Math.random() * 1.2, this.pos.z + (Math.random() - 0.5) * 0.9, f.colors.glow, 2, 0.35, 0.22, 0.9, 0.9, -0.4);
       }
     }
+    // Cheap ambient motes that always drift near the hero (one particle at a time, slower on low).
+    if (!this.paused) this.effects.ambient(this.pos.x, this.pos.y, this.pos.z, this.inCombat ? 0xffc98a : 0xd6e6ff, dt);
+  }
+
+  /** Samples the live weapon socket each frame during a blade swing and feeds the trail ribbon. */
+  private updateBladeTrail(): void {
+    const rig = this.rig;
+    const kind = rig.weaponKind;
+    const blade = kind === 'vow' || kind === 'twin' || kind === 'sunblade';
+    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0.1 && this.attackAnim <= 0.82;
+    if (!swinging) { this.effects.bladeSwing(false, 0); return; }
+    rig.weapon.updateWorldMatrix(true, false);
+    const span = bladeTrailSpan(kind);
+    this.trailV0.set(0.02, span.base, 0).applyMatrix4(rig.weapon.matrixWorld);
+    this.trailV1.set(0.02, span.tip, 0).applyMatrix4(rig.weapon.matrixWorld);
+    this.effects.bladeSwing(true, this.trailColor, this.trailV0.x, this.trailV0.y, this.trailV0.z, this.trailV1.x, this.trailV1.y, this.trailV1.z);
   }
 
   render(): void {
