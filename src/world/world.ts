@@ -16,6 +16,7 @@ import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
 import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, setWindowGlow, setBannerWind, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
+import { addNpcFigure, NpcRig } from '../entities/npcRig';
 import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
 
@@ -45,7 +46,7 @@ export function addTownFloor(g: THREE.Group, c: ContinentDef): void {
   plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.001; plazaInner.receiveShadow = true; g.add(plazaInner);
 }
 
-export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday'; x: number; y: number; z: number; townId: string; group: THREE.Group; }
+export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday'; x: number; y: number; z: number; townId: string; group: THREE.Group; rig?: NpcRig; }
 export interface PortalInfo { id: string; name: string; x: number; y: number; z: number; tier: number; def: DungeonDef; }
 export interface TownInfo { id: string; name: string; x: number; z: number; y: number; capital: boolean; }
 
@@ -1097,6 +1098,7 @@ export class World {
     if (this.waterMat) this.waterMat.uniforms.uUseRefl.value = 0;
     if (this.shaftMesh) this.shaftMesh.visible = false;
     this.applyTownDetail();
+    this.applyNpcDetail();
     this.sceneryKey = '';
     this.lastChunkKey = '';
     this.updateWeatherCount();
@@ -1488,7 +1490,7 @@ export class World {
         g.position.set(t.x, t.y, t.z);
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
-        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
+        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high', conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
       } else this.buildTown(t, c);
     }
     this.buildWindowShafts(c);
@@ -1533,6 +1535,8 @@ export class World {
         o.userData.lowCull = true;
         return;
       }
+      // NPC figure skinned meshes are never culled by the small-decor rule: the low tier already uses lighter geometry.
+      if (o.userData.npcFigure) return;
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh || !mesh.geometry) return;
       const geo = mesh.geometry as THREE.BufferGeometry;
@@ -1547,6 +1551,18 @@ export class World {
   private applyTownDetail(): void {
     const low = this.quality === 'low';
     this.townGroup.traverse((o) => { if (o.userData.lowCull) o.visible = !low; });
+  }
+
+  /** Swaps every NPC figure to the current tier's detail level (lighter geometry on low). */
+  private applyNpcDetail(): void {
+    const detail = this.quality === 'low' ? 'low' : 'high';
+    for (const n of this.npcs) {
+      if (!n.rig || !n.group || n.rig.detail === detail) continue;
+      n.rig.group.removeFromParent();
+      const rig = new NpcRig(n.type, n.name, detail);
+      n.group.add(rig.group);
+      n.rig = rig;
+    }
   }
 
   /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
@@ -1667,14 +1683,10 @@ export class World {
       const d = defs[i];
       const ng = new THREE.Group(); ng.position.set(d.x, 0.62, d.z); g.add(ng);
       ng.userData.decor = true;
-      const robe = markPlain(mat('npc_' + d.type, 0x3a4a5e, 0.8, 0.1));
-      cyl(ng, robe, 0.34, 0.46, 1.35, 0, 0.9, 0, 8);
-      sphere(ng, markPlain(mat('npc_skin', 0xe8b894, 0.6, 0)), 0.2, 0, 1.82, 0, 1, 1.08, 1);
-      cyl(ng, markPlain(mat('npc_trim', d.color, 0.5, 0.3, 0x000000, 0)), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
-      sphere(ng, markPlain(mat('npc_trim2', d.color, 0.4, 0.3, d.color, 0.4)), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
-      glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
       ng.rotation.y = Math.atan2(-d.x, -d.z);
-      this.npcs.push({ id: `${t.id}_${d.type}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng });
+      // Real human figure (skinned skeleton, role outfit, face, held prop) plus a small glow marker above the head.
+      const rig = addNpcFigure(ng, { type: d.type, name: d.name, color: d.color, detail: this.quality === 'low' ? 'low' : 'high' });
+      this.npcs.push({ id: `${t.id}_${d.type}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.62, z: t.z + d.z, townId: t.id, group: ng, rig });
     }
     // Owned guildhouse door.
     if (this.ownedTownId === t.id) {
@@ -2098,6 +2110,12 @@ export class World {
       const s = this.spin[i];
       s.obj.rotation.x += s.sx * dt; s.obj.rotation.y += s.sy * dt; s.obj.rotation.z += s.sz * dt;
       if (s.bob > 0) s.obj.position.y = s.baseY + Math.sin(time * 0.8 + i) * s.bob;
+    }
+    // Service NPCs: gentle idle and turn to face the hero when close; far figures skip the work.
+    for (let i = 0; i < this.npcs.length; i++) {
+      const n = this.npcs[i];
+      const rig = n.rig;
+      if (rig) rig.update(dt, time, px - n.x, pz - n.z, n.group.rotation.y);
     }
     this.updateTerrain(px, pz);
     this.rebuildScenery(px, pz);

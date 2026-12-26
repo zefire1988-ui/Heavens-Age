@@ -106,15 +106,17 @@ test('service NPC feet sit on the drawn floor in all nine citadels', () => {
       const feetWorld = root.position.y + n.group.position.y + NPC_MODEL_FEET_Y;
       assert.ok(Math.abs(feetWorld - s.height) < 1e-4, `${t.id} ${n.id}: feet at ${feetWorld.toFixed(3)} vs drawn floor ${s.height.toFixed(3)}`);
       assert.ok(Math.abs(n.y - s.height) < 1e-4, `${t.id} ${n.id}: reported y matches the drawn floor`);
-      // Measure the actual robe cylinder in world space: its lowest point is the feet.
-      let robe: THREE.Mesh | null = null;
-      n.group.traverse((o: any) => {
-        if (robe || !o.isMesh || !o.geometry) return;
-        if (o.geometry.type === 'CylinderGeometry' && Math.abs((o.geometry.parameters?.height ?? 0) - 1.35) < 1e-6) robe = o;
-      });
-      assert.ok(robe, `${t.id} ${n.id}: robe mesh found`);
-      const box = new THREE.Box3().setFromObject(robe!);
-      assert.ok(Math.abs(box.min.y - s.height) < 0.01, `${t.id} ${n.id}: robe bottom ${box.min.y.toFixed(3)} vs floor ${s.height.toFixed(3)}`);
+      // The human figure hangs its feet plane at local -NPC_MODEL_FEET_Y inside the NPC group, and every part of
+      // the body rests on or above that plane (bind pose; small props may sit 1 cm under in their rest pose).
+      const rig = n.rig;
+      assert.ok(rig, `${t.id} ${n.id}: human NPC rig missing`);
+      assert.ok(Math.abs(rig.group.position.y + NPC_MODEL_FEET_Y) < 1e-6, `${t.id} ${n.id}: feet plane is off the seating offset`);
+      let lowest = 1e9;
+      for (const m of rig.meshes as THREE.SkinnedMesh[]) {
+        m.geometry.computeBoundingBox();
+        lowest = Math.min(lowest, m.geometry.boundingBox!.min.y);
+      }
+      assert.ok(lowest >= -0.012 && lowest <= 0.02, `${t.id} ${n.id}: figure lowest point ${lowest.toFixed(3)} m vs feet plane`);
       void before;
     }
   }
