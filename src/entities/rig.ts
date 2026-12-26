@@ -14,6 +14,7 @@ import { FACE, FACE_UV, handUV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
 import { classLookFor, type ClassLook, type WeaponKind } from './classLook';
+import { poseBlendK, BLEND_OUT } from '../../shared/anim';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
 export const HERO_DETAILS: readonly HeroDetail[] = ['low', 'medium', 'high'];
@@ -1132,6 +1133,31 @@ const ATK_BL_RZ = [0, 0.24, 0.52, 0.4, 0.26, 0];
 const ATK_BL_FX = [0, 0.85, 2.2, 1.62, 1.05, 0];
 const ATK_BL_LA = [0, 0.22, -0.55, -0.4, -0.2, 0];
 const ATK_BL_LF = [0, -0.2, -0.55, -0.4, -0.15, 0];
+// Swing variants (see swingVariant in shared/anim.ts): 0 diagonal cut (tables above), 1 overhead cleave, 2 rising
+// backhand. Same key times as ATK_T, so the phase timestamps in shared/anim.ts hold for every variant.
+const SW1_BL_RX = [0, -1.9, -1.5, -1.05, -0.64, 0];
+const SW1_BL_RZ = [0, 0.1, 0.06, 0.05, 0.03, 0];
+const SW1_BL_FX = [0, 1.0, 1.72, 1.32, 0.86, 0];
+const SW1_BL_LA = [0, 0.3, -0.42, -0.34, -0.17, 0];
+const SW1_BL_LF = [0, -0.25, -0.5, -0.36, -0.14, 0];
+const SW1_YAW = [0, 0.2, -0.14, -0.2, -0.1, 0];
+const SW1_PITCH = [0, -0.13, 0.44, 0.32, 0.14, 0];
+const SW1_BZ = [0, -0.06, 0.165, 0.13, 0.06, 0];
+const SW1_STANCE = [0, 0.6, 1, 1, 0.85, 0];
+const SW2_BL_RX = [0, -0.95, -1.16, -0.82, -0.52, 0];
+const SW2_BL_RZ = [0, -0.06, -0.26, -0.15, -0.06, 0];
+const SW2_BL_FX = [0, 1.02, 2.02, 1.46, 0.9, 0];
+const SW2_BL_LA = [0, 0.16, -0.5, -0.36, -0.16, 0];
+const SW2_BL_LF = [0, -0.18, -0.5, -0.36, -0.12, 0];
+const SW2_YAW = [0, -0.34, 0.4, 0.3, 0.16, 0];
+const SW2_PITCH = [0, -0.08, 0.3, 0.22, 0.1, 0];
+const SW2_BZ = [0, -0.045, 0.14, 0.105, 0.05, 0];
+const SW2_STANCE = [0, 0.5, 1, 1, 0.85, 0];
+// Body weight envelopes of variant 0 (hips lead, chest twists, forward lunge that lands at contact).
+const SW0_YAW = [0, 0.42, -0.58, -0.66, -0.34, 0];
+const SW0_PITCH = [0, -0.1, 0.26, 0.2, 0.1, 0];
+const SW0_BZ = [0, -0.05, 0.15, 0.12, 0.055, 0];
+const SW0_STANCE = [0, 0.55, 1, 1, 0.85, 0];
 const CAST_T = [0, 0.25, 0.55, 0.72, 0.85, 1];
 const CAST_BL_RX = [0, -1.45, -1.7, -1.2, -1.0, 0];
 const CAST_BL_RZ = [0, 0.24, 0.3, 0.2, 0.15, 0];
@@ -1147,11 +1173,18 @@ const CAST_PITCH = [0, 0.06, 0.1, 0.17, 0.03, 0];
 const CAST_YAW = [0, 0.22, 0.3, -0.26, -0.16, 0];
 const CAST_STANCE = [0, 1, 1, 1, 0.85, 0];
 function smooth01(k: number): number { if (k <= 0) return 0; if (k >= 1) return 1; return k * k * (3 - 2 * k); }
-/** Smooth key-frame sample over a shared progress table (arrays are module constants, no allocation). */
-function key(ts: number[], vs: number[], p: number): number {
+/** Fast-in, slow-out ease for the strike segments (quick snap that decelerates into the contact key). */
+function easeOut3(k: number): number { if (k <= 0) return 0; if (k >= 1) return 1; const u = 1 - k; return 1 - u * u * u; }
+/** Smooth key-frame sample over a shared progress table (arrays are module constants, no allocation).
+ * fastFrom = key index where segments switch from smoothstep to the fast-in / slow-out strike ease (99 = never). */
+function key(ts: number[], vs: number[], p: number, fastFrom = 99): number {
   const n = ts.length;
   if (p <= ts[0]) return vs[0];
-  for (let i = 1; i < n; i++) if (p <= ts[i]) return vs[i - 1] + (vs[i] - vs[i - 1]) * smooth01((p - ts[i - 1]) / (ts[i] - ts[i - 1]));
+  for (let i = 1; i < n; i++) if (p <= ts[i]) {
+    const u = (p - ts[i - 1]) / (ts[i] - ts[i - 1]);
+    const e = i >= fastFrom ? easeOut3(u) : smooth01(u);
+    return vs[i - 1] + (vs[i] - vs[i - 1]) * e;
+  }
   return vs[n - 1];
 }
 const IDENTITY_MOUNT = new THREE.Quaternion();
@@ -1518,6 +1551,8 @@ export interface RigAnim {
   dodge?: number;
   /** 0..1 progress of the jump / fall / landing clip, -1 or omitted when inactive. Optional. */
   jump?: number;
+  /** Swing shape of the attack clip: 0 diagonal cut, 1 overhead cleave, 2 rising backhand. Omitted = 0. */
+  variant?: number;
 }
 export interface HeroStats { detail: HeroDetail; triangles: number; meshDraws: number; sprites: number; materials: string[] }
 export interface HeroSockets { handR: THREE.Group; handL: THREE.Group; back: THREE.Group }
@@ -1595,6 +1630,14 @@ export class HeroRig {
   private capeSX = 0.08; private capeSVX = 0; // cape lag spring
   private tabSX = 0.05; private tabSVX = 0; // tabard lag spring
   private hairSX = 0.03; private hairSVX = 0; // back hair lag spring
+  // Clip pose blender: applied offsets from the base pose (blended toward the clip targets) and weapon-arm lag springs.
+  private apRx = 0; private apRz = 0; private apFx = 0; private apLax = 0; private apLaz = 0; private apLfx = 0;
+  private apYaw = 0; private apPitch = 0; private apBz = 0; private apStance = 0; private apStep = 0; private apLift = 0;
+  // Release blend: snapshot of the pose a cancelled / finished clip leaves behind, eased back over BLEND_OUT.
+  private wasClipOn = false; private relT = 1; private fromRx = 0; private fromRz = 0; private fromFx = 0;
+  private fromLax = 0; private fromLaz = 0; private fromLfx = 0; private fromYaw = 0; private fromPitch = 0; private fromBz = 0; private fromStance = 0;
+  private fromStep = 0; private fromLift = 0;
+  private armLagP = 0; private armLagV = 0; private armLagP2 = 0; private armLagV2 = 0;
 
   constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean } = {}) {
     this.lineId = lineId;
@@ -2837,79 +2880,138 @@ export class HeroRig {
     lfx += -(wW * 0.2 + wR * 0.62) * Math.max(0, -swingPhase) + Math.sin(time * 1.5 + 0.5) * 0.02 * idleW;
     rx += Math.sin(time * 0.65 + 1.1) * 0.02 * idleW;
 
+    // ---- active clip (attack or cast): raw offsets from the base pose, blended by the pose blender below.
+    // Overlap: the hips lead (body envelopes sample a touch early), the chest sits between and the weapon arm arrives
+    // last (arm keys sample a touch late). The lead weights are 0 at both ends of the clip, so every table still
+    // starts and ends exactly on the idle pose.
+    let tRx = 0, tRz = 0, tFx = 0, tLax = 0, tLaz = 0, tLfx = 0;
+    let tYaw = 0, tPitch = 0, tBz = 0, tStance = 0, tStep = 0, tLift = 0;
+    let clipOn = false;
     if (anim.attack >= 0) {
+      clipOn = true;
       const p = anim.attack;
+      const variant = anim.variant !== undefined ? ((anim.variant % 3) + 3) % 3 : 0;
+      // Forward step of the front foot: lifts in the windup and plants before contact.
+      if (p < 0.26) {
+        const u = (p - 0.06) / 0.2;
+        if (u > 0) { tStep = smooth01(u); tLift = Math.sin(Math.PI * (u > 1 ? 1 : u)) * 0.075; }
+      } else { tStep = 1; }
+      const lead = smooth01(p / 0.12) * (1 - smooth01((p - 0.86) / 0.14));
+      const pb = p + 0.028 * lead;   // hips
+      const pc = p - 0.012 * lead;   // chest twist
+      const pa = p - 0.038 * lead;   // weapon arm (shoulder, elbow, wrist)
       if (bladeMelee) {
-        // Greatsword / blade: wind-up lifts the blade, a fast snap swings it through the target, follow-through ends
-        // in a small settle; the hips and shoulders lead and the body steps into the blow.
-        rx += key(ATK_T, ATK_BL_RX, p);
-        rz += key(ATK_T, ATK_BL_RZ, p);
-        fx += key(ATK_T, ATK_BL_FX, p);
-        lax += key(ATK_T, ATK_BL_LA, p);
-        lfx += key(ATK_T, ATK_BL_LF, p);
-        if (p < 0.26) {
-          const e = smooth01(p / 0.26);
-          clipYaw += 0.42 * e; clipPitch -= 0.10 * e; bodyZ -= 0.035 * e; stance = 0.55 * e;
-        } else if (p < 0.46) {
-          const e = smooth01((p - 0.26) / 0.20);
-          clipYaw += 0.42 - 1.0 * e; clipPitch += -0.10 + 0.36 * e; bodyZ += -0.035 + 0.145 * e; stance = 0.55 + 0.45 * e;
-        } else if (p < 0.66) {
-          const e = smooth01((p - 0.46) / 0.20);
-          clipYaw += -0.58 - 0.08 * e; clipPitch += 0.26 - 0.06 * e; bodyZ += 0.11 - 0.02 * e; stance = 1;
-        } else if (p < 0.80) {
-          const e = smooth01((p - 0.66) / 0.14);
-          clipYaw += -0.66 + 0.32 * e; clipPitch += 0.20 - 0.10 * e; bodyZ += 0.09 - 0.04 * e; stance = 1 - 0.15 * e;
+        // Greatsword / blade: windup lifts the blade, a fast-in / slow-out snap swings it through the target,
+        // follow-through overshoots in the keys and settles. Variant 0 diagonal cut, 1 overhead cleave, 2 rising
+        // backhand.
+        if (variant === 1) {
+          tRx = key(ATK_T, SW1_BL_RX, pa, 2); tRz = key(ATK_T, SW1_BL_RZ, pa, 2); tFx = key(ATK_T, SW1_BL_FX, pa, 2);
+          tLax = key(ATK_T, SW1_BL_LA, pa, 2); tLfx = key(ATK_T, SW1_BL_LF, pa, 2);
+          tYaw = key(ATK_T, SW1_YAW, pc, 2); tPitch = key(ATK_T, SW1_PITCH, pb, 2); tBz = key(ATK_T, SW1_BZ, pb, 2);
+          tStance = key(ATK_T, SW1_STANCE, pb);
+        } else if (variant === 2) {
+          tRx = key(ATK_T, SW2_BL_RX, pa, 2); tRz = key(ATK_T, SW2_BL_RZ, pa, 2); tFx = key(ATK_T, SW2_BL_FX, pa, 2);
+          tLax = key(ATK_T, SW2_BL_LA, pa, 2); tLfx = key(ATK_T, SW2_BL_LF, pa, 2);
+          tYaw = key(ATK_T, SW2_YAW, pc, 2); tPitch = key(ATK_T, SW2_PITCH, pb, 2); tBz = key(ATK_T, SW2_BZ, pb, 2);
+          tStance = key(ATK_T, SW2_STANCE, pb);
         } else {
-          const q = 1 - smooth01((p - 0.80) / 0.20);
-          clipYaw += -0.34 * q; clipPitch += 0.10 * q; bodyZ += 0.05 * q; stance = 0.85 * q;
+          tRx = key(ATK_T, ATK_BL_RX, pa, 2); tRz = key(ATK_T, ATK_BL_RZ, pa, 2); tFx = key(ATK_T, ATK_BL_FX, pa, 2);
+          tLax = key(ATK_T, ATK_BL_LA, pa, 2); tLfx = key(ATK_T, ATK_BL_LF, pa, 2);
+          tYaw = key(ATK_T, SW0_YAW, pc, 2); tPitch = key(ATK_T, SW0_PITCH, pb, 2); tBz = key(ATK_T, SW0_BZ, pb, 2);
+          tStance = key(ATK_T, SW0_STANCE, pb);
         }
       } else if (!this.ranged) {
-        // Melee chop: the arm lifts back and overhead, then swings down to the guard in front. Chained envelopes all
-        // return to zero at the end of the clip.
-        const e1 = smooth01(p / 0.28), e2 = smooth01((p - 0.28) / 0.24), e3 = smooth01((p - 0.52) / 0.2), e4 = smooth01((p - 0.72) / 0.28);
+        // Melee chop: the arm lifts back and overhead, then swings down to the guard in front. Variant 1 is a flatter
+        // diagonal sweep, variant 2 rises across the other way. Chained envelopes all return to zero at the end.
+        const lift = variant === 1 ? 0.82 : 1, yawK = variant === 2 ? -0.85 : 1;
+        const e1 = smooth01(pa / 0.28), e2 = easeOut3((pa - 0.28) / 0.24), e3 = smooth01((pa - 0.52) / 0.2), e4 = smooth01((pa - 0.72) / 0.28);
         const gx = -0.2 - rest.ax, gf = -0.82 - rest.fx;
-        rz += 0.22 * e1 - 0.22 * e2;
-        rx += -2.15 * e1 + (gx + 2.15) * e2 + (-0.1 * gx) * e3 + (-0.9 * gx) * e4;
-        fx += (-1.0 - rest.fx) * e1 + (gf + 1.0 + rest.fx) * e2 + (-0.1 * gf) * e3 + (-0.9 * gf) * e4;
-        lax += -0.35 * e1 + 0.15 * e2;
-        clipYaw += 0.30 * e1 - 0.75 * e2 - 0.10 * e3 + 0.55 * e4;
-        clipPitch += -0.08 * e1 + 0.34 * e2 + 0.02 * e3 - 0.28 * e4;
-        bodyZ += -0.03 * e1 + 0.13 * e2 - 0.02 * e3 - 0.08 * e4;
-        stance = Math.min(1, 0.6 * e1 + 0.4 * e2) * (1 - e4);
+        tRz = 0.22 * e1 - 0.22 * e2;
+        tRx = (-2.15 * e1 + (gx + 2.15) * e2 + (-0.1 * gx) * e3 + (-0.9 * gx) * e4) * lift;
+        tFx = (-1.0 - rest.fx) * e1 + (gf + 1.0 + rest.fx) * e2 + (-0.1 * gf) * e3 + (-0.9 * gf) * e4;
+        tLax = -0.35 * e1 + 0.15 * e2;
+        tYaw = (0.30 * e1 - 0.75 * e2 - 0.10 * e3 + 0.55 * e4) * yawK;
+        tPitch = key(ATK_T, SW0_PITCH, pb, 2);
+        tBz = key(ATK_T, SW0_BZ, pb, 2);
+        tStance = Math.min(1, 0.6 * e1 + 0.4 * e2) * (1 - e4);
       } else {
         // Ranged attack: the weapon arm lifts and snaps forward; the body twists through the shot.
-        const e1 = smooth01(p / 0.22), e4 = smooth01((p - 0.76) / 0.24);
+        const e1 = smooth01(pa / 0.22), e4 = smooth01((p - 0.76) / 0.24);
         const env = e1 * (1 - e4);
         const sp = Math.sin(Math.PI * p);
-        rx = rest.ax + (-1.15 - rest.ax + 0.3 * sp) * env;
-        rz = rest.az + (-0.1 - rest.az) * env;
-        fx = rest.fx - 0.35 * sp * env;
-        lax = 0.02 - 0.45 * env; lfx = -0.16 - 0.5 * sp * env;
-        const a2 = smooth01((p - 0.22) / 0.22), a3 = smooth01((p - 0.6) / 0.2), a4 = smooth01((p - 0.8) / 0.2);
-        clipYaw += 0.18 * e1 - 0.5 * a2 - 0.05 * a3 + 0.37 * a4;
-        clipPitch += -0.06 * e1 + 0.22 * a2 - 0.02 * a3 - 0.14 * a4;
-        bodyZ += -0.02 * e1 + 0.075 * a2 + 0.005 * a3 - 0.06 * a4;
-        stance = Math.min(1, 0.5 * e1 + 0.5 * a2) * (1 - a4);
+        tRx = (-1.15 - rest.ax + 0.3 * sp) * env;
+        tRz = (-0.1 - rest.az) * env;
+        tFx = -0.35 * sp * env;
+        tLax = -0.45 * env; tLfx = -0.5 * sp * env;
+        const a2 = smooth01((pa - 0.22) / 0.22), a3 = smooth01((p - 0.6) / 0.2), a4 = smooth01((p - 0.8) / 0.2);
+        tYaw = 0.18 * e1 - 0.5 * a2 - 0.05 * a3 + 0.37 * a4;
+        tPitch = -0.06 * e1 + 0.22 * a2 - 0.02 * a3 - 0.14 * a4;
+        tBz = -0.02 * e1 + 0.075 * a2 + 0.005 * a3 - 0.06 * a4;
+        tStance = Math.min(1, 0.5 * e1 + 0.5 * a2) * (1 - a4);
       }
     } else if (anim.cast >= 0) {
+      clipOn = true;
       const p = anim.cast;
+      const lead = smooth01(p / 0.12) * (1 - smooth01((p - 0.86) / 0.14));
+      const pb = p + 0.022 * lead, pa = p - 0.03 * lead;
+      const pc = p - 0.012 * lead;
       if (bladeMelee) {
-        rx += key(CAST_T, CAST_BL_RX, p);
-        rz += key(CAST_T, CAST_BL_RZ, p);
-        fx += key(CAST_T, CAST_BL_FX, p);
+        tRx = key(CAST_T, CAST_BL_RX, pa); tRz = key(CAST_T, CAST_BL_RZ, pa); tFx = key(CAST_T, CAST_BL_FX, pa);
       } else {
-        rx += key(CAST_T, CAST_R_RX, p);
-        rz += key(CAST_T, CAST_R_RZ, p);
-        fx += key(CAST_T, CAST_R_FX, p);
+        tRx = key(CAST_T, CAST_R_RX, pa); tRz = key(CAST_T, CAST_R_RZ, pa); tFx = key(CAST_T, CAST_R_FX, pa);
       }
-      lax += key(CAST_T, CAST_LA, p);
-      laz += key(CAST_T, CAST_LZ, p);
-      lfx += key(CAST_T, CAST_LF, p);
-      clipYaw += key(CAST_T, CAST_YAW, p);
-      clipPitch += key(CAST_T, CAST_PITCH, p);
-      bodyZ += key(CAST_T, CAST_BZ, p);
-      stance = key(CAST_T, CAST_STANCE, p);
+      tLax = key(CAST_T, CAST_LA, pa); tLaz = key(CAST_T, CAST_LZ, pa); tLfx = key(CAST_T, CAST_LF, pa);
+      tYaw = key(CAST_T, CAST_YAW, pc); tPitch = key(CAST_T, CAST_PITCH, pb); tBz = key(CAST_T, CAST_BZ, pb);
+      tStance = key(CAST_T, CAST_STANCE, pb);
     }
+
+    // Pose blend: ease the applied clip offsets toward the targets. A new swing (or a chained one) arrives with a
+    // fast ease-in; when the clip ends, is cancelled or a dodge takes over, the pose it leaves behind is eased back
+    // to idle / locomotion over BLEND_OUT (smoothstep, so the return never cuts or snaps to the bind pose).
+    // Frame-rate independent, scalars only.
+    const kb = poseBlendK(sdt, clipOn);
+    if (clipOn) {
+      this.apRx += (tRx - this.apRx) * kb; this.apRz += (tRz - this.apRz) * kb; this.apFx += (tFx - this.apFx) * kb;
+      this.apLax += (tLax - this.apLax) * kb; this.apLaz += (tLaz - this.apLaz) * kb; this.apLfx += (tLfx - this.apLfx) * kb;
+      this.apYaw += (tYaw - this.apYaw) * kb; this.apPitch += (tPitch - this.apPitch) * kb; this.apBz += (tBz - this.apBz) * kb;
+      this.apStance += (tStance - this.apStance) * kb; this.apStep += (tStep - this.apStep) * kb; this.apLift += (tLift - this.apLift) * kb;
+      this.relT = 1; this.wasClipOn = true;
+    } else {
+      if (this.wasClipOn) {
+        // The clip just ended or was cancelled: remember the pose it leaves behind.
+        this.fromRx = this.apRx; this.fromRz = this.apRz; this.fromFx = this.apFx;
+        this.fromLax = this.apLax; this.fromLaz = this.apLaz; this.fromLfx = this.apLfx;
+        this.fromYaw = this.apYaw; this.fromPitch = this.apPitch; this.fromBz = this.apBz; this.fromStance = this.apStance;
+        this.fromStep = this.apStep; this.fromLift = this.apLift;
+        this.wasClipOn = false; this.relT = 0;
+      }
+      if (this.relT < 1) {
+        this.relT = sdt > 0 ? Math.min(1, this.relT + sdt / BLEND_OUT) : 1;
+        const e = 1 - smooth01(this.relT);
+        this.apRx = tRx + (this.fromRx - tRx) * e; this.apRz = tRz + (this.fromRz - tRz) * e; this.apFx = tFx + (this.fromFx - tFx) * e;
+        this.apLax = tLax + (this.fromLax - tLax) * e; this.apLaz = tLaz + (this.fromLaz - tLaz) * e; this.apLfx = tLfx + (this.fromLfx - tLfx) * e;
+        this.apYaw = tYaw + (this.fromYaw - tYaw) * e; this.apPitch = tPitch + (this.fromPitch - tPitch) * e; this.apBz = tBz + (this.fromBz - tBz) * e;
+        this.apStance = tStance + (this.fromStance - tStance) * e;
+        this.apStep = tStep + (this.fromStep - tStep) * e; this.apLift = tLift + (this.fromLift - tLift) * e;
+      } else {
+        this.apRx += (tRx - this.apRx) * kb; this.apRz += (tRz - this.apRz) * kb; this.apFx += (tFx - this.apFx) * kb;
+        this.apLax += (tLax - this.apLax) * kb; this.apLaz += (tLaz - this.apLaz) * kb; this.apLfx += (tLfx - this.apLfx) * kb;
+        this.apYaw += (tYaw - this.apYaw) * kb; this.apPitch += (tPitch - this.apPitch) * kb; this.apBz += (tBz - this.apBz) * kb;
+        this.apStance += (tStance - this.apStance) * kb; this.apStep += (tStep - this.apStep) * kb; this.apLift += (tLift - this.apLift) * kb;
+      }
+    }
+    // Weapon arm / wrist lag: two small under-damped springs follow the arm target, so the wrist and blade trail the
+    // shoulder through the strike, overshoot a few degrees and settle. Clamped inside the arm's joint limits.
+    this.armLagV += ((this.apRx - this.armLagP) * 420 - this.armLagV * 26) * sdt;
+    this.armLagP += this.armLagV * sdt;
+    this.armLagV2 += ((this.apRz - this.armLagP2) * 380 - this.armLagV2 * 24) * sdt;
+    this.armLagP2 += this.armLagV2 * sdt;
+    let lagX = (this.armLagP - this.apRx) * 0.42, lagZ = (this.armLagP2 - this.apRz) * 0.42;
+    if (lagX > 0.3) lagX = 0.3; else if (lagX < -0.3) lagX = -0.3;
+    if (lagZ > 0.2) lagZ = 0.2; else if (lagZ < -0.2) lagZ = -0.2;
+    rx += this.apRx + lagX; rz += this.apRz + lagZ; fx += this.apFx;
+    lax += this.apLax; laz += this.apLaz; lfx += this.apLfx;
+    clipYaw += this.apYaw; clipPitch += this.apPitch; bodyZ += this.apBz; stance += this.apStance;
 
     // Hit reaction: a short flinch back and recover (adds on top of idle or gait; zero at both ends).
     if (anim.hit !== undefined && anim.hit >= 0) {
@@ -2965,17 +3067,22 @@ export class HeroRig {
     this.body.position.z = totalZ;
     this.body.rotation.z = 0;
     this.body.rotation.x = dodgeTheta;
+    // Weight: a melee swing starts a real forward step in the windup. The front (left) foot lifts and plants ahead
+    // before contact while the body rolls from the back foot onto it; both feet keep their floor spots and turn with
+    // the hips through the twist (the back foot turns less). Step and lift come from the pose blender, so a cancel
+    // eases the foot back too.
     if (stance > 0.001 && !dodgeRoll && !jumping) {
-      const fz = 0.1, ty = 0.04;
-      this.solveLeg(0, fz - totalZ, ty);
+      const fzL = 0.1 + 0.26 * this.apStep, fzR = -0.1, ty = 0.04, stepLift = this.apLift;
+      this.solveLeg(0, fzL - totalZ, ty + stepLift);
       const aL = this.ikA, bL = this.ikB;
-      this.solveLeg(0, -fz - totalZ, ty);
+      this.solveLeg(0, fzR - totalZ, ty);
       const aR = this.ikA, bR = this.ikB;
       legLX += (aL - legLX) * stance; shinLX += (bL - shinLX) * stance;
       legRX += (aR - legRX) * stance; shinRX += (bR - shinRX) * stance;
       const zk = 1 - stance;
       legLZ *= zk; legRZ *= zk; shinLZ *= zk; shinRZ *= zk;
     }
+    this.legL.rotation.y = this.apYaw * 0.5; this.legR.rotation.y = this.apYaw * 0.3;
     this.legL.rotation.x = legLX; this.legR.rotation.x = legRX;
     this.shinL.rotation.x = shinLX; this.shinR.rotation.x = shinRX;
     this.legL.rotation.z = legLZ; this.legR.rotation.z = legRZ;
@@ -3005,11 +3112,11 @@ export class HeroRig {
 
     // ---- secondary motion: cape, tabard and hair trail the body through critically damped springs (cheap scalars)
     const airK = jumpAir / 0.95;
-    const capeTX = 0.08 + wW * 0.1 + wR * 0.3 + 0.22 * airK - bodyZ * 0.6 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
+    const capeTX = 0.08 + wW * 0.1 + wR * 0.3 + 0.22 * airK - bodyZ * 0.6 - this.apYaw * 0.16 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
     this.capeSVX += ((capeTX - this.capeSX) * 70 - this.capeSVX * 11) * sdt;
     this.capeSX += this.capeSVX * sdt;
     this.cape.rotation.x = this.capeSX;
-    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wW * Math.sin(this.gPhase - 0.8) * 0.03;
+    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wW * Math.sin(this.gPhase - 0.8) * 0.03 + this.apYaw * 0.14;
     // Cape cloth wave over the baked folds. Normals are rebuilt in place with finite differences on the grid so
     // nothing is allocated and only the cape vertex count is touched (no computeVertexNormals temporaries).
     if (this.capeMesh && this.capeBase) {
@@ -3046,17 +3153,17 @@ export class HeroRig {
       pos.needsUpdate = true;
       nrm.needsUpdate = true;
     }
-    const tabTX = 0.05 + wW * 0.08 + wR * 0.22 - bodyZ * 0.5;
+    const tabTX = 0.05 + wW * 0.08 + wR * 0.22 - bodyZ * 0.5 - this.apYaw * 0.1;
     this.tabSVX += ((tabTX - this.tabSX) * 85 - this.tabSVX * 12) * sdt;
     this.tabSX += this.tabSVX * sdt;
     this.tabard.rotation.x = this.tabSX;
-    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + wR * Math.sin(this.gPhase - 1.0) * 0.05;
+    this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + wR * Math.sin(this.gPhase - 1.0) * 0.05 + this.apYaw * 0.09;
     const wind = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 2.7 + 0.6) * 0.012;
-    const hairTX = wind + wW * 0.03 + wR * 0.09 + 0.15 * airK - bodyZ * 0.4;
+    const hairTX = wind + wW * 0.03 + wR * 0.09 + 0.15 * airK - bodyZ * 0.4 - this.apYaw * 0.1;
     this.hairSVX += ((hairTX - this.hairSX) * 110 - this.hairSVX * 13) * sdt;
     this.hairSX += this.hairSVX * sdt;
     this.hairBack.rotation.x = this.hairSX;
-    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + wR * Math.sin(this.gPhase - 1.2) * 0.035 + this.torso.rotation.z * 0.5;
+    this.hairBack.rotation.z = Math.sin(time * 0.9) * 0.02 + wR * Math.sin(this.gPhase - 1.2) * 0.035 + this.torso.rotation.z * 0.5 + this.apYaw * 0.24;
     this.hairFront.rotation.z = Math.sin(time * 0.8) * 0.008;
     this.hairFront.rotation.x = this.hairSX * 0.35;
 
