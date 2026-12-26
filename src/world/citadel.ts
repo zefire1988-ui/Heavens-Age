@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import type { TownDef } from '../../shared/types';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
+import { addNpcFigure } from '../entities/npcRig';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
 import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
@@ -127,6 +128,8 @@ export interface CitadelCtx {
   lamps?: THREE.Sprite[];
   /** Real world conifer (needle texture, snow cap when cold) for the festival tree; the world passes makeTownConifer. */
   conifer?: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => void;
+  /** NPC figure detail: 'low' on the low graphics tier, 'high' otherwise. */
+  npcDetail?: 'low' | 'high';
 }
 
 /** Canvas-text sprite used for the owning guild's name above the citadel banner. */
@@ -572,12 +575,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   for (let i = 0; i < defs.length; i++) {
     const d = defs[i];
     const ng = new THREE.Group(); ng.position.set(d.x, 0.9, d.z); g.add(ng);
-    H.cyl(ng, H.mat('npc_robe_' + d.type, 0x3a4a5e, 0.8, 0.1), 0.34, 0.46, 1.35, 0, 0.9, 0, 8);
-    H.sphere(ng, H.mat('npc_skin', 0xe8b894, 0.6, 0), 0.2, 0, 1.82, 0, 1, 1.08, 1);
-    H.cyl(ng, H.mat('npc_trim_' + d.color, d.color, 0.5, 0.3, 0x000000, 0), 0.2, 0.5, 0.18, 0, 2.05, 0, 10);
-    H.sphere(ng, H.mat('npc_gem_' + d.color, d.color, 0.4, 0.3, d.color, 0.4), 0.09, 0, 2.25, 0, 1, 1.3, 1, false);
     ng.userData.decor = true;
-    H.glowSprite(ng, d.color, 2.2, 0, 2.5, 0, 0.55);
+    // Real human figure (skinned skeleton, role outfit, face, held prop) plus a small glow marker above the head.
+    const rig = addNpcFigure(ng, { type: d.type, name: d.name, color: d.color, detail: ctx.npcDetail });
     // Small prop per role so each service is readable at a glance.
     if (d.type === 'mailbox') { H.box(ng, M.timber, 0.16, 1.5, 0.16, 0.9, 0.75, 0.2); H.box(ng, M.iron, 0.8, 0.62, 0.6, 0.9, 1.72, 0.24); H.box(ng, trimM, 0.9, 0.1, 0.7, 0.9, 2.06, 0.24, 0, 0, 0, false); }
     else if (d.type === 'equipment') {
@@ -612,7 +612,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     }
     else if (d.type === 'holiday') { H.cyl(ng, M.timber, 0.06, 0.09, 2.5, -0.9, 1.25, 0.1, 8); H.box(ng, bannerM, 0.9, 0.62, 0.06, -0.47, 2.12, 0.1, 0, 0, 0, false); }
     ng.rotation.y = Math.atan2(-d.x, -d.z);
-    ctx.npcs.push({ id: `${t.id}_${d.type}_${i}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.9, z: t.z + d.z, townId: t.id, group: ng });
+    ctx.npcs.push({ id: `${t.id}_${d.type}_${i}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.9, z: t.z + d.z, townId: t.id, group: ng, rig });
   }
 
   // Owning guild: banner and name shown on the citadel (title only; the guild gets no other city control).
