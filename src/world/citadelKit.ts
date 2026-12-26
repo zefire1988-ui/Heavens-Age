@@ -241,13 +241,18 @@ export function towerSquare(H: MonHelpers, M: KitMats, parent: THREE.Object3D, c
 }
 
 // ---------------- Curtain wall ring ----------------
-export function curtainRing(H: MonHelpers, M: KitMats, parent: THREE.Object3D, o: { R: number; segs: number; gapHalf: number; h: number; t?: number; baseH?: number; merlonH?: number; slits?: boolean; buttress?: boolean; wallMat?: THREE.Material; stoneMat?: THREE.Material }): void {
+export function curtainRing(H: MonHelpers, M: KitMats, parent: THREE.Object3D, o: { R: number; segs: number; gapHalf: number; h: number; gaps?: number[]; t?: number; baseH?: number; merlonH?: number; slits?: boolean; buttress?: boolean; wallMat?: THREE.Material; stoneMat?: THREE.Material }): void {
   const t = o.t ?? 2.4, baseH = o.baseH ?? 1.5, R = o.R, step = Math.PI * 2 / o.segs;
   const wall = o.wallMat ?? M.wall, stone = o.stoneMat ?? M.stone;
+  const gaps = o.gaps ?? [Math.PI / 2];
   for (let i = 0; i < o.segs; i++) {
     const a = (i + 0.5) * step;
-    let da = Math.abs(a - Math.PI / 2); if (da > Math.PI) da = Math.PI * 2 - da;
-    if (da < o.gapHalf) continue;
+    let skip = false;
+    for (let g = 0; g < gaps.length; g++) {
+      let da = Math.abs(a - gaps[g]); if (da > Math.PI) da = Math.PI * 2 - da;
+      if (da < o.gapHalf) { skip = true; break; }
+    }
+    if (skip) continue;
     const cx = Math.cos(a) * R, cz = Math.sin(a) * R, ang = Math.PI / 2 - a;
     const ox = Math.cos(a), oz = Math.sin(a), tx = -Math.sin(a), tz = Math.cos(a);
     const chord = 2 * R * Math.sin(step / 2) + 0.4, half = chord / 2 - 0.35;

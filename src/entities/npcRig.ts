@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { getProcTextures, FACE, FACE_UV } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import { glowSpriteMat } from '../core/materials';
-import { headSculpt } from './rig';
+import { headSculpt, heroHeadTopHeight, HeroRig } from './rig';
 
 export type NpcDetail = 'low' | 'high';
 export type NpcRole = 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday';
@@ -278,7 +278,23 @@ class Fig {
   }
 }
 
-interface FigGeos { cloth?: THREE.BufferGeometry; metal?: THREE.BufferGeometry; skin?: THREE.BufferGeometry; hair?: THREE.BufferGeometry; face?: THREE.BufferGeometry; tris: number; }
+interface FigGeos { cloth?: THREE.BufferGeometry; metal?: THREE.BufferGeometry; skin?: THREE.BufferGeometry; hair?: THREE.BufferGeometry; face?: THREE.BufferGeometry; tris: number; headTop: number; }
+
+let heroHeightCache: number | null = null;
+
+/**
+ * Feet-to-top-of-head height of the built hero rig in metres, measured once from the sculpted skull mesh of a real
+ * HeroRig (root scale applied, hair, hats and weapon excluded). Every service NPC is scaled to this height.
+ */
+export function heroFeetToHeadHeight(): number {
+  if (heroHeightCache === null) {
+    const hero = new HeroRig('mercenary', 0, null, { detail: 'high' });
+    const h = heroHeadTopHeight(hero);
+    if (!(h > 0.5 && h < 6)) throw new Error(`Hero head height measurement failed: ${h}`);
+    heroHeightCache = h;
+  }
+  return heroHeightCache;
+}
 
 const geoCache = new Map<string, FigGeos>();
 
@@ -749,7 +765,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   }
 
   // ============================================================ MERGE PER MATERIAL
-  const out: FigGeos = { tris: 0 };
+  const out: FigGeos = { tris: 0, headTop: 0 };
   const mats = getNpcMats();
   void mats;
   for (const bin of ['cloth', 'metal', 'skin', 'hair'] as const) {
@@ -766,6 +782,9 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   if (F.face) {
     const fg = prepPart(F.face, BONE_IDX.head, null);
     fg.computeBoundingSphere();
+    fg.computeBoundingBox();
+    // Feet-to-top-of-head height of this figure in model space (soles at y = 0).
+    out.headTop = fg.boundingBox ? fg.boundingBox.max.y : 0;
     out.face = fg;
     out.tris += (fg.attributes.position.count / 3) | 0;
   }
@@ -785,6 +804,10 @@ export class NpcRig {
   detail: NpcDetail;
   /** Current relative turn toward the player (radians). */
   turn = 0;
+  /** Uniform figure scale: makes this role's feet-to-top-of-head height match the built hero rig. */
+  readonly scale: number;
+  /** Feet-to-top-of-head height of this figure in metres (scale applied, before the group seating offset). */
+  readonly headHeight: number;
   private baseRot: Record<string, [number, number, number]> = {};
   private basePos: Record<string, [number, number, number]> = {};
   private phase: number;
@@ -840,9 +863,12 @@ export class NpcRig {
     // Apply the role's base pose (arms holding props, relaxed hang).
     for (const n of BONE_NAMES) { const r = this.baseRot[n]; bones[n].rotation.set(r[0], r[1], r[2]); }
     this.phase = (hashStr(name) % 1000) / 1000 * Math.PI * 2;
-    // Figure scale: height per role around hero scale.
-    const s = this.look.height;
-    this.group.scale.set(s * (this.look.gender === 'f' ? 0.99 : 1.01), s, s * (this.look.gender === 'f' ? 0.99 : 1.01));
+    // Figure scale: one uniform scale so the top of the head sits at the hero's head height. Body build,
+    // proportions, outfit, face, hair and props come from the look and are not changed.
+    const ownHeadTop = geos.headTop > 0.5 ? geos.headTop : 1.8;
+    this.scale = heroFeetToHeadHeight() / ownHeadTop;
+    this.headHeight = ownHeadTop * this.scale;
+    this.group.scale.setScalar(this.scale);
     this.group.position.y = -NPC_FEET_OFFSET;
     this.stats = { draws: this.meshes.length, triangles: geos.tris, materials: new Set(this.meshes.map((m) => (m.material as THREE.Material).uuid)).size + 1, bones: BONE_NAMES.length };
     skeletonRoot.updateMatrixWorld(true);
@@ -900,15 +926,15 @@ export class NpcRig {
   }
 }
 
-/** Small glow marker above the NPC's head (same size as before, never bigger). */
-export const NPC_MARKER_Y = -NPC_FEET_OFFSET + 1.9 + 0.42;
+/** Height of the glow marker above the NPC group origin: a little above the hero-height head (same glow size). */
+export function npcMarkerY(): number { return -NPC_FEET_OFFSET + heroFeetToHeadHeight() + 0.42; }
 
 /** Builds the NPC figure plus its glow marker and adds both to the NPC group (group origin stays at the old height). */
 export function addNpcFigure(ng: THREE.Group, opts: { type: string; name: string; color: number; detail?: NpcDetail }): NpcRig {
   const rig = new NpcRig(opts.type, opts.name, opts.detail ?? 'high');
   ng.add(rig.group);
   const sp = new THREE.Sprite(glowSpriteMat(opts.color, 0.55));
-  sp.position.set(0, NPC_MARKER_Y, 0);
+  sp.position.set(0, npcMarkerY(), 0);
   sp.scale.set(2.2, 2.2, 1);
   sp.userData.npcMarker = true;
   ng.add(sp);

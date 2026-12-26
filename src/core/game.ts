@@ -29,7 +29,7 @@ import { clamp, lerp, makeUid } from '../../shared/rng';
 import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInventory, hasCelestialGear, weaponPlus, addToBag, countCarried, findInstance } from '../systems/inventory';
 import { addXp as addXpPure, chooseJob as chooseJobPure, advanceJob as advanceJobPure, performRebirth as performRebirthPure, restatAttributes, allocateAttr, canRestatNow, canRebirth, jobGate, levelOf, rebirthBonusPercent } from '../systems/progression';
 import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
-import { inTownSpawnExclusion } from './spawnRules';
+import { inTownSafeZone, inTownSpawnExclusion, monsterMayStep, openWorldEngageAllowed } from './spawnRules';
 import { getTextures } from './textures';
 import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
@@ -893,6 +893,32 @@ export class Game {
   }
   private clearDrops(): void { for (const d of this.openDrops) d.group.removeFromParent(); this.openDrops.length = 0; }
 
+  /**
+   * Removes normal open-world monsters from the 150 m clear area around every town. Runs when the world loads and
+   * when the hero travels (teleport, continent switch), so a level 1 hero never meets a mob at a gate. World bosses
+   * and dungeon bosses are left untouched.
+   */
+  private clearTownExcludedMobs(): void {
+    for (let i = this.openMobs.length - 1; i >= 0; i--) {
+      const m = this.openMobs[i];
+      if (m.kind !== 'monster') continue;
+      if (!inTownSpawnExclusion(m.x, m.z, TOWN_FLATS)) continue;
+      if (m === this.lockTarget) this.cancelLock();
+      m.group.removeFromParent();
+      this.openMobs.splice(i, 1);
+    }
+  }
+
+  /** True when the hero stands inside any town's protected safe zone (open world only). */
+  private heroInSafeZone(): boolean {
+    return !this.dungeon && !this.arena && inTownSafeZone(this.pos.x, this.pos.z, TOWN_FLATS);
+  }
+
+  /** True when a monster stands inside a town safe zone (open world only). */
+  private mobInSafeZone(m: Mob): boolean {
+    return !this.dungeon && !this.arena && inTownSafeZone(m.x, m.z, TOWN_FLATS);
+  }
+
   private spawnWorldBosses(): void {
     const now = Date.now();
     for (const def of this.content.worldBossesByContinent[this.continentId]) {
@@ -953,6 +979,7 @@ export class Game {
   }
   private spawnInitialMonsters(): void {
     this.spawnTimer = 0.2;
+    this.clearTownExcludedMobs();
     // Retry each initial spawn a few times so a transient reject (town exclusion, boss site, slope) never leaves the
     // player without normal monsters at the start.
     for (let i = 0; i < 9; i++) {
@@ -991,6 +1018,7 @@ export class Game {
       const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : 2.2 + Math.random() * 2.6;
       const mx = clamp(pt.x + Math.cos(a) * r, -5950, 5950), mz = clamp(pt.z + Math.sin(a) * r, -7450, 7450);
       if (continentAt(mx, mz) !== this.continentId) continue;
+      if (inTownSpawnExclusion(mx, mz, TOWN_FLATS)) continue;
       const mob = this.createMonsterMob(def);
       const roll = Math.random();
       // Elites and champions: tougher with a visible aura. Rewards and drop chances stay exactly the same.
@@ -1030,10 +1058,12 @@ export class Game {
     return this.dungeon ? this.hostiles : this.openMobs;
   }
   nearestHostile(x: number, z: number, maxDist: number, aliveOnly = true): Mob | null {
+    if (this.heroInSafeZone()) return null; // safe zone: no target, attack, pet pull or loot while the hero stands inside
     const list = this.activeMobList();
     let best: Mob | null = null, bd = maxDist * maxDist;
     for (let i = 0; i < list.length; i++) {
       const m = list[i]; if (m.dead || (aliveOnly && m.hp <= 0)) continue;
+      if (this.mobInSafeZone(m)) continue; // safe zone monsters cannot be targeted by hero, pet, summon or merc
       const dx = m.x - x, dz = m.z - z; const d = dx * dx + dz * dz;
       if (d < bd) { bd = d; best = m; }
     }
@@ -1042,6 +1072,9 @@ export class Game {
 
   private damageMob(mob: Mob, amount: number, crit: boolean, color = '#fff0c0', source: 'player' | 'pet' = 'player'): void {
     if (mob.dead) return;
+    // Safe zone: while the hero stands inside a town safe zone no attack can strike out, and no hero, pet, summon
+    // or mercenary hit can damage, kill or loot a monster inside the ring.
+    if (this.heroInSafeZone() || this.mobInSafeZone(mob)) return;
     // Holiday boss weak point: a hit while the weak point is open deals extra damage and always crits.
     const weakHit = mob.special?.kind === 'holiday' && source === 'player' && (mob.exposed ?? 0) > 0;
     if (weakHit && mob.special?.kind === 'holiday') { amount *= mob.special.def.weak.mult; crit = true; }
@@ -1232,6 +1265,7 @@ export class Game {
   }
 
   private mobAbilityDamage(mob: Mob, pct: number, abilityName: string): void {
+    if (this.heroInSafeZone()) return; // safe zone: no monster, pet or merc attack can hurt the hero there
     const defBuff = this.buffs.reduce((a, b) => a + (b.stat === 'defense' ? b.pct : 0), 0);
     let dmg = monsterDamage(mob.atk * (mob.enraged ? 1.3 : 1), pct, this.stats.defense, this.level);
     dmg = Math.max(1, Math.round(dmg * (1 - Math.min(0.65, defBuff))));
@@ -1285,6 +1319,7 @@ export class Game {
     if (cont !== this.continentId) this.switchContinent(cont, true);
     this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
     this.snapHeroToFloor();
+    this.clearTownExcludedMobs();
     this.rig.root.position.copy(this.pos);
     this.camera.position.set(this.pos.x - Math.sin(this.camYaw) * this.camDist, this.pos.y + 4, this.pos.z - Math.cos(this.camYaw) * this.camDist);
     this.refreshPet();
@@ -1798,6 +1833,7 @@ export class Game {
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     const x = this.pos.x + fx * 9, z = this.pos.z + fz * 9;
     if (x < -5950 || x > 5950 || z < -7450 || z > 7450) return;
+    if (inTownSpawnExclusion(x, z, TOWN_FLATS)) { this.ui?.toast('No monsters may be spawned inside a town clear area.', 'warn'); return; }
     const mob = this.createMonsterMob(def);
     mob.x = x; mob.y = groundHeight(x, z); mob.z = z; mob.homeX = x; mob.homeZ = z; mob.yaw = this.yaw + Math.PI;
     mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
@@ -2163,10 +2199,12 @@ export class Game {
   }
   /** Finds a live monster near a screen point (for click-to-attack). */
   mobAtScreen(sx: number, sy: number): Mob | null {
+    if (this.heroInSafeZone()) return null; // safe zone: click / tap cannot lock a target from inside the ring
     const list = this.activeMobList(); let best: Mob | null = null; let bd = 72 * 72;
     const w = window.innerWidth, h = window.innerHeight;
     for (let i = 0; i < list.length; i++) {
       const m = list[i]; if (m.dead || m.kind === 'monster' && m.hp <= 0) continue;
+      if (this.mobInSafeZone(m)) continue; // safe zone monsters cannot be locked on
       const d2 = (m.x - this.pos.x) ** 2 + (m.z - this.pos.z) ** 2; if (d2 > 70 * 70) continue;
       _v1.set(m.x, m.y + 1.2 * m.sizeScale, m.z).project(this.camera);
       if (_v1.z > 1) continue;
@@ -2178,6 +2216,7 @@ export class Game {
   }
   /** Locks the basic attack on a live monster and shows the target ring at once. */
   private lockOn(mob: Mob): void {
+    if (this.heroInSafeZone() || this.mobInSafeZone(mob)) { this.cancelLock(); return; }
     this.lockTarget = mob;
     this.moveTarget = null;
     this.updateLockRing();
@@ -2731,11 +2770,13 @@ export class Game {
     if (m.attackCd > 0) m.attackCd -= dt;
     for (let k = 0; k < m.abilityCd.length; k++) if (m.abilityCd[k] > 0) m.abilityCd[k] -= dt;
     const aggroR = m.kind === 'worldboss' ? 30 : 19;
-    if (!m.aggro && d < aggroR) { m.aggro = true; if (m.kind === 'worldboss') this.startBossIntro(m); }
-    if (m.aggro && d > (m.kind === 'worldboss' ? 85 : 62) && m.kind !== 'dungeonboss') m.aggro = false;
+    // Safe zone: outside instances, combat needs hero and monster both outside every town's protected ring.
+    const engageOk = inInst || openWorldEngageAllowed(this.pos.x, this.pos.z, m.x, m.z, TOWN_FLATS);
+    if (!m.aggro && d < aggroR && engageOk) { m.aggro = true; if (m.kind === 'worldboss') this.startBossIntro(m); }
+    if (m.aggro && (d > (m.kind === 'worldboss' ? 85 : 62) || !engageOk) && m.kind !== 'dungeonboss') { m.aggro = false; m.packAlert = false; }
     if (m.kind === 'dungeonboss' && !m.aggro && d < 38) { m.aggro = true; this.startBossIntro(m); }
     // Pack behaviour: when one monster notices the hero, nearby monsters of the same pack join in.
-    if (m.aggro && !m.packAlert) {
+    if (m.aggro && !m.packAlert && engageOk) {
       m.packAlert = true;
       if (m.kind === 'monster') {
         const list2 = this.activeMobList();
@@ -2754,9 +2795,9 @@ export class Game {
       if (this.arena) { const r = Math.hypot(nx, nz); if (r < 20) { m.x = nx; m.z = nz; } }
       else if (this.dungeon) { m.x = clamp(nx, -17.5, 17.5); m.z = clamp(nz, -33.5, 35); }
       else {
-        // Leash to home range.
+        // Leash to home range; never step inside a town safe zone (the monster stops at the ring boundary).
         const hx = nx - m.homeX, hz = nz - m.homeZ;
-        if (hx * hx + hz * hz < 70 * 70) { m.x = nx; m.z = nz; }
+        if (hx * hx + hz * hz < 70 * 70 && monsterMayStep(nx, nz, TOWN_FLATS)) { m.x = nx; m.z = nz; }
       }
       m.yaw = Math.atan2(dx, dz);
     } else {
@@ -2836,6 +2877,7 @@ export class Game {
       const sx = m.x + Math.sin(m.yaw) * 1.2, sz = m.z + Math.cos(m.yaw) * 1.2, sy = m.y, syaw = m.yaw, scol = m.abilities[0]?.color ?? 0xffffff;
       this.scheduleImpact(contactTime(MOB_ATTACK_DUR, ATTACK_PHASES), () => {
         if (m.dead || Math.hypot(m.x - this.pos.x, m.z - this.pos.z) > 6) return;
+        if (!inInst && !openWorldEngageAllowed(this.pos.x, this.pos.z, m.x, m.z, TOWN_FLATS)) return;
         this.effects.slash(sx, sy, sz, syaw, scol, 3, 2.2, 0.28);
         this.mobAbilityDamage(m, 0.85, 'strike');
         this.hitStop = Math.max(this.hitStop, HITSTOP.light * 0.75);

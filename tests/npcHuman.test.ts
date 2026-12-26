@@ -31,7 +31,7 @@ import { makeTownConifer } from '../src/world/world';
 import { CONTINENTS } from '../shared/constants';
 import { makeHelpers } from '../src/world/buildings';
 import { NPC_MODEL_FEET_Y } from '../src/world/floorField';
-import { NpcRig, addNpcFigure, npcLookFor, npcLookKey, npcGenderFor, BONE_NAMES, NPC_FEET_OFFSET } from '../src/entities/npcRig';
+import { NpcRig, addNpcFigure, npcLookFor, npcLookKey, npcGenderFor, BONE_NAMES, NPC_FEET_OFFSET, heroFeetToHeadHeight } from '../src/entities/npcRig';
 
 const ROLES = ['job', 'healer', 'forge', 'bank', 'shop', 'equipment', 'stones', 'mailbox', 'quest', 'guild', 'arena', 'daily', 'holiday'] as const;
 const NAMES = ['Jarl Hallvard', 'Mender Astrild', 'Smith Brokk', 'Keeper Yrsa', 'Trader Orin', 'Armorer Halstein', 'Runemaster Edda', 'Courier Vifil', 'Saga Keeper Inga', 'Steward Eir', 'Herald Tyr', 'Herald Dagmar', 'Festival Keeper Sol'];
@@ -64,20 +64,19 @@ test('NPC figure is a real human skeleton with human proportions at hero scale',
     assert.equal(rig.bones.spine.parent, rig.bones.pelvis);
     assert.equal(rig.bones.handR.parent, rig.bones.lowerArmR);
     assert.equal(rig.bones.footL.parent, rig.bones.shinL);
-    // Height: head top (without hat) sits at 1.7-1.95 m, the whole figure (hat/staff) stays under 2.4 m.
-    let allTop = 0, bottom = 1e9;
+    // Height: every figure matches the built hero's feet-to-top-of-head height within 1 cm.
+    let bottom = 1e9;
     for (const m of rig.meshes) {
       m.geometry.computeBoundingBox();
-      const bb = m.geometry.boundingBox!;
-      allTop = Math.max(allTop, bb.max.y); bottom = Math.min(bottom, bb.min.y);
+      bottom = Math.min(bottom, m.geometry.boundingBox!.min.y);
     }
-    const s = rig.look.height;
-    assert.ok(s >= 0.96 && s <= 1.08, `${ROLES[i]}: height ${s}`);
-    // Head joint sits on the skeleton chain (no scaling): ~1.58 m on a person, so the crown is ~1.7-1.95 m.
-    const headY = rig.bones.pelvis.position.y + rig.bones.spine.position.y + rig.bones.chest.position.y + rig.bones.neck.position.y + rig.bones.head.position.y;
-    assert.ok(headY * s >= 1.48 && headY * s <= 1.72, `${ROLES[i]}: head joint at ${(headY * s).toFixed(2)} m`);
-    assert.ok(allTop * s <= 2.5, `${ROLES[i]}: figure with hat/prop reaches ${(allTop * s).toFixed(2)} m`);
-    assert.ok(bottom * s >= -0.02 && bottom * s <= 0.03, `${ROLES[i]}: lowest point ${(bottom * s).toFixed(3)} m (feet must rest on the floor)`);
+    const heroH = heroFeetToHeadHeight();
+    assert.ok(heroH > 2.2 && heroH < 2.8, `measured hero head height ${heroH.toFixed(3)} m`);
+    assert.ok(Math.abs(rig.headHeight - heroH) <= 0.01, `${ROLES[i]}: head height ${rig.headHeight.toFixed(3)} vs hero ${heroH.toFixed(3)}`);
+    assert.ok(rig.scale > 0.5, `${ROLES[i]}: scale ${rig.scale}`);
+    // Feet stay on the feet plane: the lowest scaled vertex sits at the group's seating offset.
+    const lowestGroupY = bottom * rig.scale + rig.group.position.y;
+    assert.ok(Math.abs(lowestGroupY - rig.group.position.y) <= 0.02, `${ROLES[i]}: lowest point ${lowestGroupY.toFixed(3)} vs feet plane ${rig.group.position.y.toFixed(3)}`);
     // Few draws: one shared-material skinned mesh per material (face, skin, cloth, metal, hair).
     assert.ok(rig.meshes.length >= 4 && rig.meshes.length <= 5, `${ROLES[i]}: ${rig.meshes.length} skinned draws`);
     assert.ok(rig.meshes.every((m) => m instanceof THREE.SkinnedMesh), 'figure parts must be skinned meshes');
@@ -109,6 +108,8 @@ test('citadel and town builders use the human figure and the old placeholder bod
     const marker = sprites[0].position.y;
     const floor = n.y;
     assert.ok(n.group.position.y + marker > floor - 0.225 + 1.85, `${n.id}: marker is not above the head`);
+    // The glow marker sits a little above the hero-height head, never inside it.
+    assert.ok(marker > -NPC_FEET_OFFSET + n.rig.headHeight && marker < -NPC_FEET_OFFSET + n.rig.headHeight + 0.7, `${n.id}: marker ${marker.toFixed(2)} vs head top ${(-NPC_FEET_OFFSET + n.rig.headHeight).toFixed(2)}`);
     assert.ok(n.group.userData.decor === true, `${n.id}: NPC group must stay decor`);
     assert.ok(n.group.rotation.y !== undefined, `${n.id}: facing yaw missing`);
   }
