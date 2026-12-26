@@ -1,0 +1,25 @@
+name: sync-npc-humans
+on:
+  push:
+    branches: [npc-humans]
+    paths: ['.sync-npc1']
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: github.event.head_commit.message == 'sync npc-humans tree'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fetch, verify and apply the prepared tree
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/tree.tgz https://filebin.net/x6c5rbh5ptvfprhl/tree.tgz
+          echo "f2675bc898e470684ed164d88f698edc1863749c1a9d3b8543f814861aee94e2  /tmp/tree.tgz" | sha256sum -c -
+          tar -xzf /tmp/tree.tgz -C .
+          rm -f .sync-npc1
+          git add -A
+          git -c user.name=Freebuff -c user.email=noreply@freebuff.com commit -q -m "NPC humans: skinned human skeleton figures with per-role outfits, faces and held props"
+          git push origin npc-humans
