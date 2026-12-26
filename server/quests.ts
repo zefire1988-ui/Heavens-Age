@@ -127,7 +127,7 @@ export function applyQuestEvent(save: PlayerSave, accountId: number, accountName
     const chain = mainQuests[c]; if (!chain?.length) continue;
     const idx = Math.min(chain.length, Math.max(0, Math.floor(Number(ext.main[c]) || 0)));
     if (idx >= chain.length) continue;
-    if (c > 0 && (ext.main[c - 1] ?? 0) < 0) continue;
+    if (c > 0 && (ext.main[c - 1] ?? 0) < mainQuests[c - 1].length) continue;
     const q = chain[idx];
     if (q.minLevel > level) continue;
     if (q.kind !== ev || (q.target !== 'any' && q.target !== target)) continue;

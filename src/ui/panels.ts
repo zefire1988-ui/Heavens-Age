@@ -474,7 +474,14 @@ export class Panels {
   }
   private async loadDaily(): Promise<void> {
     if (this.dailyLoading) { await this.dailyLoading; return; }
-    this.dailyLoading = api('/api/quest/daily').then((r) => { if (r.ok) this.daily = { day: r.data.day, daily: r.data.daily, guild: r.data.guild, bounty: r.data.bounty }; }).catch(() => { /* ignore */ }).then(() => { this.dailyLoading = null; });
+    const g = this.game;
+    const url = g.onlineAssets ? '/api/quest/daily' : `/api/quest/daily?guest=1&level=${Math.max(1, Math.min(LEVEL_CAP, g.level))}`;
+    this.dailyLoading = api(url).then((r) => {
+      if (r.ok) {
+        if (g.onlineAssets) this.daily = { day: r.data.day, daily: r.data.daily, guild: r.data.guild, bounty: r.data.bounty };
+        else { const d = g.syncGuestDaily(r.data); this.daily = { day: d.day, daily: d.daily, guild: d.guild, bounty: d.bounty }; }
+      } else if (!g.onlineAssets) { const d = g.guestDailyView(); if (d) this.daily = { day: d.day, daily: d.daily, guild: d.guild, bounty: d.bounty }; }
+    }).catch(() => { if (!g.onlineAssets) { const d = g.guestDailyView(); if (d) this.daily = { day: d.day, daily: d.daily, guild: d.guild, bounty: d.bounty }; } }).then(() => { this.dailyLoading = null; });
     await this.dailyLoading;
   }
   private async loadHoliday(): Promise<void> {
@@ -558,7 +565,7 @@ export class Panels {
   }
   private questDailyTab(kind: 'daily' | 'guild' | 'bounty', title: string): PanelModel {
     const list = this.daily?.[kind];
-    if (!list) return { title, sub: 'Loading…', body: `<div class="card small muted">Loading today's ${kind} quests from the server… (sign in to an account to receive daily, guild and bounty quests).</div>` };
+    if (!list) return { title, sub: 'Loading…', body: `<div class="card small muted">Loading today's ${kind} quests…</div>` };
     const wallet = Number(this.questExt().walletCents ?? 0);
     const cards = list.map((q, i) => {
       const last = kind === 'bounty' && i === list.length - 1;
@@ -1245,8 +1252,14 @@ export class Panels {
 
       // Quests: claim daily / guild / bounty rewards
       case 'claimDaily': {
-        if (!g.onlineAssets) { this.ui.toast('Sign in to an account to claim daily quests.', 'warn'); return; }
         const kind = d.list === 'guild' ? 'guild' : d.list === 'bounty' ? 'bounty' : 'daily';
+        if (!g.onlineAssets) {
+          const r = g.claimGuestDaily(kind, Number(d.i) || 0);
+          this.ui.toast(r.message, r.ok ? 'good' : 'warn');
+          const view = g.guestDailyView();
+          if (view) this.daily = { day: view.day, daily: view.daily, guild: view.guild, bounty: view.bounty };
+          this.rerender(); return;
+        }
         const res = await api('/api/game/action', { method: 'POST', body: { action: { type: 'questClaim', list: kind, index: Number(d.i) || 0 } } });
         if (res.data?.save) g.applyServerAssets(res.data.save);
         this.ui.toast(String(res.data?.message ?? (res.ok ? 'Claimed.' : 'Could not claim.')), res.ok ? 'good' : 'warn');
