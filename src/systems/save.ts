@@ -109,7 +109,7 @@ export function mailGift(coins: string): { id: string; from: string; subject: st
   return { id: makeUid('mail'), from: 'Citadel Steward', subject: 'Welcome to Heavens Age', body: 'Your citadel welcomes you. A pickup pet and a fashion set are on loan to you for 7 days. Open your Hero sheet to see them.', ts: Date.now(), read: false, coins };
 }
 
-function normalizeSave(raw: any): PlayerSave | null {
+export function normalizeSave(raw: any): PlayerSave | null {
   if (!raw || typeof raw !== 'object' || !raw.name) return null;
   const base = newSave(String(raw.name));
   const s: PlayerSave = { ...base, ...raw };
@@ -119,6 +119,7 @@ function normalizeSave(raw: any): PlayerSave | null {
   if (typeof s.settings.qualityLocked !== 'boolean') s.settings.qualityLocked = false;
   if (s.settings.hudScale !== 'small' && s.settings.hudScale !== 'normal' && s.settings.hudScale !== 'large') s.settings.hudScale = 'normal';
   if (typeof s.settings.hudDim !== 'boolean') s.settings.hudDim = true;
+  s.settings.shakeScale = Number.isFinite(s.settings.shakeScale) ? Math.max(0, Math.min(1, s.settings.shakeScale as number)) : 1;
   s.attrs = { ...EMPTY_ATTRS, ...(raw.attrs ?? {}) };
   s.attrPoints = Number.isFinite(raw.attrPoints) ? raw.attrPoints : 0;
   s.rebirths = Number.isFinite(raw.rebirths) ? raw.rebirths : 0;

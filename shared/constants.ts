@@ -356,4 +356,4 @@ export function townWorld(ox: number, oz: number, continent: number): { x: numbe
   return { x: c.x + ox, z: c.z + oz };
 }
 
-export const DEFAULT_SETTINGS = { quality: 'high' as const, qualityLocked: false, volume: 0.6, sensitivity: 1, showPerf: false, hudScale: 'normal' as const, hudDim: true };
+export const DEFAULT_SETTINGS = { quality: 'high' as const, qualityLocked: false, volume: 0.6, sensitivity: 1, showPerf: false, hudScale: 'normal' as const, hudDim: true, shakeScale: 1 };

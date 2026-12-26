@@ -1125,6 +1125,8 @@ export class Panels {
     const qbtn = (q: string, label: string): string => `<button class="btn small ${st.quality === q ? 'primary' : 'secondary'}" data-a="quality" data-q="${q}">${label}</button>`;
     const hbtn = (v: HudScaleName, label: string): string => `<button class="btn small ${(st.hudScale ?? 'normal') === v ? 'primary' : 'secondary'}" data-a="hudScale" data-v="${v}">${label}</button>`;
     const dbtn = (v: boolean, label: string): string => `<button class="btn small ${(st.hudDim !== false) === v ? 'primary' : 'secondary'}" data-a="hudDim" data-v="${v ? 'on' : 'off'}">${label}</button>`;
+    const shake = st.shakeScale ?? 1;
+    const sbtn = (v: number, label: string): string => `<button class="btn small ${shake === v ? 'primary' : 'secondary'}" data-a="shake" data-v="${v}">${label}</button>`;
     const body = `<div class="cols"><div>
       <div class="card"><h3>Graphics Quality</h3><div class="action-row">${qbtn('low', 'Low')}${qbtn('medium', 'Medium')}${qbtn('high', 'High')}${qbtn('ultra', 'Ultra')}</div>
         <div class="small muted" style="margin-top:8px;line-height:1.5">Current preset: <b>${st.quality}</b>. The preset is picked from your device on load; this menu locks your own choice, and <b>?perf=low|medium|high</b> in the address forces a tier for one load. Low: cheap bloom, colour grade, no shadows, no depth blur, no god rays, no water reflection, fewer particles, 0.75 pixel ratio (best for phones). Medium: full bloom, far depth blur, shadows, god rays, valley fog, birds, 1.0 pixel ratio. High: adds water reflection, camera motion blur, window light shafts, full motes and 2048 shadows, 1.35 pixel ratio. Ultra: 2.0 pixel ratio, 4096 shadows and the longest view distance.</div></div>
@@ -1133,6 +1135,8 @@ export class Panels {
         <div class="small muted" style="margin-top:6px;line-height:1.5">Scales the whole main-screen HUD: quest panel, player bar, counters, minimap, action buttons, joystick, HP and MENU buttons, hotbar and helper. The layout also follows your screen size. Saved with your hero.</div>
         <div class="kv" style="margin-top:8px"><span>HUD auto-dim when idle</span><b>${st.hudDim !== false ? 'On' : 'Off'}</b></div><div class="action-row">${dbtn(true, 'On')}${dbtn(false, 'Off')}</div>
         <div class="small muted" style="margin-top:6px;line-height:1.5">After a few idle seconds the player bar, quest tracker, minimap and hotbar fade to half. They come back on touch or when you take a hit. Set to Off to keep them at full brightness.</div>
+        <div class="kv" style="margin-top:8px"><span>Camera shake</span><b>${shake <= 0 ? 'Off' : shake <= 0.5 ? 'Low' : 'Full'}</b></div><div class="action-row">${sbtn(0, 'Off')}${sbtn(0.5, 'Low')}${sbtn(1, 'Full')}</div>
+        <div class="small muted" style="margin-top:6px;line-height:1.5">Hit and skill camera shake. Set to Off to turn it off. Saved with your hero.</div>
         <div class="kv" style="margin-top:8px"><span>Mouse sensitivity</span><b>${st.sensitivity.toFixed(2)}×</b></div><div class="action-row"><button class="btn small secondary" data-a="sens" data-d="-0.1">−</button><button class="btn small secondary" data-a="sens" data-d="0.1">+</button><button class="btn small secondary" data-a="perf">${st.showPerf ? 'Hide' : 'Show'} Performance Chip</button></div>
         <div class="kv" style="margin-top:8px"><span>Camera field of view</span><b>${g.fovMode === 'cinematic' ? 'Cinematic (46°)' : 'Wide (60°)'}</b></div><div class="action-row"><button class="btn small secondary" data-a="fov">Switch to ${g.fovMode === 'cinematic' ? 'Wide' : 'Cinematic'}</button></div>
         <div class="small muted" style="margin-top:8px;line-height:1.5">PC: WASD move · left click a monster to attack, or the ground to move there · hold right mouse = main attack · click-and-drag = orbit camera 360° · scroll = zoom · Space = dodge roll · 1–4 skills · E interact · H potion · R mount. Mobile: stick or tap the ground to move · tap a monster to attack · one-finger drag = orbit · pinch = zoom · buttons for attack, dodge roll, interact and potion. I inventory · C character · K skills · Q quests · M map · B bank · G guild · P premium · F forge · T chat · Esc close top window. All menus are also under the MENU tab in the bottom right corner.</div></div>
@@ -1350,7 +1354,12 @@ export class Panels {
       // Settings / menu
       case 'quality': {
         const q = d.q as 'low' | 'medium' | 'high' | 'ultra';
-        save.settings.quality = q; save.settings.qualityLocked = true; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.applyHeroQuality(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
+        save.settings.quality = q; save.settings.qualityLocked = true; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.applyHeroQuality(q); g.setVfxTier(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
+      }
+      case 'shake': {
+        const v = Math.max(0, Math.min(1, Number(d.v) || 0));
+        save.settings.shakeScale = v; g.setShakeScale(v); g.saveSoon();
+        this.ui.toast(`Camera shake: ${v <= 0 ? 'Off' : v <= 0.5 ? 'Low' : 'Full'}.`, 'info'); this.rerender(); return;
       }
       case 'hudScale': {
         const v = d.v as HudScaleName;

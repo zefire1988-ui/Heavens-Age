@@ -224,6 +224,8 @@ export interface SettingsSave {
   hudScale: 'small' | 'normal' | 'large';
   /** Fade the player bar, quest tracker, minimap and hotbar after a few idle seconds. */
   hudDim: boolean;
+  /** Camera shake scale chosen in the menu: 0 = off, 0.5 = low, 1 = full. */
+  shakeScale?: number;
 }
 
 export interface PlayerSave {
