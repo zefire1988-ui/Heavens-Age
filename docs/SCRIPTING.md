@@ -118,6 +118,13 @@ names are given for each item. Paths are relative to the repository root.
 - **Gait**: `walkK`/`runK` blend from `anim.state`, stride phase `walkPh = time * 6.4`, `runPh = time * 10.4`;
   `swordGait` damps the weapon arm swing; `anim.attack` (0..1) drives the blade melee swing or cast branch in
   `update`; `anim.cast` the cast pose. `triggerBlink()` and the idle head/eye saccades run in `update`.
+- **Combat clip phases and blending** (`shared/anim.ts`, `HeroRig.update`): a one-shot clip is split into windup,
+  active, contact, recovery and chain timestamps (`ATTACK_PHASES`, `RANGED_PHASES`, `CAST_PHASES`; durations
+  `ATTACK_DUR`, `CAST_DUR`, `MOB_ATTACK_DUR`). The rig computes raw clip offsets (with hip / chest / arm overlap,
+  fast-in / slow-out strike ease and front-foot lunge) and blends them with `poseBlendK`: fast ease-in to a swing,
+  0.24 s smoothstep release back to idle / locomotion when the clip ends or is cancelled (scalars only, no
+  allocation). `anim.variant` (0 diagonal, 1 overhead, 2 rising backhand) picks the swing shape. Two small
+  under-damped springs add wrist / blade lag and overshoot. Cape, tabard and hair also follow the torso twist.
 - **Stats and disposal**: `stats` counts every mesh; `dispose()` frees geometries/materials.
 
 ## 6. Materials and textures
@@ -175,7 +182,12 @@ names are given for each item. Paths are relative to the repository root.
   melee swing: casters set `castAnim` and queue `castVfxPending`, melee sets `attackAnim`; `attackAnim` is
   fed to the rig as `anim.attack`, `castAnim` as `anim.cast`. Basic attack / dodge are triggered from
   `update` input handling; `dodgeDx/Dz` set the roll direction and the game applies the tuck roll to
-  `rig.body.rotation.x`.
+  `rig.body.rotation.x`. A basic attack (`attackKind = 'basic'`) lands its damage, slash VFX and hit-stop on the
+  contact timestamp of its phase table (`resolveBasicStrike`); the blade trail uses the active window. A press
+  during a swing is buffered (`attackBuffer`, `ATTACK_BUFFER`) and starts the next swing at the chain point once
+  `atkCd` allows, cycling `attackVariant` (`swingVariant`). A dodge cancels windup or recovery, never the active
+  frames. `hitStop` (`HITSTOP.light / crit / heavy / finisher`) zeroes only the animation clock (`animDt`);
+  movement, cooldowns, input and AI timers keep running on the normal step.
 - Mobs (`Mob`): `attackAnim`, `castAnim`, `stagger`, `hitT`, `aiTimer`, `wanderT`, `phase`, `enraged`,
   `abilityCd[]`, `deathT`. `updateMobs` runs AI: wander, aggro, chase, melee `strike` and abilities
   (`mobAbilityDamage`), boss phases at HP thresholds, weak-point window for holiday bosses (2.5x damage + crit),

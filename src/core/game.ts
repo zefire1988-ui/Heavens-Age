@@ -19,7 +19,8 @@ import {
 } from '../../shared/constants';
 import { computeStats, playerDamage, monsterDamage, planUpgrade, formatCoins, xpRewardForLevel, isAccessorySlot, RARITY_COLORS, slotAccepts } from '../../shared/formulas';
 import type { DerivedStats } from '../../shared/formulas';
-import { BASIC_ATTACKS, skillsFor } from '../../shared/jobs';
+import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
+import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, inActive, mobSwingAngle, contactTime } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
@@ -145,6 +146,15 @@ export class Game {
   private bossIntroShown = new Set<string>();
   private fadeOut = 0;
   atkCd = 0; attackAnim = -1; castAnim = -1; castVfxPending: { skillIndex: number } | null = null;
+  // Attack state machine: phase model, input buffer and chain variant (timings in shared/anim.ts).
+  private attackKind: 'none' | 'basic' | 'skill' = 'none';
+  private attackMelee = true;
+  private attackVariant = 0;
+  private comboCount = 0;
+  private attackBuffer = 0;
+  // Animation step: zero during hit-stop (holds the attack pose and the victim reaction; never touches input or
+  // gameplay timers).
+  private animDt = 0; private animTime = 0;
   skillCd: number[] = [0, 0, 0, 0, 0, 0];
   buffs: Buff[] = []; shieldAbsorb = 0; lastCombatT = -100; private time = 0;
   continentId = -1;
@@ -1832,10 +1842,10 @@ export class Game {
       let dy = a.yaw - a.rig.root.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
       a.rig.root.rotation.y += dy * Math.min(1, dt * 10);
       // Combat: scaled to the dungeon level (a.level = dungeon level).
-      a.cd -= dt; a.tauntCd -= dt; a.healCd -= dt; if (a.attackAnim >= 0) a.attackAnim -= dt * 2.4;
+      a.cd -= dt; a.tauntCd -= dt; a.healCd -= dt; if (a.attackAnim >= 0) { a.attackAnim += this.animDt / ATTACK_DUR; if (a.attackAnim >= 1) a.attackAnim = -1; }
       const d2t = tgt ? Math.hypot(tgt.x - a.x, tgt.z - a.z) : 999;
       if (tgt && d2t <= 5.0 && a.cd <= 0) {
-        a.cd = a.role === 'dps' ? 1.0 : a.role === 'tank' ? 1.25 : 1.9; a.attackAnim = 0.55;
+        a.cd = a.role === 'dps' ? 1.0 : a.role === 'tank' ? 1.25 : 1.9; a.attackAnim = 0;
         const base = (7 + a.level * 1.75) * (a.role === 'dps' ? 1.3 : a.role === 'tank' ? 0.85 : 0.55);
         const dmg = Math.max(1, Math.round(base * (0.9 + Math.random() * 0.2)));
         const col = a.role === 'tank' ? '#8fd8ff' : a.role === 'healer' ? '#ffe6a0' : '#9cff8a';
@@ -1858,7 +1868,7 @@ export class Game {
           this.effects.damageNumber(this.pos.x, this.pos.y + 2.7, this.pos.z, `+${heal}`, '#8affa8', false);
         }
       }
-      a.rig.update(dt, time, { state: moving ? 'run' : (a.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? 1 : 0, attack: a.attackAnim >= 0 ? 1 - a.attackAnim : -1, cast: -1 });
+      a.rig.update(this.animDt, this.animTime, { state: moving ? 'run' : (a.attackAnim >= 0 ? 'attack' : 'idle'), move: moving ? 1 : 0, attack: a.attackAnim >= 0 ? a.attackAnim : -1, cast: -1, variant: swingVariant((a.phase * 10) | 0) });
     }
   }
   private partyShareXp(amount: number): void {
@@ -1919,20 +1929,38 @@ export class Game {
   // ============================================================ INPUT ACTIONS
   toggleMountFromUi(): void { this.toggleMount(); }
   basicAttack(): boolean {
-    if (this.atkCd > 0 || this.paused) return false;
-    this.moveTarget = null;
-    this.attackAnim = -1;
-    const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
+    if (this.paused) return false;
+    if (this.attackAnim >= 0) {
+      // Input buffer: a press during a swing is remembered and starts the next swing at the chain point (late active /
+      // recovery) once the attack cooldown allows. The press never shortens the cooldown.
+      this.attackBuffer = ATTACK_BUFFER;
+      return true;
+    }
+    if (this.atkCd > 0) return false;
+    return this.startBasicSwing(BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer);
+  }
+  private startBasicSwing(basic: BasicAttack): boolean {
     const haste = 1 + this.buffs.reduce((a, b) => a + (b.stat === 'haste' ? b.pct : 0), 0) + this.stats.haste / 200;
     this.atkCd = 0.72 / Math.min(2.5, haste);
-    this.attackAnim = 0; this.castVfxPending = null;
+    this.moveTarget = null;
     if (this.mountOn) this.toggleMount();
-    if (this.duel) { this.duelStrike(basic.pct, basic.range); return true; }
-    const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + (basic.style === 'melee' ? 2.5 : 5));
+    const melee = basic.style === 'melee';
+    this.attackMelee = melee;
+    this.attackVariant = swingVariant(this.comboCount++);
+    this.trailColor = basic.color;
+    if (this.duel) { this.attackAnim = 0; this.attackKind = 'none'; this.castAnim = -1; this.duelStrike(basic.pct, basic.range); return true; }
+    this.castAnim = -1; this.castVfxPending = null;
+    this.attackKind = 'basic';
+    this.attackAnim = 0;
+    const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + (melee ? 2.5 : 5));
     if (target) this.yaw = Math.atan2(target.x - this.pos.x, target.z - this.pos.z);
+    return true;
+  }
+  /** Lands a basic attack on its contact frame (phase model): damage, slash VFX, hit-stop and the hit sound. */
+  private resolveBasicStrike(): void {
+    const basic = BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer;
     const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-    if (basic.style === 'melee') {
-      this.trailColor = basic.color;
+    if (this.attackMelee) {
       this.effects.slash(this.pos.x + fx * 1.3, this.pos.y, this.pos.z + fz * 1.3, this.yaw, basic.color, basic.range, 3.0, 0.28);
       const list = this.activeMobList();
       for (const m of list) {
@@ -1943,13 +1971,17 @@ export class Game {
         this.hitWithBasic(m, basic.pct);
       }
       this.effects.addShake(0.12);
+      // Hit-stop at contact: the swing pose and the victim reaction hold for a blink (visuals only).
+      this.hitStop = Math.max(this.hitStop, HITSTOP.light);
     } else {
       this.effects.playSkill('burst', basic.style, this.pos.x, this.pos.y, this.pos.z, this.yaw, basic.range, 0, basic.color, 0xffffff);
+      const target = this.nearestHostile(this.pos.x, this.pos.z, basic.range + 5);
       if (target) this.hitWithBasic(target, basic.pct);
+      this.effects.addShake(0.08);
+      this.hitStop = Math.max(this.hitStop, HITSTOP.light * 0.6);
     }
     this.audio.play(this.jobId === 'magician' || this.jobId === 'elemental_keeper' || this.jobId === 'ascended_druid' ? 'fire' : 'hit');
     this.lastCombatT = this.time;
-    return true;
   }
   private hitWithBasic(m: Mob, pct: number): void {
     const atkBuff = this.buffs.reduce((a, b) => a + (b.stat === 'attack' ? b.pct : 0), 0);
@@ -1974,8 +2006,9 @@ export class Game {
     this.skillCd[index] = s.cd / Math.min(2.5, Math.max(0.5, haste));
     if (this.duel) { const d = s.kind === 'heal' || s.kind === 'shield' || s.kind === 'buff' ? 0 : (s.pct ?? 1) * 1.15; if (d > 0) this.duelStrike(d, Math.max(6, s.range ?? 8)); else this.ui?.toast(`${s.name} used.`, 'info'); this.audio.play('cast'); return { ok: true }; }
     const isCast = s.kind === 'buff' || s.kind === 'heal' || s.kind === 'shield' || s.kind === 'summon' || s.kind === 'burst' || s.kind === 'aoe' || s.kind === 'ring';
-    this.attackAnim = -1;
-    if (isCast) this.castAnim = 0; else { this.attackAnim = 0; this.trailColor = s.color; }
+    this.attackBuffer = 0;
+    if (isCast) { this.attackAnim = -1; this.attackKind = 'none'; this.castAnim = 0; }
+    else { this.attackAnim = 0; this.attackKind = 'skill'; this.attackMelee = true; this.attackVariant = swingVariant(this.comboCount++); this.trailColor = s.color; }
     this.lastCombatT = this.time;
     this.effects.addShake(s.shake ?? 0.12);
     this.audio.play(s.kind === 'heal' || s.kind === 'shield' ? 'heal' : s.kind === 'buff' ? 'shield' : 'cast');
@@ -2050,10 +2083,12 @@ export class Game {
     const heavy = s.kind === 'aoe' || s.kind === 'ring' || s.kind === 'line' || (s.cd ?? 0) >= 6;
     if (heavy) {
       const tx2 = target ? target.x : px + fx * Math.min(s.range || 3, 4), tz2 = target ? target.z : pz + fz * Math.min(s.range || 3, 4);
-      this.scheduleImpact(0.12, () => {
+      this.scheduleImpact(contactTime(CAST_DUR, CAST_PHASES), () => {
         this.effects.ring(tx2, py, tz2, s.color, Math.max(2.4, s.radius || 3), 0.45);
         this.effects.hitFlash(tx2, py + 1.0, tz2, 2.6, s.color);
         this.effects.addShake(s.shake ?? 0.25);
+        // Finisher hit-stop on the cast's contact frame: the pose and the victim reaction hold for a blink.
+        this.hitStop = Math.max(this.hitStop, HITSTOP.heavy);
         if (this.renderer.quality !== 'low') this.ui?.flash(s.color, 0.08);
       });
     }
@@ -2067,6 +2102,8 @@ export class Game {
   /** Space / mobile dodge button: a fast roll in the move direction (or facing) with brief invulnerability. */
   dodge(): boolean {
     if (this.paused || this.dodgeCd > 0 || this.arena?.over) return false;
+    // Cancel window: a dodge can cancel the windup or the recovery of a swing, never the active frames.
+    if (this.attackAnim >= 0 && inActive(this.attackAnim, this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES)) return false;
     let dx = 0, dz = 0;
     this.input.readMove(_move);
     if (_move.x !== 0 || _move.y !== 0) {
@@ -2077,7 +2114,7 @@ export class Game {
     if (l < 0.01) { dx = Math.sin(this.yaw); dz = Math.cos(this.yaw); } else { dx /= l; dz /= l; }
     this.dodgeDx = dx; this.dodgeDz = dz; this.dodgeT = 0.24; this.dodgeCd = 0.85;
     this.yaw = Math.atan2(dx, dz);
-    this.attackAnim = -1; this.castAnim = -1;
+    this.attackAnim = -1; this.castAnim = -1; this.attackKind = 'none'; this.attackBuffer = 0;
     this.heroDodgeAnim = 0; this.heroHitAnim = -1;
     this.effects.ring(this.pos.x, this.pos.y, this.pos.z, 0xbfe6ff, 2.4, 0.35);
     this.effects.burst(this.pos.x, this.pos.y + 0.5, this.pos.z, 0xbfe6ff, 10, 3.0, 0.3, 1.0, 0.4, 2);
@@ -2222,10 +2259,29 @@ export class Game {
     this.atkCd = Math.max(0, this.atkCd - dt);
     for (let i = 0; i < 6; i++) this.skillCd[i] = Math.max(0, this.skillCd[i] - dt);
     const oldLen = this.buffs.length; this.buffs = this.buffs.filter((b) => b.until > this.time); if (this.buffs.length !== oldLen) this.ui?.hudDirty();
-    if (this.attackAnim >= 0) { this.attackAnim += dt / 0.44; if (this.attackAnim >= 1) this.attackAnim = -1; }
-    if (this.castAnim >= 0) { this.castAnim += dt / 0.5; if (this.castAnim >= 1) this.castAnim = -1; }
-    if (this.heroHitAnim >= 0) { this.heroHitAnim += dt / 0.32; if (this.heroHitAnim >= 1) this.heroHitAnim = -1; }
-    if (this.heroDodgeAnim >= 0) { this.heroDodgeAnim += dt / 0.46; if (this.heroDodgeAnim >= 1) this.heroDodgeAnim = -1; }
+    // Animation clocks run on animDt (0 during hit-stop: the swing pose and the victim reaction hold, while cooldowns,
+    // input, movement and AI timers keep running on dt).
+    const adt = this.animDt;
+    if (this.attackAnim >= 0) {
+      const ph = this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES;
+      const prev = this.attackAnim;
+      this.attackAnim += adt / ATTACK_DUR;
+      // Contact frame: damage and swing VFX land inside the active window, read from the same timestamps the rig uses.
+      if (this.attackKind === 'basic' && prev < ph.contact && this.attackAnim >= ph.contact) this.resolveBasicStrike();
+      if (this.attackAnim >= 1) { this.attackAnim = -1; this.attackKind = 'none'; }
+    }
+    if (this.castAnim >= 0) { this.castAnim += adt / CAST_DUR; if (this.castAnim >= 1) this.castAnim = -1; }
+    if (this.heroHitAnim >= 0) { this.heroHitAnim += adt / 0.32; if (this.heroHitAnim >= 1) this.heroHitAnim = -1; }
+    if (this.heroDodgeAnim >= 0) { this.heroDodgeAnim += adt / 0.46; if (this.heroDodgeAnim >= 1) this.heroDodgeAnim = -1; }
+    // Input buffer: a queued attack chains straight into the next swing at the chain point (late active / recovery)
+    // once the attack cooldown is ready.
+    if (this.attackBuffer > 0) {
+      this.attackBuffer = Math.max(0, this.attackBuffer - dt);
+      if (this.atkCd <= 0 && this.attackAnim < 0) { this.attackBuffer = 0; this.startBasicSwing(BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer); }
+      else if (this.atkCd <= 0 && this.attackKind === 'basic' && this.attackAnim >= (this.attackMelee ? ATTACK_PHASES.chain : RANGED_PHASES.chain)) {
+        this.attackBuffer = 0; this.startBasicSwing(BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer);
+      }
+    }
     // Regen out of combat.
     if (this.time - this.lastCombatT > 5) {
       this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.018 * dt);
@@ -2249,9 +2305,9 @@ export class Game {
     const ra = this.rigAnim;
     ra.state = moving ? gait : (this.attackAnim >= 0 ? 'attack' : 'idle');
     ra.move = moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / 8.6)) : 0;
-    ra.attack = this.attackAnim; ra.cast = this.castAnim;
+    ra.attack = this.attackAnim; ra.cast = this.castAnim; ra.variant = this.attackVariant;
     ra.speed = this.heroRigSpd; ra.hit = this.heroHitAnim; ra.dodge = this.heroDodgeAnim; ra.jump = -1;
-    this.rig.update(dt, time, ra);
+    this.rig.update(this.animDt, this.animTime, ra);
     this.updateBladeTrail();
     this.updateHeroLight();
     if (this.mountOn && this.mountVisual) {
@@ -2601,8 +2657,8 @@ export class Game {
       const dx = this.pos.x - m.x, dz = this.pos.z - m.z; const d2 = dx * dx + dz * dz; const d = Math.sqrt(d2);
       // Despawn far normal monsters in the open world.
       if (m.kind === 'monster' && !inInst && d2 > 130 * 130 && !m.aggro) { m.group.removeFromParent(); const k = list.indexOf(m); if (k >= 0) list.splice(k, 1); continue; }
-      // Hit reaction: tiny pulse, restored to template scale.
-      if (m.hitT > 0) { m.hitT = Math.max(0, m.hitT - dt); }
+      // Hit reaction: tiny pulse, restored to template scale. The pulse is frozen by hit-stop with the attack pose.
+      if (m.hitT > 0) { m.hitT = Math.max(0, m.hitT - this.animDt); }
       if (m.hitT > 0) m.group.scale.setScalar(m.sizeScale * (1 + m.hitT * 0.25));
       else if (m.group.scale.x !== m.sizeScale) m.group.scale.setScalar(m.sizeScale);
       this.updateOneMob(m, d, dx, dz, dt, time, inInst, i, list);
@@ -2656,13 +2712,15 @@ export class Game {
       const run = moving ? 1 : 0;
       const sw = Math.sin(time * 7 + m.stagger * 1.7) * 0.6 * run;
       for (let k = 0; k < an.legs.length; k++) an.legs[k].rotation.x = sw * (k % 2 === 0 ? 1 : -1);
-      for (let k = 0; k < an.arms.length; k++) an.arms[k].rotation.x = -sw * (k % 2 === 0 ? 0.8 : -0.8) + (m.attackAnim >= 0 ? -Math.sin(Math.min(1, m.attackAnim) * Math.PI) * 1.4 : 0);
+      // Attack: windup raise, fast slam through the active window, ease back (shared with the hero phase model).
+      const mobSwing = m.attackAnim >= 0 ? mobSwingAngle(m.attackAnim) * (m.sizeScale > 1.4 ? 0.85 : 1) : 0;
+      for (let k = 0; k < an.arms.length; k++) an.arms[k].rotation.x = -sw * (k % 2 === 0 ? 0.8 : -0.8) + mobSwing;
       for (let k = 0; k < an.wings.length; k++) an.wings[k].rotation.z = Math.sin(time * 6 + k) * 0.4 + 0.2;
       if (an.tail) an.tail.rotation.y = Math.sin(time * 3 + m.stagger) * 0.35;
       if (an.floats) m.group.position.y = m.y + an.floatBase + Math.sin(time * 2 + m.stagger) * 0.22;
     }
-    if (m.attackAnim >= 0) { m.attackAnim += dt / 0.42; if (m.attackAnim >= 1) m.attackAnim = -1; }
-    if (m.castAnim >= 0) { m.castAnim += dt / 0.5; if (m.castAnim >= 1) m.castAnim = -1; }
+    if (m.attackAnim >= 0) { m.attackAnim += this.animDt / MOB_ATTACK_DUR; if (m.attackAnim >= 1) m.attackAnim = -1; }
+    if (m.castAnim >= 0) { m.castAnim += this.animDt / CAST_DUR; if (m.castAnim >= 1) m.castAnim = -1; }
     if (m.special?.kind === 'holiday') {
       // Weak point glow: dim by default, bright and pulsing while it is open.
       if ((m.exposed ?? 0) > 0) m.exposed = Math.max(0, (m.exposed ?? 0) - dt);
@@ -2684,14 +2742,20 @@ export class Game {
       m.abilityCd[k] = ab.cd;
       m.castAnim = 0;
       this.effects.playSkill(ab.kind, ab.vfx, m.x, m.y, m.z, m.yaw, ab.range, ab.radius, ab.color, 0xffffff);
-      // Boss slam: double shockwave, dust and snow kicked up, heavy camera shake.
+      // Boss slam: double shockwave, dust and snow kicked up, heavy camera shake. The impact beat lands on the cast's
+      // contact frame with a finisher hit-stop.
       if ((m.kind === 'dungeonboss' || m.kind === 'worldboss') && (ab.kind === 'ring' || ab.kind === 'aoe')) {
         const sr = Math.max(5.5, (ab.radius || 5) * 1.15);
-        this.effects.shockwave(m.x, m.y, m.z, ab.color, sr, 0.8, 0, 0.75, 0xffffff, true);
-        this.effects.shockwave(m.x, m.y, m.z, 0xffffff, sr * 0.58, 0.55, 0.08, 0.35, ab.color, false);
-        this.effects.dust(m.x, m.y, m.z, 0xb4a894, 14, Math.max(1.4, sr * 0.35));
-        this.effects.snowPuff(m.x, m.y, m.z, 8, Math.max(1.2, sr * 0.4));
-        this.effects.addShake(0.8);
+        const slamColor = ab.color;
+        this.scheduleImpact(contactTime(CAST_DUR, CAST_PHASES), () => {
+          if (m.dead) return;
+          this.effects.shockwave(m.x, m.y, m.z, slamColor, sr, 0.8, 0, 0.75, 0xffffff, true);
+          this.effects.shockwave(m.x, m.y, m.z, 0xffffff, sr * 0.58, 0.55, 0.08, 0.35, slamColor, false);
+          this.effects.dust(m.x, m.y, m.z, 0xb4a894, 14, Math.max(1.4, sr * 0.35));
+          this.effects.snowPuff(m.x, m.y, m.z, 8, Math.max(1.2, sr * 0.4));
+          this.effects.addShake(0.8);
+          this.hitStop = Math.max(this.hitStop, HITSTOP.finisher);
+        });
       }
       // Holiday boss: every big attack leaves the weak point open for a few seconds.
       if (m.special?.kind === 'holiday' && !((m.exposed ?? 0) > 0)) {
@@ -2704,12 +2768,17 @@ export class Game {
       else if (d <= Math.max(ab.range, 4) + 1.5) this.mobAbilityDamage(m, ab.pct, ab.name);
       return;
     }
-    // Basic attack.
+    // Basic attack: windup in the windup phase, damage and slash VFX on the contact frame.
     if (d <= 2.7 + m.radius && m.attackCd <= 0) {
       m.attackCd = 1.55 + (m.stagger % 3) * 0.12;
       m.attackAnim = 0;
-      this.effects.slash(m.x + Math.sin(m.yaw) * 1.2, m.y, m.z + Math.cos(m.yaw) * 1.2, m.yaw, m.abilities[0]?.color ?? 0xffffff, 3, 2.2, 0.28);
-      this.mobAbilityDamage(m, 0.85, 'strike');
+      const sx = m.x + Math.sin(m.yaw) * 1.2, sz = m.z + Math.cos(m.yaw) * 1.2, sy = m.y, syaw = m.yaw, scol = m.abilities[0]?.color ?? 0xffffff;
+      this.scheduleImpact(contactTime(MOB_ATTACK_DUR, ATTACK_PHASES), () => {
+        if (m.dead || Math.hypot(m.x - this.pos.x, m.z - this.pos.z) > 6) return;
+        this.effects.slash(sx, sy, sz, syaw, scol, 3, 2.2, 0.28);
+        this.mobAbilityDamage(m, 0.85, 'strike');
+        this.hitStop = Math.max(this.hitStop, HITSTOP.light * 0.75);
+      });
     }
     void time; void idx; void list;
   }
@@ -2731,9 +2800,9 @@ export class Game {
     if (d > 0.2) m.yaw = Math.atan2(dx, dz);
     m.group.position.set(m.x, 0, m.z);
     m.group.rotation.y = m.yaw;
-    this.arena.botRig.update(dt, time, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: m.attackAnim, cast: m.castAnim });
-    if (m.attackAnim >= 0) { m.attackAnim += dt / 0.42; if (m.attackAnim >= 1) m.attackAnim = -1; }
-    if (m.castAnim >= 0) { m.castAnim += dt / 0.5; if (m.castAnim >= 1) m.castAnim = -1; }
+    this.arena.botRig.update(this.animDt, this.animTime, { state: moving ? 'run' : 'idle', move: moving ? 1 : 0, attack: m.attackAnim, cast: m.castAnim, variant: swingVariant(m.stagger) });
+    if (m.attackAnim >= 0) { m.attackAnim += this.animDt / MOB_ATTACK_DUR; if (m.attackAnim >= 1) m.attackAnim = -1; }
+    if (m.castAnim >= 0) { m.castAnim += this.animDt / CAST_DUR; if (m.castAnim >= 1) m.castAnim = -1; }
     if (this.arena.over || this.arena.pvp) return;
     m.aiTimer -= dt; if (m.aiTimer > 0) return; m.aiTimer = 0.25;
     for (let k = 0; k < m.abilities.length; k++) {
@@ -2745,7 +2814,15 @@ export class Game {
       if (ab.kind !== 'ring' && ab.kind !== 'aoe' || d <= ab.radius + 1.5) this.mobAbilityDamage(m, ab.pct, ab.name);
       return;
     }
-    if (d <= 3.2 && m.attackCd <= 0) { m.attackCd = 1.5; m.attackAnim = 0; this.effects.slash(m.x + Math.sin(m.yaw) * 1.2, 0, m.z + Math.cos(m.yaw) * 1.2, m.yaw, 0xffc23a, 3, 2.4, 0.28); this.mobAbilityDamage(m, 0.9, 'strike'); }
+    if (d <= 3.2 && m.attackCd <= 0) {
+      m.attackCd = 1.5; m.attackAnim = 0;
+      const sx = m.x + Math.sin(m.yaw) * 1.2, sz = m.z + Math.cos(m.yaw) * 1.2, syaw = m.yaw;
+      this.scheduleImpact(contactTime(MOB_ATTACK_DUR, ATTACK_PHASES), () => {
+        if (this.arena?.bot !== m || m.dead || this.arena.over) return;
+        this.effects.slash(sx, 0, sz, syaw, 0xffc23a, 3, 2.4, 0.28);
+        this.mobAbilityDamage(m, 0.9, 'strike');
+      });
+    }
   }
 
   // ============================================================ INTERACTION / PROMPTS
@@ -2854,11 +2931,13 @@ export class Game {
       if (this.input.keyPressed('Digit6')) this.useSkill(5);
       if (this.input.keyPressed('KeyH')) { const p = this.save.inventory.find((i) => i.baseId === 'potion_health'); if (p) { const r = this.useItem(p.uid); if (r.ok) this.ui?.toast(r.message, 'good'); } }
     }
-    // Hit stop (brief freeze on heavy hits) and boss slow motion shorten the simulation step, not the frame rate.
+    // Hit stop freezes only the animation clocks (attack pose and victim reaction).
     let sdt = dt;
     const sm = this.slowMo.step(dt);
-    if (this.hitStop > 0) { this.hitStop = Math.max(0, this.hitStop - dt); sdt = dt * 0.08; }
+    if (this.hitStop > 0) this.hitStop = Math.max(0, this.hitStop - dt);
     else if (sm < 1) sdt = dt * sm;
+    this.animDt = this.hitStop > 0 ? 0 : sdt;
+    this.animTime += this.animDt;
     this.lastDt = dt;
     // Queued spell impact beats (delayed visuals only; damage is already applied).
     for (let i = this.pendingFx.length - 1; i >= 0; i--) {
@@ -2939,7 +3018,7 @@ export class Game {
     const rig = this.rig;
     const kind = rig.weaponKind;
     const blade = kind === 'vow' || kind === 'twin' || kind === 'sunblade';
-    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0.1 && this.attackAnim <= 0.82;
+    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES);
     if (!swinging) { this.effects.bladeSwing(false, 0); return; }
     rig.weapon.updateWorldMatrix(true, false);
     const span = bladeTrailSpan(kind);
