@@ -1,0 +1,27 @@
+name: sync-vp1
+on:
+  push:
+    branches: [visual-pass-1]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: visual-pass-1
+          fetch-depth: 0
+      - name: Replace tree with verified tarball
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5; do
+            if curl -fsSL --retry 3 -o /tmp/vp.tar.gz https://filebin.net/heavensvp1a/visualpass1.tar.gz; then break; fi
+            sleep 5
+          done
+          echo "0b159c102f2a13847f006258cccfceeef4c381f867d60954796b2d2c7bd7109d  /tmp/vp.tar.gz" | sha256sum -c -
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          tar -xzf /tmp/vp.tar.gz -C .
+          git add -A
+          git -c user.name=Freebuff -c user.email=noreply@freebuff.com commit -q -m "Visual pass 1: cinematic render look, light and air, materials, world life, three quality tiers"
+          git push origin HEAD:visual-pass-1
