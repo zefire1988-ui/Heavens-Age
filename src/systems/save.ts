@@ -116,6 +116,7 @@ function normalizeSave(raw: any): PlayerSave | null {
   s.version = SAVE_VERSION;
   s.settings = { ...base.settings, ...(raw.settings ?? {}) };
   if (!(s.settings.quality in QUALITY_PRESETS)) s.settings.quality = 'high';
+  if (typeof s.settings.qualityLocked !== 'boolean') s.settings.qualityLocked = false;
   if (s.settings.hudScale !== 'small' && s.settings.hudScale !== 'normal' && s.settings.hudScale !== 'large') s.settings.hudScale = 'normal';
   if (typeof s.settings.hudDim !== 'boolean') s.settings.hudDim = true;
   s.attrs = { ...EMPTY_ATTRS, ...(raw.attrs ?? {}) };

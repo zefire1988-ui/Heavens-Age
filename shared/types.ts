@@ -215,6 +215,8 @@ export interface QuestState {
 
 export interface SettingsSave {
   quality: 'low' | 'medium' | 'high' | 'ultra';
+  /** True when the player picked a preset in the menu; false means the device picker chooses on load. */
+  qualityLocked?: boolean;
   volume: number;
   sensitivity: number;
   showPerf: boolean;

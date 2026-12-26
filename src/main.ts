@@ -4,6 +4,8 @@ import '@fontsource/inter/400.css';
 import '@fontsource/inter/600.css';
 import './styles.css';
 import { EngineRenderer } from './core/renderer';
+import { resolveQualityForLoad, deviceHints, isPhoneHints } from './core/quality';
+import { msaaFor } from '../shared/quality';
 import { Input } from './core/input';
 import { GameAudio } from './core/audio';
 import { Game } from './core/game';
@@ -92,8 +94,10 @@ async function enterWorld(save: PlayerSave, opts: { fresh: boolean; authToken: s
 
 function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadContent>>, t0: number, fresh: boolean, authToken: string | null = null): void {
   const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
-  const renderer = new EngineRenderer(canvas);
-  renderer.setQuality(save.settings.quality);
+  // Tier picked on load: ?perf=low|medium|high forces one, else the player's locked choice, else the device.
+  const quality = resolveQualityForLoad(save, window.location.search);
+  const renderer = new EngineRenderer(canvas, { antialias: msaaFor(quality, isPhoneHints(deviceHints())) });
+  renderer.setQuality(quality);
   renderer.gl.info.autoReset = false;
   const input = new Input(canvas);
   input.enabled = false;

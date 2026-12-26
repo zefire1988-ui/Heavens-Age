@@ -11,7 +11,7 @@ import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
-import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, type BuildMats } from './buildings';
+import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
@@ -392,7 +392,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const glowM = markPlain(H.mat('cit_glow_' + id, S.glow, 0.4, 0.1, S.glow, 2.2));
   // Woven cloth banner: generated weave map with a trim border and diamond emblem in the continent colours.
   const bannerM = bannerMaterial(H, 'cit_banner_' + id, S.banner, S.trim, S.banner, 0.1, id);
-  const glassM = markPlain(H.mat('cit_glass_' + id, 0x2c2118, 0.35, 0.1, S.glow, 0.6));
+  const glassM = registerWindowGlass(markPlain(H.mat('cit_glass_' + id, 0x2c2118, 0.35, 0.1, S.glow, 0.6)));
   const fireM = markPlain(H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4));
   const darkM = markPlain(H.mat('cit_dark_' + id, 0x1a1c22, 0.8, 0.2));
   const timberM = surfaceMat(H, 'cit_timber', S.timber ?? 0x4a3424, 0.86, 0.04, 'wood', 2.4, 0.85);
@@ -416,10 +416,10 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
   plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
   const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), inlayM);
-  // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
-  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.01; inner.receiveShadow = true; g.add(inner);
-  // Cobbled avenue from the gate to the monument.
-  H.box(g, inlayM, 9.5, 0.06, 22, 0, CITADEL_FLOOR_Y + 0.03, 35, 0, 0, 0, false);
+  // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
+  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.001; inner.receiveShadow = true; g.add(inner);
+  // Cobbled avenue from the gate to the monument (sunk so its top is flush with the floor, not 6 cm proud).
+  H.box(g, inlayM, 9.5, 0.06, 22, 0, CITADEL_FLOOR_Y - 0.029, 35, 0, 0, 0, false);
 
   // Rock plinth under the whole citadel (tall cliff-crag plinth for Stormreach).
   const plinthH = id === 6 ? 5.2 : id === 4 || id === 8 ? 2.6 : 1.9, plinthOut = id === 6 ? 5.6 : id === 4 || id === 8 ? 3.8 : 3.0;

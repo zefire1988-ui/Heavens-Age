@@ -3,7 +3,31 @@
 // (with the built-in fallback on every preset). Lanterns are small iron frames with a warm core and a small glow.
 import * as THREE from 'three';
 import { stdMat, glowSpriteMat } from '../core/materials';
+import { getTextures } from '../core/textures';
 import { useSurface, markPlain, type WorldMapName } from '../core/worldTex';
+
+// Window glass materials, so the day-night clock can light them up from dusk to dawn (emissive rises with night).
+const glassMats = new Set<THREE.MeshStandardMaterial>();
+export function registerWindowGlass(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  glassMats.add(m);
+  return m;
+}
+let lastGlassNight = -1;
+/** Sets the window glow for the current night factor (0 day, 1 deep night). Cheap: only uniform values change. */
+export function setWindowGlow(night: number): void {
+  if (Math.abs(night - lastGlassNight) < 0.01) return;
+  lastGlassNight = night;
+  const k = Math.max(0, Math.min(1, night));
+  const ei = 0.45 + 2.9 * k * k + 0.5 * k;
+  for (const m of glassMats) m.emissiveIntensity = ei;
+}
+// Shared wind time for the hanging cloth (banners). World copies its clock in every frame.
+const bannerTime = { value: 0 };
+const bannerWind = { value: 1 };
+export function setBannerWind(timeU: { value: number }, windU: { value: number }): void {
+  bannerTime.value = timeU.value;
+  bannerWind.value = windU.value;
+}
 
 export interface MonHelpers {
   mat: (key: string, color: number, roughness?: number, metalness?: number, emissive?: number, emissiveIntensity?: number, extra?: any) => THREE.MeshStandardMaterial;
@@ -69,7 +93,7 @@ export function makeBuildingMats(H: MonHelpers, prefix: string, c: BuildColours,
     roof: surfaceMat(H, `${prefix}_roof`, c.roof, 0.7, 0.12, 'roof', rep.roof ?? 3.2, 0.95),
     timber: surfaceMat(H, `${prefix}_timber`, c.timber ?? 0x4a3424, 0.86, 0.04, 'wood', rep.timber ?? 2.2, 0.85),
     door: surfaceMat(H, `${prefix}_door`, c.door ?? 0x3a2a1c, 0.8, 0.05, 'wood', rep.door ?? 1.4, 0.85),
-    glass: markPlain(H.mat(`${prefix}_glass`, 0x2c2118, 0.35, 0.1, c.glassGlow ?? 0xffb050, 0.6)),
+    glass: registerWindowGlass(markPlain(H.mat(`${prefix}_glass`, 0x2c2118, 0.35, 0.1, c.glassGlow ?? 0xffb050, 0.6))),
     iron: markPlain(H.mat('bld_iron', 0x1c1e24, 0.55, 0.72)),
     ...(c.gold !== undefined ? { gold: markPlain(H.mat(`${prefix}_gold`, c.gold, 0.3, 0.9, 0x2a1a00, 0.2)) } : {}),
     ...(c.fire !== undefined ? { fire: markPlain(H.mat(`${prefix}_fire`, c.fire, 0.4, 0.1, c.fire, 2.4)) } : {})
@@ -172,9 +196,26 @@ export function signBoardTexture(kind: 'arena' | 'daily' | 'general', seed = 0):
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.needsUpdate = true; return tex;
 }
 
-/** Cloth banner material: woven map in the continent banner colour with the trim colour emblem; marked plain for the audit. */
+/** Cloth banner material: woven map in the continent banner colour with the trim colour emblem, a soft cloth sheen and
+ *  a vertex-shader wind ripple that moves the hanging end. Marked plain for the audit (the woven map is its texture). */
 export function bannerMaterial(H: MonHelpers, key: string, base: number, trim: number, glow = 0, glowInt = 0.12, seed = 0): THREE.MeshStandardMaterial {
-  return markPlain(H.mat(key, 0xffffff, 0.86, 0.02, glow, glowInt, { map: bannerClothTexture(base, trim, seed) }));
+  void H; void key;
+  const m = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0.82, metalness: 0.02, emissive: glow, emissiveIntensity: glowInt,
+    map: bannerClothTexture(base, trim, seed), normalMap: getTextures().clothNormal, normalScale: new THREE.Vector2(0.9, 0.9),
+    sheen: 0.55, sheenRoughness: 0.48, sheenColor: new THREE.Color(trim).lerp(new THREE.Color(0xffffff), 0.55), envMapIntensity: 0.35
+  });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uBTime = bannerTime; sh.uniforms.uBWind = bannerWind;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uBTime; uniform float uBWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float bHang = smoothstep(0.05, 0.95, 1.0 - uv.y);
+        transformed.z += sin(uBTime * 1.9 + position.x * 1.6 + position.y * 0.7) * 0.085 * uBWind * bHang;
+        transformed.x += cos(uBTime * 1.35 + position.y * 1.3) * 0.032 * uBWind * bHang;`);
+  };
+  m.customProgramCacheKey = () => 'banner-wind';
+  return markPlain(m);
 }
 
 /** Gable triangle wall (in the local XY plane at depth z), textured with the wall material. */

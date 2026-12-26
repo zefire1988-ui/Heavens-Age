@@ -1127,7 +1127,7 @@ export class Panels {
     const dbtn = (v: boolean, label: string): string => `<button class="btn small ${(st.hudDim !== false) === v ? 'primary' : 'secondary'}" data-a="hudDim" data-v="${v ? 'on' : 'off'}">${label}</button>`;
     const body = `<div class="cols"><div>
       <div class="card"><h3>Graphics Quality</h3><div class="action-row">${qbtn('low', 'Low')}${qbtn('medium', 'Medium')}${qbtn('high', 'High')}${qbtn('ultra', 'Ultra')}</div>
-        <div class="small muted" style="margin-top:8px;line-height:1.5">Current preset: <b>${st.quality}</b>. Low: no post effects, no shadows, 0.75 pixel ratio (best for phones). Medium: bloom, film grade, shadows, 1.0 pixel ratio. High: adds motion blur, depth of field in the showcase and boss cameras, god rays, three mountain layers, 2048 shadows, 1.35 pixel ratio. Ultra: 2.0 pixel ratio, 4096 shadows and the longest view distance.</div></div>
+        <div class="small muted" style="margin-top:8px;line-height:1.5">Current preset: <b>${st.quality}</b>. The preset is picked from your device on load; this menu locks your own choice, and <b>?perf=low|medium|high</b> in the address forces a tier for one load. Low: cheap bloom, colour grade, no shadows, no depth blur, no god rays, no water reflection, fewer particles, 0.75 pixel ratio (best for phones). Medium: full bloom, far depth blur, shadows, god rays, valley fog, birds, 1.0 pixel ratio. High: adds water reflection, camera motion blur, window light shafts, full motes and 2048 shadows, 1.35 pixel ratio. Ultra: 2.0 pixel ratio, 4096 shadows and the longest view distance.</div></div>
       <div class="card"><h3>Audio</h3><div class="kv"><span>Master volume</span><b>${Math.round(st.volume * 100)}%</b></div><div class="action-row"><button class="btn small secondary" data-a="vol" data-d="-0.1">− 10%</button><button class="btn small secondary" data-a="vol" data-d="0.1">+ 10%</button><button class="btn small secondary" data-a="vol" data-d="0" data-set="0">Mute</button></div></div>
       <div class="card"><h3>Controls &amp; Display</h3><div class="kv"><span>HUD size</span><b>${HUD_SCALE_LABEL[(st.hudScale as HudScaleName) ?? 'normal']}</b></div><div class="action-row">${hbtn('small', 'Small')}${hbtn('normal', 'Normal')}${hbtn('large', 'Large')}</div>
         <div class="small muted" style="margin-top:6px;line-height:1.5">Scales the whole main-screen HUD: quest panel, player bar, counters, minimap, action buttons, joystick, HP and MENU buttons, hotbar and helper. The layout also follows your screen size. Saved with your hero.</div>
@@ -1350,7 +1350,7 @@ export class Panels {
       // Settings / menu
       case 'quality': {
         const q = d.q as 'low' | 'medium' | 'high' | 'ultra';
-        save.settings.quality = q; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.applyHeroQuality(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
+        save.settings.quality = q; save.settings.qualityLocked = true; g.renderer.setQuality(q); (g.world as any).setQuality?.(q); g.applyHeroQuality(q); g.saveSoon(); this.ui.toast(`Graphics preset: ${q}.`, 'info'); this.rerender(); return;
       }
       case 'hudScale': {
         const v = d.v as HudScaleName;

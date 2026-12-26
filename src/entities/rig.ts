@@ -955,7 +955,7 @@ function loftClothGeo(knots: ClothKnot[], seg: number, rows: number, fold: Cloth
 // to toe; each ring is an ellipse half-width rx and half-height ry centred at (cx, cy). Smooth normals give the ankle,
 // instep and toe-box curves.
 type FootKnot = [number, number, number, number, number?];
-function loftFootGeo(knots: FootKnot[], seg: number, rows: number): THREE.BufferGeometry {
+function loftFootGeo(knots: FootKnot[], seg: number, rows: number, flatBottom = -1e9): THREE.BufferGeometry {
   const z0 = knots[0][0], z1 = knots[knots.length - 1][0];
   const at = (z: number): [number, number, number, number] => {
     let k = 0;
@@ -966,18 +966,36 @@ function loftFootGeo(knots: FootKnot[], seg: number, rows: number): THREE.Buffer
     return [L(a[1], b[1]), L(a[2], b[2]), L(a[3], b[3]), L(a[4] ?? 0, b[4] ?? 0)];
   };
   const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const flat = flatBottom > -1e8;
   for (let j = 0; j <= rows; j++) {
     const t = j / rows, z = z0 + (z1 - z0) * t;
     const [rx, ry, cy, cx] = at(z);
     for (let i = 0; i <= seg; i++) {
       const u = i / seg, th = (i / seg) * Math.PI * 2;
-      pos.push(cx + rx * Math.sin(th), cy + ry * Math.cos(th), z);
+      let y = cy + ry * Math.cos(th);
+      // Flat tread: the lower curve of the ring is pressed down to the sole plane so the shoe sits flat on the floor.
+      if (flat && y < flatBottom + 0.013) y = flatBottom;
+      pos.push(cx + rx * Math.sin(th), y, z);
       uv.push(u * 2, t * 3);
     }
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
     const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
-    idx.push(a, b, c, b, d, c);
+    // Winding chosen so the face normals point outward (the loft rings run top -> +x -> bottom -> -x).
+    idx.push(a, c, b, b, c, d);
+  }
+  // Close the heel and toe ends with a centre fan (no open, ragged rims on the sneaker).
+  const n = seg + 1;
+  for (const end of [0, 1] as const) {
+    const row = end === 0 ? 0 : rows;
+    const [rx, ry, cy, cx] = at(end === 0 ? z0 : z1);
+    let my = cy; if (flat && my < flatBottom) my = flatBottom;
+    const ci = pos.length / 3;
+    pos.push(cx, my, end === 0 ? z0 : z1); uv.push(0.5, end === 0 ? 0 : 3);
+    for (let i = 0; i < seg; i++) {
+      const a = row * n + i, b = a + 1;
+      if (end === 0) idx.push(a, b, ci); else idx.push(b, a, ci);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -2460,14 +2478,18 @@ export class HeroRig {
         // of the shin and tapers to a slim ankle, while the knee cap reads as a joint with a soft crease above it and a
         // slight indent below (no stuck-on round pad). Cloth folds bunch above the elastic ankle cuff.
         const segL = Math.max(12, Math.round(18 * Math.max(0.55, cfg.seg)));
+        // The trouser ends in a gathered cuff above the shoe (shin y -0.345 = about 0.29 m above the floor), so the
+        // ankle and the shoe read full length instead of the cuff sitting on the floor.
         sb.add(loftClothGeo([
-          [-0.46, 0.058, 0.058, 0, 0.0, 0.056], [-0.43, 0.062, 0.062, 0, 0.002, 0.06],
-          [-0.38, 0.07, 0.068, 0, 0.006, 0.076], [-0.31, 0.083, 0.078, 0, 0.008, 0.095],
-          [-0.24, 0.09, 0.082, 0, 0.004, 0.099], [-0.17, 0.09, 0.084, 0, 0.0, 0.089],
+          [-0.345, 0.056, 0.058, 0, 0.0, 0.056], [-0.3, 0.071, 0.072, 0, 0.003, 0.074],
+          [-0.265, 0.066, 0.068, 0, 0.005, 0.072], [-0.215, 0.079, 0.076, 0, 0.008, 0.088],
+          [-0.17, 0.09, 0.084, 0, 0.0, 0.089],
           [-0.11, 0.088, 0.086, 0, 0.006, 0.082], [-0.055, 0.088, 0.088, 0, 0.008, 0.081],
           [0.0, 0.086, 0.102, 0, 0.012, 0.08], [0.045, 0.081, 0.087, 0, 0.008, 0.074],
           [0.08, 0.07, 0.072, 0, 0.006, 0.068],
         ], segL, this.detail === 'low' ? 7 : 11, { amp: 0.04, n: 6, n2: 10, phase: 0.9, creases: 0.3 }), m.pants, 0, 0, 0);
+        // Rolled trouser cuff ring at the hem, above the shoe.
+        sb.add(tor(0.064, 0.011, 18, 6), m.pants, 0, -0.333, 0.002, Math.PI / 2, 0, 0, 1, 1, 1.05);
       }
       {
         // Chunky skater sneaker built around a real foot last, all matte rubber and cloth (no metal): a smooth rounded
@@ -2476,19 +2498,19 @@ export class HeroRig {
         const fSeg = Math.max(10, Math.round(16 * Math.max(0.55, cfg.seg)));
         const fRows = this.detail === 'low' ? 5 : 8;
         sb.add(loftFootGeo([
-          [-0.125, 0.014, 0.012, -0.609], [-0.095, 0.076, 0.017, -0.604], [-0.03, 0.09, 0.02, -0.601],
-          [0.05, 0.096, 0.02, -0.601], [0.115, 0.094, 0.019, -0.602], [0.172, 0.086, 0.017, -0.604],
-          [0.225, 0.07, 0.014, -0.607], [0.25, 0.05, 0.012, -0.609], [0.272, 0.02, 0.007, -0.614],
-        ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
+          [-0.125, 0.05, 0.014, -0.607], [-0.095, 0.08, 0.017, -0.604], [-0.03, 0.092, 0.02, -0.601],
+          [0.05, 0.098, 0.02, -0.601], [0.115, 0.096, 0.019, -0.602], [0.172, 0.088, 0.017, -0.604],
+          [0.225, 0.074, 0.014, -0.607], [0.252, 0.056, 0.012, -0.609], [0.272, 0.03, 0.008, -0.613],
+        ], fSeg, this.detail === 'low' ? 3 : 5, SOLE_Y), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, soleDark);
         sb.add(loftFootGeo([
-          [-0.1066, 0.014, 0.012, -0.585], [-0.0861, 0.08, 0.024, -0.584], [-0.0246, 0.1, 0.03, -0.581],
+          [-0.1066, 0.056, 0.02, -0.584], [-0.0861, 0.084, 0.024, -0.582], [-0.0246, 0.1, 0.03, -0.581],
           [0.0492, 0.108, 0.03, -0.581], [0.1148, 0.106, 0.028, -0.583], [0.1722, 0.096, 0.024, -0.583],
-          [0.2255, 0.076, 0.019, -0.586], [0.2583, 0.045, 0.013, -0.59], [0.2706, 0.012, 0.007, -0.595],
+          [0.2255, 0.078, 0.019, -0.586], [0.2583, 0.05, 0.014, -0.59], [0.2706, 0.026, 0.009, -0.594],
         ], fSeg, this.detail === 'low' ? 3 : 5), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
         sb.add(loftFootGeo([
-          [-0.0943, 0.034, 0.022, -0.562], [-0.0697, 0.078, 0.055, -0.529], [-0.0328, 0.082, 0.07, -0.512],
-          [0.0164, 0.088, 0.066, -0.516], [0.0697, 0.098, 0.058, -0.524], [0.1189, 0.104, 0.05, -0.532],
-          [0.1681, 0.099, 0.042, -0.539], [0.2132, 0.081, 0.034, -0.545], [0.246, 0.042, 0.02, -0.556],
+          [-0.0943, 0.058, 0.05, -0.5], [-0.0697, 0.076, 0.072, -0.498], [-0.0328, 0.085, 0.082, -0.508],
+          [0.0164, 0.09, 0.072, -0.513], [0.0697, 0.098, 0.06, -0.522], [0.1189, 0.104, 0.052, -0.53],
+          [0.1681, 0.099, 0.044, -0.538], [0.2132, 0.082, 0.036, -0.545], [0.246, 0.048, 0.024, -0.556],
         ], fSeg, fRows), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, sneakerUp);
         // Thin cream rubber toe bumper wrapped round the front of the toe box.
         sb.add(loftFootGeo([
@@ -2496,8 +2518,11 @@ export class HeroRig {
         ], fSeg, 4), m.matte, 0, 0, 0, 0, 0, 0, 1, 1, 1, rubberCream);
         // Fine cream lace bars across the instep.
         for (let i = 0; i < 4; i++) sb.add(rbox(0.07, 0.006, 0.012, 0.003), m.matte, 0, -0.455 - i * 0.007, 0.045 + i * 0.0246, 0.26, 0, 0, 1, 1, 1, rubberCream);
-        // Padded ankle collar around the trouser cuff (no floating side tag).
-        sb.add(tor(0.07, 0.022, 18, 8), m.matte, 0, -0.43, -0.005, Math.PI / 2, 0, 0, 1, 1.05, 1, sneakerUp);
+        // Dark ribbed sock / ankle inside the shoe, rising from the shoe collar up under the trouser cuff (same matte
+        // bin, no extra draw call). The ankle is above the shoe collar, not buried in the sole.
+        sb.add(new THREE.CylinderGeometry(0.052, 0.047, 0.24, 12, 1, true), m.matte, 0, -0.41, 0.004, 0, 0, 0, 1, 1, 1, new THREE.Color(0x1b2238));
+        // Slim padded ankle collar at the shoe opening (hugs the sock; was a thick ring that read as a round pant cuff).
+        sb.add(tor(0.056, 0.008, 18, 8), m.matte, 0, -0.452, -0.002, Math.PI / 2, 0, 0, 1, 1.08, 1, sneakerUp);
       }
       sb.build(shin);
     }
