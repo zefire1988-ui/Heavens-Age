@@ -21,6 +21,7 @@ import { computeStats, playerDamage, monsterDamage, planUpgrade, formatCoins, xp
 import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor } from '../../shared/jobs';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
+import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
 import { FASHION_SETS, findFashion } from '../../shared/fashion';
 import { clamp, lerp, makeUid } from '../../shared/rng';
@@ -94,6 +95,13 @@ export class Game {
   private heroFill: THREE.DirectionalLight | null = null;
   private heroContact: THREE.Mesh | null = null;
   private heroRigSpd = 0; private heroPrevX = 0; private heroPrevZ = 0;
+  // Walkable floor field state: reusable scratch objects (no per-frame allocation) and the fall state for stepping
+  // off a platform edge. heroFloorReads is the number of height-field grid cells read in the last frame.
+  private heroFall: FallState = { vy: 0, grounded: true };
+  private heroMove: FloorMoveResult = { x: 0, z: 0, blocked: false, hasSample: false, height: 0, standable: true, reads: 0 };
+  private heroSample: FloorSample = { height: 0, standable: true };
+  private heroSampleFresh = false;
+  heroFloorReads = 0;
   // Animation-only one-shot clip timers (hit flinch, dodge roll + settle) and the reused rig animation input object
   // (mutated every frame, so the hero animation allocates nothing).
   private heroHitAnim = -1; private heroDodgeAnim = -1;
@@ -206,12 +214,13 @@ export class Game {
     this.mp = clamp(this.save.mp || this.stats.maxMp, 0, this.stats.maxMp);
     this.pos.set(this.save.pos.x, this.save.pos.y, this.save.pos.z);
     this.yaw = this.save.pos.yaw; this.camYaw = this.yaw;
-    // Make sure the saved Y is on the terrain.
+    // Make sure the saved Y is on the terrain, then snap the feet onto the drawn town/citadel floor.
     const cont = continentAt(this.pos.x, this.pos.z);
     this.continentId = cont;
     this.pos.y = this.world.groundVisualY(this.pos.x, this.pos.z);
     this.world.setContinent(cont);
     this.world.update(0.016, 0, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.snapHeroToFloor();
     this.rebuildRig();
     this.world.setOwnedTown(this.save.guildhouse.owned ? this.save.guildhouse.townId : '');
     this.syncCitadelState();
@@ -1232,13 +1241,23 @@ export class Game {
     const cont = continent !== undefined ? continent : continentAt(x, z);
     if (this.dungeon) this.exitDungeon(true);
     if (this.arena) this.exitArena(true);
-    this.pos.set(x, this.world.groundVisualY(x, z), z); this.camYaw = this.yaw; this.netTp = true;
+    this.pos.set(x, 0, z); this.camYaw = this.yaw; this.netTp = true;
     if (cont !== this.continentId) this.switchContinent(cont, true);
     this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.snapHeroToFloor();
     this.rig.root.position.copy(this.pos);
     this.camera.position.set(this.pos.x - Math.sin(this.camYaw) * this.camDist, this.pos.y + 4, this.pos.z - Math.cos(this.camYaw) * this.camDist);
     this.refreshPet();
     this.persist();
+  }
+
+  /** Puts the hero's feet on the drawn floor surface at his current position (spawn, teleport, continent switch).
+   *  Same height-field lookup as the per-frame step, so the hero never starts or lands inside a raised slab. */
+  private snapHeroToFloor(): void {
+    this.heroFall.vy = 0; this.heroFall.grounded = true;
+    this.heroSampleFresh = false;
+    if (this.dungeon || this.arena) { this.pos.y = 0; return; }
+    this.pos.y = this.world.floorHeightAt(this.pos.x, this.pos.z);
   }
 
   // ============================================================ LOOT DROPS + PET PICKUP
@@ -1467,8 +1486,9 @@ export class Game {
     this.effects.reset();
     this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
     this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
-    // Return to the entrance in the open world.
-    this.pos.set(d.rt.def.pos.x, groundHeight(d.rt.def.pos.x, d.rt.def.pos.z + 9), d.rt.def.pos.z + 9); this.camYaw = this.yaw;
+    // Return to the entrance in the open world, on the drawn floor surface at that point.
+    this.pos.set(d.rt.def.pos.x, 0, d.rt.def.pos.z + 9); this.camYaw = this.yaw;
+    this.snapHeroToFloor();
     this.rig.root.position.copy(this.pos);
     this.spawnInitialMonsters();
     this.camera.position.set(this.pos.x - Math.sin(this.camYaw) * this.camDist, this.pos.y + 5, this.pos.z - Math.cos(this.camYaw) * this.camDist);
@@ -1570,7 +1590,8 @@ export class Game {
     this.effects.reset();
     this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
     this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
-    this.pos.set(a.returnPos.x, groundHeight(a.returnPos.x, a.returnPos.z), a.returnPos.z); this.yaw = a.returnPos.yaw; this.camYaw = this.yaw;
+    this.pos.set(a.returnPos.x, 0, a.returnPos.z); this.yaw = a.returnPos.yaw; this.camYaw = this.yaw;
+    this.snapHeroToFloor();
     this.rig.root.position.copy(this.pos);
     this.hp = Math.max(1, Math.round(this.stats.maxHp * 0.6)); this.mp = this.stats.maxMp;
     this.spawnInitialMonsters();
@@ -2021,7 +2042,7 @@ export class Game {
     for (let i = 0; i < 2; i++) {
       const t = (gy - origin.y) / dy; if (t <= 0) return null;
       const x = origin.x + dx * t, z = origin.z + dz * t;
-      gy = this.dungeon || this.arena ? 0 : groundHeight(x, z);
+      gy = this.dungeon || this.arena ? 0 : this.world.floorHeightAt(x, z);
       if (i === 1) return { x, z };
     }
     return null;
@@ -2060,7 +2081,7 @@ export class Game {
       else if (this.dungeon) { pt.x = clamp(pt.x, -17, 17); pt.z = clamp(pt.z, -32.5, 34); }
       else { pt.x = clamp(pt.x, -5950, 5950); pt.z = clamp(pt.z, -7450, 7450); }
       this.moveTarget = pt;
-      this.effects.ring(pt.x, (this.dungeon || this.arena ? 0 : groundHeight(pt.x, pt.z)), pt.z, 0xffe6a8, 0.9, 0.32);
+      this.effects.ring(pt.x, (this.dungeon || this.arena ? 0 : this.world.floorHeightAt(pt.x, pt.z)), pt.z, 0xffe6a8, 0.9, 0.32);
     }
   }
   toggleFovMode(): 'wide' | 'cinematic' {
@@ -2110,11 +2131,11 @@ export class Game {
       mx = this.dodgeDx; mz = this.dodgeDz; moving = true;
       const rollSpeed = this.mountOn ? 12 : 27;
       const nx = this.pos.x + mx * rollSpeed * dt, nz = this.pos.z + mz * rollSpeed * dt;
-      this.clampMove(nx, nz);
+      this.moveHero(nx, nz);
     } else if (!frozen && stick) {
       mx = fx * _move.y - fz * _move.x; mz = fz * _move.y + fx * _move.x;
       const len = Math.hypot(mx, mz) || 1; mx /= len; mz /= len; moving = true;
-      this.clampMove(this.pos.x + mx * speed * dt, this.pos.z + mz * speed * dt);
+      this.moveHero(this.pos.x + mx * speed * dt, this.pos.z + mz * speed * dt);
     } else if (!frozen && this.moveTarget) {
       // Click / tap-to-move: run straight to the ordered point and stop there.
       const dx = this.moveTarget.x - this.pos.x, dz = this.moveTarget.z - this.pos.z; const d = Math.hypot(dx, dz);
@@ -2122,7 +2143,7 @@ export class Game {
       else {
         mx = dx / d; mz = dz / d; moving = true;
         const step = Math.min(d, speed * dt);
-        this.clampMove(this.pos.x + mx * step, this.pos.z + mz * step);
+        this.moveHero(this.pos.x + mx * step, this.pos.z + mz * step);
         if (step >= d) this.moveTarget = null;
       }
     }
@@ -2135,7 +2156,8 @@ export class Game {
       const leanTarget = Math.max(-1, Math.min(1, (dy * turn) / Math.max(0.0001, dt) * 0.05));
       this.lean = lerp(this.lean, leanTarget, Math.min(1, dt * 10));
     } else this.lean = lerp(this.lean, 0, Math.min(1, dt * 8));
-    if (this.dungeon || inArena) this.pos.y = 0; else this.pos.y = this.world.groundVisualY(this.pos.x, this.pos.z);
+    if (this.dungeon || inArena) this.pos.y = 0;
+    else this.updateHeroFloor(dt);
 
     // Continent switching.
     if (!this.dungeon && !inArena) {
@@ -2199,7 +2221,7 @@ export class Game {
   }
 
   private updateCamera(dt: number, time: number): void {
-    const groundAt = (x: number, z: number): number => (this.dungeon || this.arena) ? 0 : groundHeight(x, z);
+    const groundAt = (x: number, z: number): number => (this.dungeon || this.arena) ? 0 : this.world.floorHeightAt(x, z);
     const sh = this.effects.shake;
     const sx = sh > 0 ? (Math.random() - 0.5) * sh * 0.6 : 0;
     const sy = sh > 0 ? (Math.random() - 0.5) * sh * 0.5 : 0;
@@ -2331,15 +2353,42 @@ export class Game {
     }
   }
 
-  /** Clamps a move target inside the current playable bounds. */
-  private clampMove(nx: number, nz: number): void {
+  /** Clamps a move target inside the current playable bounds and moves the hero across the walkable floor field.
+   *  Inside a town or citadel a drawn surface higher than the step limit acts as a wall: the hero stops in that axis
+   *  and slides along the other one. The sample of the final cell is kept for this frame's vertical update. */
+  private moveHero(nx: number, nz: number): void {
     if (this.arena) {
-      const r = Math.hypot(nx, nz); if (r < 20) { this.pos.x = nx; this.pos.z = nz; } else { this.pos.x = nx / r * 20; this.pos.z = nz / r * 20; }
+      const r = Math.hypot(nx, nz); if (r > 20) { nx = nx / r * 20; nz = nz / r * 20; }
     } else if (this.dungeon) {
-      this.pos.x = clamp(nx, -17.5, 17.5); this.pos.z = clamp(nz, -33, 35);
+      nx = clamp(nx, -17.5, 17.5); nz = clamp(nz, -33, 35);
     } else {
-      this.pos.x = clamp(nx, -5950, 5950); this.pos.z = clamp(nz, -7450, 7450);
+      nx = clamp(nx, -5950, 5950); nz = clamp(nz, -7450, 7450);
     }
+    if (this.dungeon || this.arena) { this.pos.x = nx; this.pos.z = nz; this.heroSampleFresh = false; return; }
+    const field = this.world.floorFieldAt(nx, nz);
+    if (!field) { this.pos.x = nx; this.pos.z = nz; this.heroSampleFresh = false; return; }
+    const res = stepOnFloor(field, this.pos.x, this.pos.z, nx, nz, this.pos.y, this.heroMove, CLIMB_LIMIT);
+    this.heroFloorReads = res.reads;
+    this.pos.x = res.x; this.pos.z = res.z;
+    this.heroSampleFresh = res.hasSample;
+    if (res.hasSample) { this.heroSample.height = res.height; this.heroSample.standable = res.standable; }
+  }
+
+  /** Vertical hero update: one grid read per frame normally (the move's own cell sample is reused), then snap to the
+   *  surface within the step limit, block a taller surface, or fall off an edge and land on the floor below. */
+  private updateHeroFloor(dt: number): void {
+    if (this.dungeon || this.arena) {
+      this.pos.y = 0; this.heroFall.vy = 0; this.heroFall.grounded = true; this.heroSampleFresh = false; this.heroFloorReads = 0;
+      return;
+    }
+    if (this.heroSampleFresh) {
+      this.heroSampleFresh = false;
+    } else {
+      const field = this.world.floorFieldAt(this.pos.x, this.pos.z);
+      if (field) { field.sample(this.pos.x, this.pos.z, this.heroSample); this.heroFloorReads = 1; }
+      else { this.heroSample.height = this.world.groundVisualY(this.pos.x, this.pos.z); this.heroSample.standable = true; this.heroFloorReads = 0; }
+    }
+    this.pos.y = applyFloorSurface(this.heroSample, this.pos.y, dt, this.heroFall, STEP_LIMIT, CLIMB_LIMIT);
   }
 
   private switchContinent(cont: number, silent = false): void {
@@ -2348,6 +2397,7 @@ export class Game {
     this.clearOpenMobs(); this.clearDrops(); this.summon = null;
     this.world.setContinent(cont);
     this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
+    this.snapHeroToFloor();
     this.spawnWorldBosses();
     this.spawnInitialMonsters();
     const c = CONTINENTS[cont];
