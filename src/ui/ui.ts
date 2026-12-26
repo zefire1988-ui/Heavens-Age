@@ -11,6 +11,8 @@ import { hudScaleFor, type HudScaleName } from '../../shared/hudScale';
 import { hudModeFor, layoutCssVars } from '../../shared/hudLayout';
 import { setLabelScale } from '../core/labels';
 import { promptText } from '../../shared/npcPrompt';
+import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
+import { safeZoneRadius } from '../core/spawnRules';
 
 /** Idle time before the HUD fades to half (ms). */
 const HUD_DIM_IDLE_MS = 4000;
@@ -885,6 +887,18 @@ export class UI implements GameUi {
     };
     if (!g.inDungeon && !g.arena) {
       const content = g.content;
+      // Wilderness layer: town safe-zone rings, dirt roads and named hunting grounds.
+      for (const t of g.world.townInfos) {
+        const tx = cx + (t.x - px) * k, ty = cy + (t.z - pz) * k, rr = safeZoneRadius(t) * k;
+        ctx.strokeStyle = 'rgba(255,230,176,0.55)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(tx, ty, rr, 0, Math.PI * 2); ctx.stroke();
+        for (const plan of roadPlans(t.id, t.capital)) {
+          ctx.strokeStyle = 'rgba(214,176,118,0.75)'; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(cx + (t.x + plan.dx * plan.startR - px) * k, cy + (t.z + plan.dz * plan.startR - pz) * k);
+          ctx.lineTo(cx + (t.x + plan.dx * plan.endR - px) * k, cy + (t.z + plan.dz * plan.endR - pz) * k); ctx.stroke();
+        }
+      }
+      for (const hg of huntingGroundsForContinent(g.continentId)) { dot(hg.x, hg.z, '#9cff8a', 3, 'diamond', '#143a12'); label(hg.x, hg.z, hg.name, '#c8ffb0'); }
       for (const l of content.landmarks) if (l.continent === g.continentId) { dot(l.x, l.z, '#7fe8ff', 3, 'diamond'); label(l.x, l.z, l.name.replace(/^The /, '').slice(0, 18), '#9fe8ff'); }
       for (const t of g.world.townInfos) { dot(t.x, t.z, t.capital ? '#ffd25a' : '#ffb347', t.capital ? 4 : 3, 'square', '#3a2604'); label(t.x, t.z, t.name); }
       for (const p of g.world.portals) dot(p.x, p.z, '#c77aff', 3, 'diamond', '#2a1040');

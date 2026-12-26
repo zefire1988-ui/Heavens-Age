@@ -57,7 +57,7 @@ function buildCapital(id: number): BuiltCitadel {
 
 const built = Array.from({ length: 9 }, (_, id) => buildCapital(id));
 
-test('new hero spawn: clear south gate avenue in all nine citadels, camera boom clear and monument behind the camera', () => {
+test('new hero spawn: hero faces south down the avenue to the open gate, camera boom clear and monument behind camera', () => {
   const save = newSave('NewHero');
   const c0 = continentCenter(0);
   assert.equal(save.pos.x, c0.x + TOWN_PLACES[0].ox);
@@ -70,12 +70,15 @@ test('new hero spawn: clear south gate avenue in all nine citadels, camera boom 
     const y = s.height;
     assert.ok(!anyBlockerContains(blockers, x, y + 0.5, z) && !anyBlockerContains(blockers, x, y + 1.4, z), `${t.id}: hero spawn is not inside a wall`);
     const spot = { x, y, z };
+    // Facing south (yaw 0): hero forward is (sin yaw, cos yaw) = +z, straight down the avenue to the south gate at local z 48 and the road.
+    const fwd = { x: Math.sin(save.pos.yaw), z: Math.cos(save.pos.yaw) };
+    assert.ok(fwd.z > 0.99 && Math.abs(fwd.x) < 1e-6, `${t.id}: hero faces the south gate`);
     assert.ok(cameraBoomClear(spot, blockers, 0, 0.32, 10.5), `${t.id}: camera boom from spawn is clear`);
     const cp = Math.cos(0.32), sp = Math.sin(0.32);
     const camX = x, camZ = z - cp * 10.5, camY = y + 2.05 + sp * 10.5;
     assert.ok(!anyBlockerContains(blockers, camX, camY, camZ), `${t.id}: camera sits in the open`);
-    // The central monument is at local (0, 0). Camera and hero are both south of it (z > centre) and the hero is
-    // further south than the camera, so the monument is never between them.
+    // The central monument is at local (0, 0). Camera and hero are both north of it (z > centre) and the camera is
+    // further north than the hero, so the monument is behind the camera, never between camera and hero.
     assert.ok(camZ > t.z + 1 && z > camZ, `${t.id}: camera is between the monument and the hero (cam z ${(camZ - t.z).toFixed(1)}, hero z 34)`);
     void root;
   }

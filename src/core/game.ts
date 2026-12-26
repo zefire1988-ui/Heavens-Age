@@ -30,6 +30,7 @@ import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInve
 import { addXp as addXpPure, chooseJob as chooseJobPure, advanceJob as advanceJobPure, performRebirth as performRebirthPure, restatAttributes, allocateAttr, canRestatNow, canRebirth, jobGate, levelOf, rebirthBonusPercent } from '../systems/progression';
 import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
 import { inTownSafeZone, inTownSpawnExclusion, monsterMayStep, openWorldEngageAllowed } from './spawnRules';
+import { huntingGroundsForContinent, inHuntingGroundReserve, starterTownAt, starterLevelBand, type HuntingGround } from './wilds';
 import { getTextures } from './textures';
 import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
@@ -77,6 +78,8 @@ interface Mob {
   exposed?: number; weakMesh?: THREE.Object3D | null;
   attackAnim: number; castAnim: number; aiTimer: number; stagger: number; wanderT: number; wanderA: number; deathT: number; hitT: number; damageDealt: number; phase: number; enraged: boolean; sizeScale: number;
   elite?: 'elite' | 'champion' | null; packAlert?: boolean; kbT?: number; kbX?: number; kbZ?: number;
+  /** Hunting-ground packs are deterministic, stay spawned at their ground and are never elite or champion. */
+  huntingGroundId?: string; huntingPack?: number;
 }
 interface DropEntity { group: THREE.Group; kind: 'item' | 'gold' | 'orb'; baseId: string; count: number; amount: number; x: number; y: number; z: number; t: number; pulling: boolean; vx: number; vy: number; vz: number; size: number; }
 interface PartyMember { token: string; name: string; ai: boolean; role: 'tank' | 'healer' | 'dps'; lineId: string | null; tier: number; level: number; maxHp: number; }
@@ -980,10 +983,50 @@ export class Game {
   private spawnInitialMonsters(): void {
     this.spawnTimer = 0.2;
     this.clearTownExcludedMobs();
+    // Named hunting grounds outside the 150 m clear area are always populated first.
+    this.spawnHuntingGroundPacks();
     // Retry each initial spawn a few times so a transient reject (town exclusion, boss site, slope) never leaves the
     // player without normal monsters at the start.
     for (let i = 0; i < 9; i++) {
       for (let tries = 0; tries < 12; tries++) { if (this.spawnOneMonster(true)) break; }
+    }
+  }
+  /** Picks the monster definition for one hunting-ground member: its pack's level, inside the ground's level band. */
+  private huntingMonster(list: MonsterDef[], ground: HuntingGround, level: number, seed: number): MonsterDef | null {
+    const band = list.filter((d) => d.level >= ground.levelMin && d.level <= ground.levelMax);
+    const pool = band.filter((d) => d.level === level);
+    const use = pool.length > 0 ? pool : band.length > 0 ? band : list;
+    if (use.length === 0) return null;
+    let best = use[0], bd = Math.abs(best.level - level);
+    for (const d of use) { const dd = Math.abs(d.level - level); if (dd < bd) { bd = dd; best = d; } }
+    const same = use.filter((d) => Math.abs(d.level - level) === bd);
+    return same[Math.abs(seed) % same.length];
+  }
+  /** Ensures every hunting ground on the current continent has its small packs (2-3 monsters, no elites). */
+  private spawnHuntingGroundPacks(): void {
+    if (this.dungeon || this.arena) return;
+    const list = this.content.monstersByContinent[this.continentId];
+    if (!list || list.length === 0) return;
+    for (const ground of huntingGroundsForContinent(this.continentId)) {
+      for (let pi = 0; pi < ground.packs.length; pi++) {
+        const pack = ground.packs[pi];
+        // Skip when any member of this pack is still present (alive or its corpse is fading): no duplicates.
+        if (this.openMobs.some((m) => m.huntingGroundId === ground.id && m.huntingPack === pi)) continue;
+        for (let mi = 0; mi < pack.members.length; mi++) {
+          const member = pack.members[mi];
+          if (inTownSpawnExclusion(member.x, member.z, TOWN_FLATS)) continue;
+          const seed = ground.packs.length * 17 + pi * 7 + mi;
+          const def = this.huntingMonster(list, ground, member.level, seed);
+          if (!def) continue;
+          const mob = this.createMonsterMob(def, member.level === def.level ? undefined : member.level);
+          mob.x = member.x; mob.z = member.z; mob.y = groundHeight(member.x, member.z);
+          mob.homeX = mob.x; mob.homeZ = mob.z; mob.yaw = (seed * 1.7) % (Math.PI * 2);
+          mob.elite = null; mob.huntingGroundId = ground.id; mob.huntingPack = pi;
+          mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
+          this.openMobs.push(mob); this.mobRoot.add(mob.group);
+          if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
+        }
+      }
     }
   }
   private pickSpawnPoint(minR: number, maxR: number): { x: number; z: number; y: number } | null {
@@ -992,6 +1035,7 @@ export class Game {
       const x = clamp(this.pos.x + Math.cos(a) * r, -5950, 5950), z = clamp(this.pos.z + Math.sin(a) * r, -7450, 7450);
       if (continentAt(x, z) !== this.continentId) continue;
       if (inTownSpawnExclusion(x, z, TOWN_FLATS)) continue;
+      if (inHuntingGroundReserve(x, z)) continue;
       const y = groundHeight(x, z);
       if (y < 3 || slopeAt(x, z) > 0.55) continue;
       return { x, y, z };
@@ -1004,13 +1048,23 @@ export class Game {
     // Prefer monsters near the player's level.
     const near = list.filter((d) => Math.abs(d.level - this.level) <= Math.max(6, this.level * 0.08));
     const pool = near.length >= 3 ? near : list;
-    const def = pool[Math.floor(Math.random() * pool.length)];
     const pt = this.pickSpawnPoint(initial ? 16 : 26, initial ? 36 : 52);
     if (!pt) return false;
+    // Starter zone (250 m around any town): only the town's low level band, small packs of 2-3, never elite/champion.
+    const starter = starterTownAt(pt.x, pt.z);
+    let spawnDef: MonsterDef;
+    if (starter) {
+      const band = starterLevelBand(starter);
+      const low = list.filter((d) => d.level >= band.min && d.level <= band.max);
+      const use = low.length > 0 ? low : pool;
+      spawnDef = use[Math.floor(Math.random() * use.length)];
+    } else spawnDef = pool[Math.floor(Math.random() * pool.length)];
     // Avoid spawning inside a world boss.
     for (const [, b] of this.activeBosses) { if (!b.dead && (b.x - pt.x) ** 2 + (b.z - pt.z) ** 2 < 150) return false; }
     // Packs: monsters gather in small groups so fights feel like swarms, not single duels.
-    const packSize = initial ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1 + Math.floor(Math.random() * 3) + (Math.random() < 0.25 ? 1 : 0);
+    const packSize = starter
+      ? 2 + Math.floor(Math.random() * 2)
+      : initial ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1 + Math.floor(Math.random() * 3) + (Math.random() < 0.25 ? 1 : 0);
     const aliveRegular = this.openMobs.reduce((n, m) => n + (!m.dead && m.kind === 'monster' ? 1 : 0), 0);
     const room = Math.max(0, 16 - aliveRegular);
     let spawned = 0;
@@ -1019,10 +1073,12 @@ export class Game {
       const mx = clamp(pt.x + Math.cos(a) * r, -5950, 5950), mz = clamp(pt.z + Math.sin(a) * r, -7450, 7450);
       if (continentAt(mx, mz) !== this.continentId) continue;
       if (inTownSpawnExclusion(mx, mz, TOWN_FLATS)) continue;
-      const mob = this.createMonsterMob(def);
+      if (inHuntingGroundReserve(mx, mz)) continue;
+      const mob = this.createMonsterMob(spawnDef);
       const roll = Math.random();
       // Elites and champions: tougher with a visible aura. Rewards and drop chances stay exactly the same.
-      const elite: 'elite' | 'champion' | null = roll < 0.025 ? 'champion' : roll < 0.11 ? 'elite' : null;
+      // The first 250 m around every town is a starter zone: normal monsters only, no elites or champions.
+      const elite: 'elite' | 'champion' | null = starter ? null : roll < 0.025 ? 'champion' : roll < 0.11 ? 'elite' : null;
       mob.x = mx; mob.y = groundHeight(mx, mz); mob.z = mz; mob.homeX = mx; mob.homeZ = mz; mob.yaw = Math.random() * 6.28;
       if (elite) this.makeElite(mob, elite);
       mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
@@ -2756,7 +2812,7 @@ export class Game {
       if (m.rig) { this.updateArenaBot(m, dt, time); continue; }
       const dx = this.pos.x - m.x, dz = this.pos.z - m.z; const d2 = dx * dx + dz * dz; const d = Math.sqrt(d2);
       // Despawn far normal monsters in the open world.
-      if (m.kind === 'monster' && !inInst && d2 > 130 * 130 && !m.aggro) { m.group.removeFromParent(); const k = list.indexOf(m); if (k >= 0) list.splice(k, 1); continue; }
+      if (m.kind === 'monster' && !inInst && !m.huntingGroundId && d2 > 130 * 130 && !m.aggro) { m.group.removeFromParent(); const k = list.indexOf(m); if (k >= 0) list.splice(k, 1); continue; }
       // Hit reaction: tiny pulse, restored to template scale. The pulse is frozen by hit-stop with the attack pose.
       if (m.hitT > 0) { m.hitT = Math.max(0, m.hitT - this.animDt); }
       if (m.hitT > 0) m.group.scale.setScalar(m.sizeScale * (1 + m.hitT * 0.25));
@@ -3077,6 +3133,7 @@ export class Game {
         this.spawnTimer = 1.4;
         let regular = 0, bosses = 0;
         for (const m of this.openMobs) { if (m.dead) continue; if (m.kind === 'monster') regular++; else bosses++; }
+        this.spawnHuntingGroundPacks();
         if (regular < 9) this.spawnOneMonster(false);
         // Respawn world bosses whose timer ran out while online.
         const wantBosses = this.content.worldBossesByContinent[this.continentId].length + (holidayBossForEvent(this.holidayNow()?.id) ? 1 : 0);
