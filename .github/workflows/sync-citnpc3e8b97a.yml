@@ -1,0 +1,27 @@
+name: sync citadel npc safezone
+on:
+  push:
+    branches: [citadel-npc-safezone]
+    paths: ['.sync-citnpc3e8b97a']
+jobs:
+  sync:
+    if: github.event.head_commit.message == 'ci sync citadel-npc-safezone 3e8b97a'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: citadel-npc-safezone
+          fetch-depth: 0
+      - name: fetch and extract
+        run: |
+          curl -sSL -o /tmp/x.tgz https://filebin.net/citnpc3e8b97a1683/citnpc.tgz
+          echo "b834f847c801a303f7cf6e0cdacf773a1baeb7a48f210d3d96e175486b3128a2  /tmp/x.tgz" | sha256sum -c -
+          tar -xzf /tmp/x.tgz -C .
+          rm -f .sync-citnpc3e8b97a .github/workflows/sync-citnpc3e8b97a.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Sync citadel npc safezone 3e8b97a"
+          git push origin HEAD:citadel-npc-safezone
