@@ -16,6 +16,7 @@ import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
 import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, setWindowGlow, setBannerWind, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
+import { buildFloorField, pickFloorField, type FloorField, type FloorSample } from './floorField';
 
 const CHUNK = 200;
 const MAX_TREES = 1600;
@@ -29,6 +30,19 @@ const _rot = new THREE.Matrix4();
 const _plane = new THREE.Plane(), _clip = new THREE.Vector4(), _q = new THREE.Vector4();
 const _cDuskSun = new THREE.Color(0xff9550), _cMoon = new THREE.Color(0x9fb8ff), _cDuskFog = new THREE.Color(0xffb07a), _cNightFog = new THREE.Color(0x0c1424);
 const _cWhite = new THREE.Color(0xffffff), _cBird = new THREE.Color(0x1c2430);
+
+/** Drawn plaza floor of a plain town: raised stone disc (top TOWN_FLOOR_Y, sloped outer rim to the terrain), flush
+ *  inner inlay. Shared by buildTown and the walkable floor field tests so both sample the same real meshes. */
+export function addTownFloor(g: THREE.Group, c: ContinentDef): void {
+  // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
+  const plazaM = wetStone('town_plaza_' + c.id, c.ground.rock); useSurface(plazaM, 'wall', 20, 0.9);
+  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), plazaM);
+  plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
+  const plaza2M = wetStone('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex()); useSurface(plaza2M, 'cliff', 7, 0.8);
+  const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), plaza2M);
+  // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
+  plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.001; plazaInner.receiveShadow = true; g.add(plazaInner);
+}
 
 export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday'; x: number; y: number; z: number; townId: string; group: THREE.Group; }
 export interface PortalInfo { id: string; name: string; x: number; y: number; z: number; tier: number; def: DungeonDef; }
@@ -593,6 +607,8 @@ export class World {
 
   private landmarkGroup = new THREE.Group();
   private townGroup = new THREE.Group();
+  // Walkable floor height fields, one per built town/citadel on the current continent (built once in buildTowns).
+  private floorFields: FloorField[] = [];
   // Solid town/citadel buildings for camera collision: oriented boxes that turn with the building (yaw only).
   private camBlockers: CamBlocker[] = [];
   private portalGroup = new THREE.Group();
@@ -1478,7 +1494,31 @@ export class World {
     this.markLowDetail();
     this.applyTownDetail();
     this.rebuildCamBlockers();
+    // Walkable floor field per town: sampled once from the real drawn floor meshes on a 0.5 m grid.
+    this.floorFields = [];
+    for (let i = 0; i < this.townGroup.children.length && i < this.townInfos.length; i++) {
+      const root = this.townGroup.children[i];
+      const info = this.townInfos[i];
+      this.floorFields.push(buildFloorField(root, info.x, info.z, info.capital ? 62 : 48, info.y));
+    }
     this.auditTownLook();
+  }
+
+  /** Walkable floor field whose built-up area contains (x, z), or null in the open world. */
+  floorFieldAt(x: number, z: number): FloorField | null {
+    return pickFloorField(this.floorFields, x, z);
+  }
+
+  /** One-cell floor query at (x, z) inside a town/citadel, or null outside every built-up area. */
+  floorSample(x: number, z: number, out?: FloorSample): FloorSample | null {
+    const f = pickFloorField(this.floorFields, x, z);
+    return f ? f.sample(x, z, out) : null;
+  }
+
+  /** Drawn standing surface height at (x, z): the town/citadel floor field inside a town, else the drawn terrain surface. */
+  floorHeightAt(x: number, z: number): number {
+    const f = pickFloorField(this.floorFields, x, z);
+    return f ? f.sample(x, z).height : this.groundVisualY(x, z);
   }
 
   /** Flags small town/citadel decor (trim, window bars, small props, marker glows) as optional detail for the low tier. */
@@ -1564,14 +1604,7 @@ export class World {
     const houseMats: BuildMats = makeBuildingMats(H, 'town_h_' + c.id, { wall: wallColor, stone: c.ground.rock, roof: roofColor, glassGlow: glowHex, gold: 0xffc23a });
 
     // Plaza disc slightly raised.
-    // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
-    const plazaM = wetStone('town_plaza_' + c.id, c.ground.rock); useSurface(plazaM, 'wall', 20, 0.9);
-    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), plazaM);
-    plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
-    const plaza2M = wetStone('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex()); useSurface(plaza2M, 'cliff', 7, 0.8);
-    const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), plaza2M);
-    // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
-    plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.001; plazaInner.receiveShadow = true; g.add(plazaInner);
+    addTownFloor(g, c);
 
     // Buildings around the plaza.
     const seed = hash2(t.x | 0, t.z | 0, c.seed);
