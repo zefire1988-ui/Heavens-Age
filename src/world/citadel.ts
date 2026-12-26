@@ -10,6 +10,7 @@ import type { TownDef } from '../../shared/types';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { addNpcFigure } from '../entities/npcRig';
+import { buildCitadelLayout, buildAvenueStatues } from './citadelLayout';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
 import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
@@ -415,14 +416,10 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   // Merged wooden props near the plaza edge: crates, barrels and fences (folded into the timber bucket).
   const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y), timberM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
 
-  // Raised stone plaza with a ring inlay. The slab top is exactly CITADEL_FLOOR_Y, the height the player ground function uses.
+  // Raised stone base slab under the whole citadel: top is exactly CITADEL_FLOOR_Y. The avenues and octagonal
+  // grand court are laid 1 mm proud on top of it (see citadelLayout.ts) so the floor field reads one flat floor.
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
   plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
-  const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), inlayM);
-  // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
-  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.001; inner.receiveShadow = true; g.add(inner);
-  // Cobbled avenue from the gate to the monument (sunk so its top is flush with the floor, not 6 cm proud).
-  H.box(g, inlayM, 9.5, 0.06, 22, 0, CITADEL_FLOOR_Y - 0.029, 35, 0, 0, 0, false);
 
   // Rock plinth under the whole citadel (tall cliff-crag plinth for Stormreach).
   const plinthH = id === 6 ? 5.2 : id === 4 || id === 8 ? 2.6 : 1.9, plinthOut = id === 6 ? 5.6 : id === 4 || id === 8 ? 3.8 : 3.0;
@@ -434,8 +431,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Curtain wall ring (radius 50) with a gap at the south for the grand gate, and wall towers at the joints.
   const R = 50;
-  curtainRing(H, M, g, { R, segs: 20, gapHalf: 0.36, h: wallH, t: 2.5, baseH: 1.6, merlonH: 1.05, slits: true, buttress: id === 6 || id === 0 });
-  const TOW = [0, 36, 144, 180, 216, 252, 288, 324];
+  // Four gate openings: south (pi/2), north (-pi/2), east (0) and west (pi).
+  curtainRing(H, M, g, { R, segs: 20, gapHalf: 0.36, gaps: [Math.PI / 2, -Math.PI / 2, 0, Math.PI], h: wallH, t: 2.5, baseH: 1.6, merlonH: 1.05, slits: true, buttress: id === 6 || id === 0 });
+  const TOW = [30, 60, 120, 150, 210, 240, 300, 330];
   for (const deg of TOW) {
     const a = deg * Math.PI / 180, x = Math.cos(a) * R, z = Math.sin(a) * R;
     const th = (S.towerH ?? 18) + (deg % 72 === 0 ? 2.2 : 0);
@@ -461,119 +459,46 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   buildMonument(mon, id, H, ctx.spin);
 
   // Keep / donjon at the north gap of the inner ring.
-  const keepX = 0, keepZ = -43.2;
+  // Keep beside the north avenue (north-west of it), clear of the avenue, the temple terraces and the curtain wall.
+  const keepW = S.keepW ?? 12, keepD = S.keepD ?? 10;
+  const keepX = -(8.8 + keepW / 2);
+  const keepZ = -(Math.sqrt(Math.max(100, 48.6 * 48.6 - Math.pow(8.8 + keepW, 2))) - keepD / 2);
   keepTower(H, M, g, keepX, keepZ, {
-    shape: S.keep ?? 'square', w: S.keepW ?? 12, d: S.keepD ?? 10, h: S.keepH ?? 20, roof: S.keepRoof ?? 'battlement', roofH: S.keepRoofH,
+    shape: S.keep ?? 'square', w: keepW, d: keepD, h: S.keepH ?? 20, roof: S.keepRoof ?? 'battlement', roofH: S.keepRoofH,
     machicolation: true, cornerTurrets: id === 0, lanternColor: S.glow
   });
   buildLandmark(H, M, g, id, ctx, t);
 
   // Chapel: a small buttressed chapel with a bell tower (the great Lantern Bell Tower for Stormreach).
   if (id === 6) {
-    chapel(H, M, g, -42.5, 0, Math.PI / 2, { w: 8, d: 12, h: 8, tower: 'belfry', towerH: 30, spireH: 15.5, lanternColor: S.glow });
+    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 8, d: 12, h: 8, tower: 'belfry', towerH: 30, spireH: 15.5, lanternColor: S.glow });
   } else if (id === 7) {
-    chapel(H, M, g, -43, 0, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.2, roofMat: M.roof, tower: 'none', lanternColor: 0xffd58a });
-    minaret(H, M, g, -41.5, 7.6, { w: 2.6, h: 16, roofMat: M.roof, base: false });
+    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.2, roofMat: M.roof, tower: 'none', lanternColor: 0xffd58a });
+    minaret(H, M, g, -21.2, 27.2, { w: 2.6, h: 16, roofMat: M.roof, base: false });
   } else {
-    chapel(H, M, g, -42.5, 0, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.4, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, tower: 'spire', towerH: 8.6, spireH: 4.8, lanternColor: S.glow });
+    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.4, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, tower: 'spire', towerH: 8.6, spireH: 4.8, lanternColor: S.glow });
   }
 
-  // Market square: four stalls facing each other in two pairs across the plaza, a well and a waystone.
-  const stallAt: [number, number, number][] = [[25.5, 11.5, 0], [25.5, 20.5, Math.PI], [-25.5, 11.5, 0], [-25.5, 20.5, Math.PI]];
-  for (let i = 0; i < stallAt.length; i++) marketStall(H, M, g, stallAt[i][0], stallAt[i][1], stallAt[i][2], i, S.glow);
-  townWell(H, M, g, 29, 2.4, 1.55);
-  waystone(H, M, g, -13.5, 34.5, Math.PI / 2);
-
-  // Extra town houses in the north-east and north-west gaps: timber-framed and jettied, kasbah mud-brick, or wharf houses.
-  for (const sx of [-1, 1]) {
-    const hx = sx * 27.5, hz = -27.5, ry = sx > 0 ? -Math.PI / 4 : Math.PI / 4;
-    if (S.extra === 'kasbah' || S.extra === 'palace') kasbahHouse(H, M, g, hx, hz, ry, { w: 8, d: 8, h: 6.6, roofMat: M.roof, lanternColor: S.glow });
-    else if (S.extra === 'wharf') timberHouse(H, M, g, hx, hz, ry, { w: 6.8, d: 7.5, h: 12.5, storeys: 3, jetty: 0.5, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, hoist: true, lanternColor: S.glow });
-    else timberHouse(H, M, g, hx, hz, ry, { w: 8, d: 7.5, h: 10.2, storeys: 2, jetty: 0.45, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, chimney: true, lanternColor: S.glow });
-  }
-
-  // Ring of banners and braziers inside the walls.
-  for (const deg of [0, 45, 135, 180, 225, 315]) {
-    const a = deg * Math.PI / 180, r = 38.2, x = Math.cos(a) * r, z = Math.sin(a) * r;
-    H.cyl(g, darkM, 0.14, 0.2, 11, x, 6.1, z, 6);
-    H.box(g, bannerM, 0.14, 4.8, 2.3, x, 8.1, z + 1.25, 0, 0, 0, false);
-    H.box(g, trimM, 0.2, 0.34, 2.6, x, 10.5, z + 1.25, 0, 0, 0, false);
-    H.sphere(g, trimM, 0.26, x, 11.8, z, 1, 1.2, 1, false);
-  }
-  for (const sx of [-1, 1]) {
-    H.cyl(g, darkM, 0.14, 0.2, 10, sx * 6.4, 5.6, 41, 6);
-    H.box(g, bannerM, 2.1, 4.4, 0.14, sx * 6.4, 7.6, 41.9, 0, 0, 0, false);
-    H.box(g, trimM, 2.4, 0.32, 0.2, sx * 6.4, 9.95, 41.9, 0, 0, 0, false);
-    H.sphere(g, trimM, 0.26, sx * 6.4, 10.9, 41, 1, 1.2, 1, false);
-  }
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2 + Math.PI / 8, r = 24;
-    addBrazier(g, H, Math.cos(a) * r, CITADEL_FLOOR_Y, Math.sin(a) * r, 1.4, 0xffb060);
-  }
-  // Inner statue pairs on the main avenue.
-  for (const sx of [-1, 1]) {
-    const st = new THREE.Group(); st.position.set(sx * 8.5, 0.7, 30); st.rotation.y = sx * 0.2; g.add(st);
-    H.box(st, house.stone, 2.8, 2.2, 2.8, 0, 1.1, 0);
-    H.cyl(st, house.wall, 0.85, 1.15, 4.2, 0, 4.4, 0, 8);
-    H.sphere(st, house.wall, 0.7, 0, 6.9, 0, 1, 1.1, 1);
-    H.cyl(st, trimM, 0.62, 0.85, 0.5, 0, 7.4, 0, 8);
-    H.box(st, trimM, 1.9, 2.6, 0.35, sx * 1.0, 4.8, 0.5, 0, 0, sx * 0.15);
-  }
-
-  // Service buildings around the plaza (radius 41.5), skipping the south avenue.
-  const kinds: ('forge' | 'bank' | 'guild' | 'hall' | 'house')[] = ['forge', 'bank', 'guild', 'hall', 'house', 'hall'];
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2 + Math.PI / 8;
-    if (Math.abs(a - Math.PI / 2) < 0.7) continue;
-    const kind = kinds[i % kinds.length];
-    const r = 41.5; const bx = Math.cos(a) * r, bz = Math.sin(a) * r;
-    const hg = new THREE.Group(); hg.position.set(bx, 0.55, bz); hg.rotation.y = -a - Math.PI / 2; g.add(hg);
-    const w = kind === 'house' ? 12 : 15, d = 10, h = kind === 'house' ? 6.2 : 7.5;
-    // Real medieval house: stone plinth and ground storey, timber-framed upper storey, recessed door and windows,
-    // slate gable roof (or the biome roof shape) and two small iron lanterns beside the door.
-    buildHouse(hg, H, house, { w, d, h, roofKind, special: kind === 'house' ? 'house' : kind, lanternScale: 1.05, lanternColor: 0xffc878 });
-    const eave = 1.4 + h;
-    if (kind === 'forge') {
-      const cx = w / 2 + 1.7;
-      H.box(hg, house.stone, 3.0, eave + 2.6, 3.0, cx, (eave + 2.6) / 2, -1.4);
-      H.box(hg, house.stone, 3.5, 0.5, 3.5, cx, eave + 2.8, -1.4);
-      H.box(hg, house.iron, 1.9, 1.9, 0.2, cx, 3.0, 0.16, 0, 0, 0, false);
-      H.box(hg, fireM, 1.5, 1.5, 0.16, cx, 3.0, 0.26, 0, 0, 0, false);
-      H.glowSprite(hg, 0xff8a3a, 2.6, cx, 3.1, 0.8, 0.55);
-    } else if (kind === 'bank') {
-      for (let k = -2; k <= 2; k++) { H.cyl(hg, house.stone, 0.42, 0.52, 5.0, k * 3.0, 2.5, d / 2 + 2.0, 10); H.box(hg, trimM, 1.3, 0.34, 1.3, k * 3.0, 5.25, d / 2 + 2.0, 0, 0, 0, false); }
-      H.box(hg, house.timber, 13.4, 0.6, 1.5, 0, 5.7, d / 2 + 2.0);
-    } else if (kind === 'guild') {
-      H.box(hg, trimM, 2.0, 0.45, 0.28, 0, 4.9, d / 2 + 0.5, 0, 0, 0.6, false);
-      H.box(hg, trimM, 2.0, 0.45, 0.28, 0, 4.9, d / 2 + 0.5, 0, 0, -0.6, false);
-    }
-  }
+  // New layout: four avenues and gates, octagonal grand court (stalls, well and waystone inside), terraces with
+  // guild and temple wings, the service quarter and one walk-in building per service role. The keep, landmark and
+  // monument above stay exactly where they were.
+  const npcDefs = buildCitadelLayout(H, M, house, g, t, {
+    inlayM, plazaM, roofMat: M.roof, wallM: house.wall, stoneM: house.stone, roofKind, snowMat: S.snow ? snowM : undefined,
+    glow: S.glow, id
+  });
+  buildAvenueStatues(H, M, g, house.stone, house.wall, trimM);
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {
-    const gh = new THREE.Group(); gh.position.set(-30, CITADEL_FLOOR_Y - 0.2, -18); gh.rotation.y = 0.7; g.add(gh);
+    const gh = new THREE.Group(); gh.position.set(-30, CITADEL_FLOOR_Y - 0.2, 14); gh.rotation.y = 0.7; g.add(gh);
     H.box(gh, house.wall, 11, 6, 8, 0, 3.2, 0); H.box(gh, house.roof, 12, 2.2, 9, 0, 7.2, 0); H.box(gh, darkM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); H.box(gh, trimM, 11.4, 0.5, 8.4, 0, 6.25, 0);
     for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 1.1, S.glow);
   }
 
   // Every service NPC lives inside the citadel walls.
-  const defs: { type: NpcInfo['type']; title: string; name: string; x: number; z: number; color: number }[] = [
-    { type: 'job', title: 'Job Master', name: 'Jarl Hallvard', x: -7, z: -22, color: 0xffd24a },
-    { type: 'healer', title: 'Healer', name: 'Mender Astrild', x: 7, z: -22, color: 0x9cffb0 },
-    { type: 'forge', title: 'Forge Master', name: 'Smith Brokk', x: -17, z: -13, color: 0xff8a3a },
-    { type: 'bank', title: 'Banker', name: 'Keeper Yrsa', x: 17, z: -13, color: 0x9ad8ff },
-    { type: 'equipment', title: 'Equipment Merchant', name: 'Armorer Halstein', x: -21, z: -2, color: 0xffb070 },
-    { type: 'stones', title: 'Stone & Scroll Merchant', name: 'Runemaster Edda', x: 21, z: -2, color: 0xc8a8ff },
-    { type: 'mailbox', title: 'Postmaster', name: 'Courier Vifil', x: -22, z: 10, color: 0x9ae8f0 },
-    { type: 'quest', title: 'Quest Giver', name: 'Saga Keeper Inga', x: -12, z: 17, color: 0xffe08a },
-    { type: 'quest', title: 'Chronicler', name: 'Lore Keeper Ottar', x: 12, z: 17, color: 0xffe08a },
-    { type: 'guild', title: 'Guildhouse Steward', name: 'Steward Eir', x: 22, z: 10, color: 0xd0b0ff },
-    { type: 'arena', title: 'Arena Herald', name: 'Herald Tyr', x: 0, z: 24, color: 0xff7a7a },
-    { type: 'daily', title: 'Daily Quest Herald', name: 'Herald Dagmar', x: -17, z: 17, color: 0xffc86a },
-    { type: 'holiday', title: 'Holiday Handler', name: 'Festival Keeper Sol', x: 17, z: 17, color: 0xff8ac8 }
-  ];
-  for (let i = 0; i < defs.length; i++) {
-    const d = defs[i];
+  // Every service NPC stands inside their own building at their station (placements from citadelLayout).
+  for (let i = 0; i < npcDefs.length; i++) {
+    const d = npcDefs[i];
     const ng = new THREE.Group(); ng.position.set(d.x, 0.9, d.z); g.add(ng);
     ng.userData.decor = true;
     // Real human figure (skinned skeleton, role outfit, face, held prop) plus a small glow marker above the head.
@@ -611,13 +536,13 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       H.box(ng, wood, 1.06, 0.78, 0.085, px, 1.66, pz, 0, 0, 0, false);
     }
     else if (d.type === 'holiday') { H.cyl(ng, M.timber, 0.06, 0.09, 2.5, -0.9, 1.25, 0.1, 8); H.box(ng, bannerM, 0.9, 0.62, 0.06, -0.47, 2.12, 0.1, 0, 0, 0, false); }
-    ng.rotation.y = Math.atan2(-d.x, -d.z);
+    ng.rotation.y = d.ry;
     ctx.npcs.push({ id: `${t.id}_${d.type}_${i}`, name: joinTitleName(d.title, d.name), type: d.type, x: t.x + d.x, y: t.y + 0.9, z: t.z + d.z, townId: t.id, group: ng, rig });
   }
 
   // Owning guild: banner and name shown on the citadel (title only; the guild gets no other city control).
   if (ctx.owner) {
-    const og = new THREE.Group(); og.position.set(0, 0.8, -30); og.userData.decor = true; g.add(og);
+    const og = new THREE.Group(); og.position.set(-14, 0.8, -30); og.userData.decor = true; g.add(og);
     const gm = H.mat('cit_owner_banner_' + S.banner, S.banner, 0.7, 0.1, S.banner, 0.3);
     for (const sx of [-1, 1]) {
       H.cyl(og, trimM, 0.18, 0.24, 11, sx * 4.2, 5.5, 0, 6);
@@ -649,7 +574,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       addLantern(eg, H, lx, 0.78 + 2.9 - 0.62, lz + 0.56, 1.0, 0xffc878);
     }
     // Event-specific topiary / centrepiece just north of the monument.
-    const ex = 0, ez = -18, c1 = pal[0], c2 = pal[pal.length - 1];
+    const ex = 0, ez = 18.6, c1 = pal[0], c2 = pal[pal.length - 1];
     const matA = H.mat('hol_a_' + c1, c1, 0.5, 0.2, c1, 0.7), matB = H.mat('hol_b_' + c2, c2, 0.5, 0.2, c2, 0.7);
     if (ctx.event.id === 'winter' || ctx.event.id === 'newyear') {
       // The festival tree is the same real conifer as the world forest (bark trunk, four-tier needle crown with the
