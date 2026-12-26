@@ -209,6 +209,26 @@ export function pickFloorField(fields: FloorField[], x: number, z: number): Floo
   return null;
 }
 
+/** Bottom of the service NPC model relative to its group origin: robe cylinder centre 0.9, height 1.35. */
+export const NPC_MODEL_FEET_Y = 0.9 - 1.35 / 2;
+
+/** Puts every service NPC's feet on the drawn floor height at the NPC's world (x, z). Runs once at town build. */
+export function seatNpcsOnFloor(
+  npcs: { x: number; z: number; y: number; group?: THREE.Object3D }[],
+  fields: FloorField[],
+  groundAt: (x: number, z: number) => number
+): void {
+  const sample: FloorSample = { height: 0, standable: true };
+  for (const n of npcs) {
+    const g = n.group;
+    if (!g || !g.parent) continue;
+    const f = pickFloorField(fields, n.x, n.z);
+    const floorY = f ? f.sample(n.x, n.z, sample).height : groundAt(n.x, n.z);
+    g.position.y = floorY - g.parent.position.y - NPC_MODEL_FEET_Y;
+    n.y = floorY;
+  }
+}
+
 /** Drawn floor height at a point: the field's cell height inside a town, else terrain + logical floor. */
 export function walkableHeight(field: FloorField | null, x: number, z: number): number {
   if (!field) return groundHeight(x, z);

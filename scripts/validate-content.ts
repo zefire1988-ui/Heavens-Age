@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SKILLS_BY_JOB, ALL_JOB_IDS } from '../shared/jobs';
-import { JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL, xpForLevel, xpToNext } from '../shared/constants';
+import { CONTINENTS, JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL, xpForLevel, xpToNext } from '../shared/constants';
 import type { ContentPack } from '../shared/types';
+import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../src/data/generated');
 const read = (n: string) => JSON.parse(readFileSync(resolve(OUT, n), 'utf8'));
@@ -22,7 +23,24 @@ const wbs = world.worldBosses as any[];
 const sets = items.sets as any[];
 const quests = world.quests as any[];
 
-assert(items.items.length >= 300, `expected 300+ items, got ${items.items.length}`);
+assert(items.items.length >= 420, `expected 420 items (incl. 11 holiday trophies), got ${items.items.length}`);
+for (const hb of HOLIDAY_BOSSES) {
+  const it: any = itemMap.get(hb.drop.baseId);
+  assert(!!it && it.kind === 'trophy', `missing holiday trophy ${hb.drop.baseId}`);
+}
+for (const it of items.items) {
+  if (String(it.id).startsWith('acc_ring_')) assert(it.slot === 'ring1', `ring ${it.id} must use the ring1 slot (ring2 is chosen on equip)`);
+}
+for (const m of monsters) {
+  const cont = CONTINENTS[m.continent];
+  assert(m.level >= cont.levels[0] && m.level <= cont.levels[1], `${m.name} level ${m.level} is outside ${cont.name} band ${cont.levels[0]}-${cont.levels[1]}`);
+}
+for (const b of wbs) {
+  for (const town of world.towns as any[]) {
+    if (town.continent !== b.continent) continue;
+    assert(Math.hypot(b.spawn.x - town.x, b.spawn.z - town.z) >= 60, `world boss ${b.id} spawns inside town ${town.id}`);
+  }
+}
 assert(sets.length === 30, `expected 30 sets, got ${sets.length}`);
 assert(new Set(sets.map((s: any) => s.id)).size === 30, 'set ids not unique');
 for (const line of JOB_LINES) assert(sets.filter((s: any) => s.line === line.id).length === 6, `line ${line.id} needs 6 sets`);

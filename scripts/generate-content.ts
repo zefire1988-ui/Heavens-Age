@@ -1,6 +1,6 @@
 // Deterministic content generator. Writes src/data/generated/*.json.
 // Run with: npm run content
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mulberry32, pick, rint, clamp } from '../shared/rng';
@@ -8,6 +8,7 @@ import { CONTINENTS, JOB_LINES, TOWN_PLACES, continentCenter, townWorld, GEAR_ST
 import { xpRewardForLevel } from '../shared/formulas';
 import type { AbilityDef, BossDef, DungeonDef, ItemBase, LandmarkDef, MonsterDef, QuestDef, SetBonus, SetDef, ShopStock, Slot, StatBlock, TownDef, WorldBossDef } from '../shared/types';
 import { GEAR_SLOTS } from '../shared/types';
+import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../src/data/generated');
 const rng = mulberry32(0xa37e2fa1);
@@ -184,7 +185,7 @@ for (let ti = 0; ti < 4; ti++) {
       const def = ACC_VARIANTS[slot][v];
       const id = `acc_${slot}_t${ti}_v${v}`;
       addItem({
-        id, name: `${ACC_TIER_NAMES[ti]} ${def.name}`, kind: 'accessory', slot: slot as Slot, rarity: ACC_RARITY[ti],
+        id, name: `${ACC_TIER_NAMES[ti]} ${def.name}`, kind: 'accessory', slot: (slot === 'ring' ? 'ring1' : slot) as Slot, rarity: ACC_RARITY[ti],
         level: ACC_TIER_LEVELS[ti], stats: def.stats(ACC_TIER_LEVELS[ti], ti), price: Math.round((90 + ACC_TIER_LEVELS[ti] * 35) * (ti + 1) * 0.75),
         stack: false, icon: def.icon, desc: `Accessory. Upgrades from +1 to +20 with V-Scrolls and Accessory Upgrade Stones.`
       });
@@ -207,6 +208,21 @@ addItem({ id: 'potion_mana', name: 'Omega Mana Potion', kind: 'consumable', rari
 addItem({ id: 'elixir_hero', name: 'Hero\'s Elixir', kind: 'consumable', rarity: 'rare', level: 1, stats: {}, price: 650, stack: true, icon: '🧪', desc: 'Restores 60% of health and mana.' });
 addItem({ id: 'dungeon_key', name: 'Wayfinder Sigil', kind: 'consumable', rarity: 'uncommon', level: 1, stats: {}, price: 200, stack: true, icon: '🗝', desc: 'A warm bronze sigil that marks a dungeon entrance on the map.' });
 addItem({ id: 'scroll_item_amp', name: 'Scroll of Item Amp', kind: 'consumable', rarity: 'epic', level: 1, stats: {}, price: 0, stack: true, icon: '⏳', desc: 'Premium boost. Adds +10% drop rate for 1 hour. Cannot be stacked. The timer runs in real time, even offline. Bought in the Premium Shop only.' });
+
+// Holiday boss trophies: 11 collectible seasonal drops. They must be emitted by the generator so every build keeps
+// them (a build ran the generator and silently deleted them from items.json).
+const HOLIDAY_TROPHY_PRICES: Record<string, number> = {
+  hol_winter_star: 12000, hol_newyear_spark: 12000, hol_valentine_rose: 11000, hol_spring_bloom: 11000,
+  hol_founders_key: 13000, hol_summer_coral: 12500, hol_midyear_lantern: 12000, hol_starlight_tear: 15000,
+  hol_harvest_corn: 12500, hol_halloween_candle: 13000, hol_firstfrost_pelt: 12000
+};
+for (const hb of HOLIDAY_BOSSES) {
+  const d = hb.drop;
+  addItem({
+    id: d.baseId, name: d.name, kind: 'trophy', rarity: d.rarity as ItemBase['rarity'], level: 1, stats: {},
+    price: HOLIDAY_TROPHY_PRICES[d.baseId] ?? 12000, stack: true, icon: d.icon, desc: d.desc
+  });
+}
 
 const itemMap = new Map(items.map((i) => [i.id, i]));
 
@@ -337,7 +353,8 @@ for (let c = 0; c < 9; c++) {
     const sig = `${body}|${parts.slice().sort().join(',')}|${palette.join(',')}|${scale}`;
     if (monsterSigs.has(sig)) continue;
     monsterSigs.add(sig);
-    const level = clamp(Math.round(baseLevel + (topLevel - baseLevel) * (madeThisContinent / count)) + rint(rnd, -2, 2), 1, 150);
+    // Keep every monster inside its own continent's level band, even after the -2..+2 roll.
+    const level = clamp(clamp(Math.round(baseLevel + (topLevel - baseLevel) * (madeThisContinent / count)) + rint(rnd, -2, 2), 1, 150), Math.max(1, baseLevel), Math.min(150, topLevel));
     const name = uniqueName(usedMonsterNames, () => `${pickR(MONSTER_PREFIX[c])} ${pickR(MONSTER_SUFFIX[c])}`);
     const apool = ABILITY_POOL[role];
     const abilityCount = rint(rnd, 2, 3);
@@ -378,6 +395,23 @@ const bossSpawnOffsets = [
   [4, 1100, 1300], [5, 1200, 1600], [6, -1100, 1500], [6, 1100, -1500], [7, 1000, 1500], [8, -1000, 1500],
   [8, 1200, -1400]
 ];
+/** Pushes a world-boss spawn at least 110 m outside every town/citadel on its continent (citadel radius is 48 m). */
+function clearBossSpawn(x: number, z: number, continent: number): { x: number; z: number } {
+  let sx = x, sz = z;
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const tw of towns) {
+      if (tw.continent !== continent) continue;
+      const dx = sx - tw.x, dz = sz - tw.z, d = Math.hypot(dx, dz);
+      if (d < 110) {
+        const ux = d > 0.001 ? dx / d : 1, uz = d > 0.001 ? dz / d : 0;
+        sx = Math.round(tw.x + ux * 110); sz = Math.round(tw.z + uz * 110); moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return { x: sx, z: sz };
+}
 const usedBossNames = new Set<string>();
 const worldBosses: WorldBossDef[] = [];
 const WB_COUNTS = [2, 1, 1, 1, 2, 1, 2, 1, 2]; // 13 ... add 2 more continents
@@ -409,7 +443,7 @@ for (let c = 0; c < 9; c++) {
     ];
     worldBosses.push({
       id: `wb_${c}_${k}`, name, continent: c, level, hp: Math.round((65 + level * 25) * 40), atk: Math.round((9 + level * 3.1) * 1.85),
-      scale: 2.6 + rnd() * 0.9, body, parts, palette, mechanics, spawn: { x: Math.round(cc.x + off.x), z: Math.round(cc.z + off.z) },
+      scale: 2.6 + rnd() * 0.9, body, parts, palette, mechanics, spawn: clearBossSpawn(Math.round(cc.x + off.x), Math.round(cc.z + off.z), c),
       respawn: 240, abilities, loot,
       desc: `${name}, a world boss of ${cont.name}. ${mechanics.join(', ')}.`
     });
@@ -424,7 +458,7 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
     id: `wb_${c}_extra`, name: `${pickR(MONSTER_PREFIX[c])} Titan`, continent: c, level: clamp(cont.levels[1] - 5, 1, 150),
     hp: Math.round((65 + cont.levels[1] * 25) * 38), atk: Math.round((9 + cont.levels[1] * 3.1) * 1.8), scale: 2.8,
     body: 'golem', parts: ['crystals', 'armor', 'crown', 'spikes'], palette: BODY_PALETTE_HINT[c], mechanics: ['Summoned Add Wave', 'Sweeping Breath', 'Enrage at 30%'],
-    spawn: { x: Math.round(cc.x + 1250), z: Math.round(cc.z - 1150) }, respawn: 240,
+    spawn: clearBossSpawn(Math.round(cc.x + 1250), Math.round(cc.z - 1150), c), respawn: 240,
     abilities: ABILITY_POOL.guardian.map((a, idx) => ({ id: `wbe_${c}_${idx}`, name: a.name, kind: a.kind, pct: a.pct * 1.2, cd: a.cd + 1, range: a.range, radius: a.radius + 1, color: BODY_PALETTE_HINT[c][2], vfx: a.vfx })),
     loot: [{ baseId: 'coins', chance: 1, count: 9000 }, { baseId: 'stone_eq_4', chance: 0.8 }, { baseId: 'stone_acc_4', chance: 0.7 }, { baseId: 'scroll_k', chance: 0.5 }, { baseId: pickR(ACC_IDS.amulet), chance: 0.25 }],
     desc: 'A slumbering titan of the wastes.'
@@ -558,6 +592,12 @@ const shops: ShopStock[] = towns.map((t) => {
 
 // ============ OUTPUT ============
 mkdirSync(OUT, { recursive: true });
+const itemsPath = resolve(OUT, 'items.json');
+let previousItemCount: number | null = null;
+try { previousItemCount = JSON.parse(readFileSync(itemsPath, 'utf8')).items.length; } catch { /* first run */ }
+if (previousItemCount !== null && previousItemCount !== items.length) {
+  throw new Error(`Item count guard: items.json had ${previousItemCount} items, generator produced ${items.length}. Refusing to write (a build must not shrink items.json).`);
+}
 const writeJson = (name: string, data: unknown) => writeFileSync(resolve(OUT, name), JSON.stringify(data));
 writeJson('items.json', { items, sets });
 writeJson('monsters.json', { monsters });

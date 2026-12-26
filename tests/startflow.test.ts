@@ -8,6 +8,7 @@ import { bootTarget, planResume } from '../src/core/bootRoutes';
 
 const read = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const startflow = read('../src/core/startflow.ts');
+const guestSave = read('../src/core/guestSave.ts');
 const main = read('../src/main.ts');
 const api = read('../server/api.ts');
 const chars = read('../server/characters.ts');
@@ -44,7 +45,7 @@ test('character screen: class-look cards, create (race -> class -> name), play, 
   assert.ok(/id="sf-char-name"/.test(startflow) && /validCharacterName/.test(startflow), 'name field with validation');
   assert.ok(/\/api\/characters\/create/.test(startflow) && /\/api\/characters\/select/.test(startflow) && /\/api\/characters\/delete/.test(startflow), 'roster API calls');
   assert.ok(/Delete \$\{escapeHtml\(c\.name\)\}\?/.test(startflow) && /id="sf-confirm-del"/.test(startflow) && /id="sf-cancel"/.test(startflow), 'delete asks for a confirm');
-  assert.ok(/GUEST_KEY/.test(startflow) && /heavens_age_guest_chars/.test(startflow), 'guest roster stays in localStorage');
+  assert.ok(/GUEST_KEY/.test(guestSave) && /heavens_age_guest_chars/.test(guestSave) && /loadGuests|storeGuests/.test(startflow), 'guest roster stays in localStorage');
   assert.ok(/applyNewPlayerGifts\(save\)/.test(startflow) && /save\.race = race\.id; save\.lineId = lineId; save\.tier = 0;/.test(startflow), 'new guest hero gets race, class and the starter gifts');
 });
 

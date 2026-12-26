@@ -28,6 +28,7 @@ import { clamp, lerp, makeUid } from '../../shared/rng';
 import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInventory, hasCelestialGear, weaponPlus, addToBag, countCarried, findInstance } from '../systems/inventory';
 import { addXp as addXpPure, chooseJob as chooseJobPure, advanceJob as advanceJobPure, performRebirth as performRebirthPure, restatAttributes, allocateAttr, canRestatNow, canRebirth, jobGate, levelOf, rebirthBonusPercent } from '../systems/progression';
 import { saveGame, trialDaysLeft, trialExpired } from '../systems/save';
+import { inTownSpawnExclusion } from './spawnRules';
 import { getTextures } from './textures';
 import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
@@ -329,9 +330,16 @@ export class Game {
     }
   }
   private addPlayerRootsToScene(): void {
-    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.effects.parent.removeFromParent(); this.remoteRoot.removeFromParent();
-    const sc = this.activeScene;
-    sc.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    this.attachRootsTo(this.activeScene);
+  }
+  /** Moves the player roots to sc. The effects layer lives in the main scene, so when sc IS that scene it is already
+   *  in place and must not be added to itself (which logs a console error and can drop the whole add). */
+  private attachRootsTo(sc: THREE.Scene): void {
+    const ep = this.effects.parent;
+    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent();
+    ep.removeFromParent();
+    sc.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot);
+    if (ep !== sc) sc.add(ep);
     if (this.dungeon) sc.environment = this.scene.environment;
     if (this.arena) sc.environment = this.scene.environment;
   }
@@ -923,37 +931,40 @@ export class Game {
   }
   private spawnInitialMonsters(): void {
     this.spawnTimer = 0.2;
-    for (let i = 0; i < 9; i++) this.spawnOneMonster(true);
+    // Retry each initial spawn a few times so a transient reject (town exclusion, boss site, slope) never leaves the
+    // player without normal monsters at the start.
+    for (let i = 0; i < 9; i++) {
+      for (let tries = 0; tries < 12; tries++) { if (this.spawnOneMonster(true)) break; }
+    }
   }
   private pickSpawnPoint(minR: number, maxR: number): { x: number; z: number; y: number } | null {
     for (let tries = 0; tries < 18; tries++) {
       const a = Math.random() * Math.PI * 2, r = minR + Math.random() * (maxR - minR);
       const x = clamp(this.pos.x + Math.cos(a) * r, -5950, 5950), z = clamp(this.pos.z + Math.sin(a) * r, -7450, 7450);
       if (continentAt(x, z) !== this.continentId) continue;
-      let nearTown = false;
-      for (const t of TOWN_FLATS) { const dx = x - t.x, dz = z - t.z; if (dx * dx + dz * dz < 95 * 95) { nearTown = true; break; } }
-      if (nearTown) continue;
+      if (inTownSpawnExclusion(x, z, TOWN_FLATS)) continue;
       const y = groundHeight(x, z);
       if (y < 3 || slopeAt(x, z) > 0.55) continue;
       return { x, y, z };
     }
     return null;
   }
-  private spawnOneMonster(initial = false): void {
+  private spawnOneMonster(initial = false): boolean {
     const list = this.content.monstersByContinent[this.continentId];
-    if (!list || list.length === 0) return;
+    if (!list || list.length === 0) return false;
     // Prefer monsters near the player's level.
     const near = list.filter((d) => Math.abs(d.level - this.level) <= Math.max(6, this.level * 0.08));
     const pool = near.length >= 3 ? near : list;
     const def = pool[Math.floor(Math.random() * pool.length)];
     const pt = this.pickSpawnPoint(initial ? 16 : 26, initial ? 36 : 52);
-    if (!pt) return;
+    if (!pt) return false;
     // Avoid spawning inside a world boss.
-    for (const [, b] of this.activeBosses) { if (!b.dead && (b.x - pt.x) ** 2 + (b.z - pt.z) ** 2 < 150) return; }
+    for (const [, b] of this.activeBosses) { if (!b.dead && (b.x - pt.x) ** 2 + (b.z - pt.z) ** 2 < 150) return false; }
     // Packs: monsters gather in small groups so fights feel like swarms, not single duels.
     const packSize = initial ? 1 + (Math.random() < 0.5 ? 1 : 0) : 1 + Math.floor(Math.random() * 3) + (Math.random() < 0.25 ? 1 : 0);
     const aliveRegular = this.openMobs.reduce((n, m) => n + (!m.dead && m.kind === 'monster' ? 1 : 0), 0);
     const room = Math.max(0, 16 - aliveRegular);
+    let spawned = 0;
     for (let i = 0; i < Math.min(packSize, room); i++) {
       const a = Math.random() * Math.PI * 2, r = i === 0 ? 0 : 2.2 + Math.random() * 2.6;
       const mx = clamp(pt.x + Math.cos(a) * r, -5950, 5950), mz = clamp(pt.z + Math.sin(a) * r, -7450, 7450);
@@ -966,9 +977,11 @@ export class Game {
       if (elite) this.makeElite(mob, elite);
       mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
       this.openMobs.push(mob); this.mobRoot.add(mob.group);
+      spawned++;
       // Template scale already sits on the cloned root; keep sizeScale for hit reactions.
       if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
     }
+    return spawned > 0;
   }
   /** Marks a monster as elite or champion: bigger, tougher, with a coloured affix aura and a title. */
   private makeElite(mob: Mob, kind: 'elite' | 'champion'): void {
@@ -1231,7 +1244,9 @@ export class Game {
       const d = (t.x - this.pos.x) ** 2 + (t.z - this.pos.z) ** 2;
       return d < best.d ? { t, d } : best;
     }, { t: this.content.towns[0], d: Infinity }).t;
-    this.teleport(town.x + 8, town.z + 12, town.continent);
+    const arrival = this.world.townArrival(town.id);
+    this.yaw = 0; this.camYaw = 0;
+    this.teleport(arrival ? arrival.x : town.x, arrival ? arrival.z : town.z + 34, town.continent);
     this.hp = Math.round(this.stats.maxHp * 0.6); this.mp = Math.round(this.stats.maxMp * 0.6); this.shieldAbsorb = 0;
     this.ui?.banner('You Have Fallen', `You wake in ${town.name}.`);
     this.ui?.flash(0x000000, 0.55);
@@ -1484,8 +1499,7 @@ export class Game {
     this.dungeonDrops.length = 0;
     this.dungeon = null;
     this.effects.reset();
-    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
-    this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    this.addPlayerRootsToScene();
     // Return to the entrance in the open world, on the drawn floor surface at that point.
     this.pos.set(d.rt.def.pos.x, 0, d.rt.def.pos.z + 9); this.camYaw = this.yaw;
     this.snapHeroToFloor();
@@ -1588,8 +1602,7 @@ export class Game {
     dispose?.();
     this.arena = null;
     this.effects.reset();
-    this.rig.root.removeFromParent(); this.mobRoot.removeFromParent(); this.lootRoot.removeFromParent(); this.petRoot.removeFromParent(); this.mountRoot.removeFromParent(); this.remoteRoot.removeFromParent(); this.effects.parent.removeFromParent();
-    this.scene.add(this.rig.root, this.mobRoot, this.lootRoot, this.petRoot, this.mountRoot, this.remoteRoot, this.effects.parent);
+    this.addPlayerRootsToScene();
     this.pos.set(a.returnPos.x, 0, a.returnPos.z); this.yaw = a.returnPos.yaw; this.camYaw = this.yaw;
     this.snapHeroToFloor();
     this.rig.root.position.copy(this.pos);
@@ -2730,7 +2743,9 @@ export class Game {
     if (!this.save.visitedTowns.includes(townId)) return { ok: false, message: 'Visit this town on foot before using fast travel.' };
     if (this.arena) return { ok: false, message: 'You cannot fast travel from the arena.' };
     if (this.inCombat) return { ok: false, message: 'You cannot fast travel in combat.' };
-    this.teleport(t.x + 7, t.z + 11, t.continent);
+    const arrival = this.world.townArrival(t.id);
+    this.yaw = 0; this.camYaw = 0;
+    this.teleport(arrival ? arrival.x : t.x, arrival ? arrival.z : t.z + 34, t.continent);
     this.audio.play('portal');
     return { ok: true, message: `Travelled to ${t.name}.` };
   }

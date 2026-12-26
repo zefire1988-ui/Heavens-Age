@@ -55,7 +55,9 @@ export function newSave(name: string): PlayerSave {
     xp: 0,
     lineId: null,
     tier: 0,
-    pos: { x: c.x + TOWN_PLACES[0].ox + 6, y: TOWN_PLACES[0].y, z: c.z + TOWN_PLACES[0].oz + 10, yaw: 0 },
+    // Clear south gate avenue: in all nine citadels the central monument stays behind the camera, never between
+    // camera and hero, and the floor is flat and free of walls (see src/world/townClear.ts).
+    pos: { x: c.x + TOWN_PLACES[0].ox, y: TOWN_PLACES[0].y, z: c.z + TOWN_PLACES[0].oz + 34, yaw: 0 },
     hp: 260, mp: 110,
     inventory: inv.slice(0, 2),
     equipment: { weapon: sword, chest: armor },

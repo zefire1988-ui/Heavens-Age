@@ -1,0 +1,121 @@
+// Regression tests for:
+// - new hero first view: clear south gate avenue and a camera that never has the central monument between it and the hero
+//   (checked in all nine citadels);
+// - respawn / fast-travel arrival: first standable spot on the drawn floor that is not inside a building;
+// - service NPC feet: seated on the drawn floor height field (not floating 0.29-0.52 m above it).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const ctx2d: any = new Proxy({}, {
+  get: (_t, k) => {
+    if (k === 'createImageData') return (w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) });
+    if (k === 'getImageData') return (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray((w || 1) * (h || 1) * 4) });
+    if (k === 'createRadialGradient' || k === 'createLinearGradient' || k === 'createPattern') return () => ({ addColorStop: () => {} });
+    if (k === 'measureText') return () => ({ width: 0 });
+    return () => {};
+  },
+  set: () => true
+});
+(globalThis as any).document = {
+  createElement: () => ({ width: 0, height: 0, style: {}, getContext: () => ctx2d }),
+  createElementNS: () => ({ style: {}, addEventListener: () => {}, removeEventListener: () => {} })
+};
+(globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
+
+import * as THREE from 'three';
+import { buildCitadel } from '../src/world/citadel';
+import { makeTownConifer } from '../src/world/world';
+import { makeHelpers } from '../src/world/buildings';
+import { buildFloorField, NPC_MODEL_FEET_Y, seatNpcsOnFloor } from '../src/world/floorField';
+import { collectCamBlockers, pickTownArrival, cameraBoomClear } from '../src/world/townClear';
+import { anyBlockerContains } from '../shared/cameraBlock';
+import { CONTINENTS, TOWN_PLACES, townWorld, continentCenter } from '../shared/constants';
+import { newSave } from '../src/systems/save';
+
+interface BuiltCitadel {
+  t: any; root: THREE.Group; field: ReturnType<typeof buildFloorField>;
+  blockers: ReturnType<typeof collectCamBlockers>; ctx: any;
+}
+
+function buildCapital(id: number): BuiltCitadel {
+  const place = TOWN_PLACES.find((p) => p.continent === id && p.capital)!;
+  const pos = townWorld(place.ox, place.oz, place.continent);
+  const t = { id: place.id, name: place.name, continent: id, capital: true, x: pos.x, y: place.y, z: pos.z, desc: '' } as any;
+  const root = new THREE.Group(); root.position.set(t.x, t.y, t.z);
+  const ctx: any = {
+    helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null,
+    conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
+      const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
+    }
+  };
+  buildCitadel(root, t, CONTINENTS[id], ctx);
+  root.updateMatrixWorld(true);
+  const field = buildFloorField(root, t.x, t.z, 62, t.y);
+  const blockers = collectCamBlockers(root);
+  return { t, root, field, blockers, ctx };
+}
+
+const built = Array.from({ length: 9 }, (_, id) => buildCapital(id));
+
+test('new hero spawn: clear south gate avenue in all nine citadels, camera boom clear and monument behind the camera', () => {
+  const save = newSave('NewHero');
+  const c0 = continentCenter(0);
+  assert.equal(save.pos.x, c0.x + TOWN_PLACES[0].ox);
+  assert.equal(save.pos.z, c0.z + TOWN_PLACES[0].oz + 34);
+  assert.equal(save.pos.yaw, 0);
+  for (const { t, field, blockers, root } of built) {
+    const x = t.x, z = t.z + 34;
+    const s = field.sample(x, z);
+    assert.equal(s.standable, true, `${t.id}: spawn cell is standable`);
+    const y = s.height;
+    assert.ok(!anyBlockerContains(blockers, x, y + 0.5, z) && !anyBlockerContains(blockers, x, y + 1.4, z), `${t.id}: hero spawn is not inside a wall`);
+    const spot = { x, y, z };
+    assert.ok(cameraBoomClear(spot, blockers, 0, 0.32, 10.5), `${t.id}: camera boom from spawn is clear`);
+    const cp = Math.cos(0.32), sp = Math.sin(0.32);
+    const camX = x, camZ = z - cp * 10.5, camY = y + 2.05 + sp * 10.5;
+    assert.ok(!anyBlockerContains(blockers, camX, camY, camZ), `${t.id}: camera sits in the open`);
+    // The central monument is at local (0, 0). Camera and hero are both south of it (z > centre) and the hero is
+    // further south than the camera, so the monument is never between them.
+    assert.ok(camZ > t.z + 1 && z > camZ, `${t.id}: camera is between the monument and the hero (cam z ${(camZ - t.z).toFixed(1)}, hero z 34)`);
+    void root;
+  }
+});
+
+test('respawn and fast-travel arrival point is on the drawn floor and not inside a wall in all nine citadels', () => {
+  for (const { t, field, blockers } of built) {
+    const spot = pickTownArrival(t.x, t.z, t.y, field, blockers);
+    assert.ok(spot, `${t.id}: a clear arrival point exists`);
+    const s = field.sample(spot!.x, spot!.z);
+    assert.equal(s.standable, true, `${t.id}: arrival cell is standable`);
+    assert.ok(Math.abs(spot!.y - s.height) < 1e-6, `${t.id}: arrival y is the drawn floor height`);
+    assert.ok(!anyBlockerContains(blockers, spot!.x, spot!.y + 0.5, spot!.z) && !anyBlockerContains(blockers, spot!.x, spot!.y + 1.4, spot!.z), `${t.id}: arrival is not inside a wall`);
+  }
+  // Regression: the old fixed offset (8, 12) was inside blocked geometry at Sunspire.
+  const sun = built[3];
+  const s = sun.field.sample(sun.t.x + 8, sun.t.z + 12);
+  assert.ok(anyBlockerContains(sun.blockers, sun.t.x + 8, s.height + 0.9, sun.t.z + 12), 'old Sunspire respawn point was blocked');
+});
+
+test('service NPC feet sit on the drawn floor in all nine citadels', () => {
+  for (const { t, root, field, ctx } of built) {
+    const before = field.sample(ctx.npcs[0].x, ctx.npcs[0].z).height;
+    seatNpcsOnFloor(ctx.npcs, [field], () => 0);
+    root.updateMatrixWorld(true);
+    for (const n of ctx.npcs as any[]) {
+      const s = field.sample(n.x, n.z);
+      const feetWorld = root.position.y + n.group.position.y + NPC_MODEL_FEET_Y;
+      assert.ok(Math.abs(feetWorld - s.height) < 1e-4, `${t.id} ${n.id}: feet at ${feetWorld.toFixed(3)} vs drawn floor ${s.height.toFixed(3)}`);
+      assert.ok(Math.abs(n.y - s.height) < 1e-4, `${t.id} ${n.id}: reported y matches the drawn floor`);
+      // Measure the actual robe cylinder in world space: its lowest point is the feet.
+      let robe: THREE.Mesh | null = null;
+      n.group.traverse((o: any) => {
+        if (robe || !o.isMesh || !o.geometry) return;
+        if (o.geometry.type === 'CylinderGeometry' && Math.abs((o.geometry.parameters?.height ?? 0) - 1.35) < 1e-6) robe = o;
+      });
+      assert.ok(robe, `${t.id} ${n.id}: robe mesh found`);
+      const box = new THREE.Box3().setFromObject(robe!);
+      assert.ok(Math.abs(box.min.y - s.height) < 0.01, `${t.id} ${n.id}: robe bottom ${box.min.y.toFixed(3)} vs floor ${s.height.toFixed(3)}`);
+      void before;
+    }
+  }
+});
