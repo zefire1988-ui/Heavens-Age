@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
 import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
-import { anyBlockerContains, makeBlocker, type CamBlocker } from '../../shared/cameraBlock';
+import { anyBlockerContains, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { DungeonDef, LandmarkDef, TownDef } from '../../shared/types';
@@ -16,7 +16,8 @@ import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
 import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, setWindowGlow, setBannerWind, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
-import { buildFloorField, pickFloorField, type FloorField, type FloorSample } from './floorField';
+import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
+import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
 
 const CHUNK = 200;
 const MAX_TREES = 1600;
@@ -449,7 +450,7 @@ function makeRockGeo(): THREE.BufferGeometry {
     }
     pos.setXYZ(k, x, y, z);
   }
-  const g = g0.toNonIndexed(); g0.dispose();
+  const g = g0.index ? g0.toNonIndexed() : g0.clone(); g0.dispose();
   g.computeVertexNormals();
   const p2 = g.getAttribute('position') as THREE.BufferAttribute;
   const col = new Float32Array(p2.count * 3); const uv = new Float32Array(p2.count * 2);
@@ -1501,6 +1502,9 @@ export class World {
       const info = this.townInfos[i];
       this.floorFields.push(buildFloorField(root, info.x, info.z, info.capital ? 62 : 48, info.y));
     }
+    // Service NPCs are decor (excluded from the floor field), so seat their feet on the drawn floor now that the
+    // field exists: no gap above plinths, steps or the citadel plaza.
+    seatNpcsOnFloor(this.npcs, this.floorFields, (x, z) => this.groundVisualY(x, z));
     this.auditTownLook();
   }
 
@@ -1547,38 +1551,19 @@ export class World {
 
   /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
   private rebuildCamBlockers(): void {
-    this.camBlockers = [];
-    this.townGroup.updateMatrixWorld(true);
-    const wp = new THREE.Vector3();
-    this.townGroup.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!(mesh as any).isMesh) return;
-      // Merged citadel meshes carry the blocker boxes of every piece that was folded into them.
-      const boxes = (o.userData as any).camBoxes as { x: number; y: number; z: number; yaw: number; hx: number; hy: number; hz: number; lx: number; ly: number; lz: number }[] | undefined;
-      if ((o.userData as any).noCamBlock) {
-        if (boxes) for (const b of boxes) this.camBlockers.push(makeBlocker(b.x, b.y, b.z, b.yaw, b.hx, b.hy, b.hz, b.lx, b.ly, b.lz));
-        return;
-      }
-      const m = (mesh as any).material as THREE.Material | undefined;
-      if (!m || (m as any).isSpriteMaterial) return;
-      const geo = mesh.geometry as THREE.BufferGeometry;
-      if (!geo.boundingBox) geo.computeBoundingBox();
-      const bb = geo.boundingBox; if (!bb) return;
-      const e = mesh.matrixWorld.elements;
-      const yaw = Math.atan2(e[8], e[0]);
-      const sx = Math.hypot(e[0], e[1], e[2]), sy = Math.hypot(e[4], e[5], e[6]), sz = Math.hypot(e[8], e[9], e[10]);
-      const hx = (bb.max.x - bb.min.x) * 0.5 * sx, hy = (bb.max.y - bb.min.y) * 0.5 * sy, hz = (bb.max.z - bb.min.z) * 0.5 * sz;
-      // Only pieces tall and wide enough to hide the hero: walls, houses, towers, monuments, statues.
-      if (!isFinite(hx) || !isFinite(hy) || !isFinite(hz) || hy * 2 < 2.2 || Math.max(hx, hz) < 1.4) return;
-      mesh.getWorldPosition(wp);
-      const lx = (bb.max.x + bb.min.x) * 0.5 * sx, ly = (bb.max.y + bb.min.y) * 0.5 * sy, lz = (bb.max.z + bb.min.z) * 0.5 * sz;
-      this.camBlockers.push(makeBlocker(wp.x, wp.y, wp.z, yaw, hx, hy, hz, lx, ly, lz));
-    });
+    this.camBlockers = collectCamBlockers(this.townGroup);
   }
 
   /** True when a point lies inside a solid town or citadel building (used by the camera boom). */
   cameraBlocked(x: number, y: number, z: number): boolean {
     return anyBlockerContains(this.camBlockers, x, y, z);
+  }
+
+  /** Clear, standable arrival point for respawn and fast travel in a town (drawn floor height, not inside a wall). */
+  townArrival(townId: string): TownArrival | null {
+    const info = this.townInfos.find((t) => t.id === townId);
+    if (!info) return null;
+    return pickTownArrivalIn(this.floorFields, info.x, info.z, info.y, this.camBlockers);
   }
 
   private buildTown(t: TownDef, c: ContinentDef): void {

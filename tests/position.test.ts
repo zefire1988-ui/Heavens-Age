@@ -69,8 +69,8 @@ function lowestOf(mesh: THREE.Mesh, v: THREE.Vector3): number {
 test('both shoe soles stand flat on the ground plane at the default spawn and in idle: never below, never hovering', () => {
   const spawn = newSave('Tester').pos;
   const c0 = continentCenter(0);
-  const spawnX = c0.x + TOWN_PLACES[0].ox + 6, spawnZ = c0.z + TOWN_PLACES[0].oz + 10;
-  assert.ok(Math.abs(spawn.x - spawnX) < 1e-6 && Math.abs(spawn.z - spawnZ) < 1e-6, 'default spawn is Hearthvale plaza');
+  const spawnX = c0.x + TOWN_PLACES[0].ox, spawnZ = c0.z + TOWN_PLACES[0].oz + 34;
+  assert.ok(Math.abs(spawn.x - spawnX) < 1e-6 && Math.abs(spawn.z - spawnZ) < 1e-6, 'default spawn is Hearthvale south gate avenue');
   const ground = groundHeight(spawnX, spawnZ);
   const v = new THREE.Vector3();
 

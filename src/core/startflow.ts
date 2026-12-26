@@ -12,6 +12,7 @@ import { RACES, raceById, type RaceDef } from '../../shared/races';
 import { characterSummary, validCharacterName, cleanCharacterName, type CharacterSummary } from '../../shared/characters';
 import { api, accountMe, getSessionToken, setSessionToken, serverStatus, snapshotToSave } from '../net/account';
 import { applyNewPlayerGifts, loadSave, newSave, saveGame } from '../systems/save';
+import { GUEST_MAX, getActiveGuestId, loadGuests, mergeGuestSave, setActiveGuestId, storeGuests, type GuestChar } from './guestSave';
 import { PortraitStage } from './portrait';
 import { planResume, type SavedSession } from './bootRoutes';
 import type { PlayerSave } from '../../shared/types';
@@ -33,24 +34,9 @@ export interface StartFlowState {
 }
 type Mode = 'signin' | 'create';
 
-const GUEST_KEY = 'heavens_age_guest_chars';
-const GUEST_MAX = 6;
-interface GuestChar { id: string; createdAt: number; save: PlayerSave }
-
 function escapeHtml(s: unknown): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
-function loadGuests(): GuestChar[] {
-  try {
-    const raw = localStorage.getItem(GUEST_KEY);
-    const arr = raw ? JSON.parse(raw) : [];
-    return Array.isArray(arr) ? arr.filter((g) => g && g.id && g.save && g.save.name) : [];
-  } catch { return []; }
-}
-function storeGuests(list: GuestChar[]): void {
-  try { localStorage.setItem(GUEST_KEY, JSON.stringify(list.slice(0, GUEST_MAX))); } catch { /* storage may be full or blocked */ }
-}
-
 // ============================================================ WORLD BACKDROP (2D canvas, still art + slow pan)
 /** Painted world panorama: night sky, aurora, moon, three mountain ridges, a cliff citadel and a fjord.
  *  Built once into an offscreen canvas at viewport height, then drawn each frame with a slow pan and light snow.
@@ -578,12 +564,16 @@ export class StartFlow {
     this.savedSession = null;
     this.user = null; this.token = null; this.mode = 'signin';
     let list = loadGuests();
+    let local: PlayerSave | null = null;
+    try { local = await loadSave(); } catch { /* no local save */ }
     if (list.length === 0) {
       // A local save from the old single-save flow becomes the first guest character.
-      try {
-        const local = await loadSave();
-        if (local) { list = [{ id: 'local-1', createdAt: local.createdAt || Date.now(), save: local }]; storeGuests(list); }
-      } catch { /* no local save */ }
+      if (local) { list = [{ id: 'local-1', createdAt: local.createdAt || Date.now(), save: local }]; storeGuests(list); }
+    } else if (local) {
+      // The live local slot holds the last-played guest's real progress (settings, inventory, level, position),
+      // not the creation snapshot from the roster: read it back into that guest hero.
+      const merged = mergeGuestSave(list, getActiveGuestId(), local);
+      if (merged) { list = merged; storeGuests(list); }
     }
     this.guestChars = list;
     this.chars = list.map((g) => characterSummary(g.save, undefined, g.createdAt));
@@ -681,11 +671,13 @@ export class StartFlow {
     if (!this.user) {
       const g = this.guestChars[idx]; if (!g) return;
       this.busy = true;
+      setActiveGuestId(g.id);
       try { await saveGame(g.save); } catch { /* the game saves again on load */ }
       this.busy = false;
       this.enterWorld(g.save, { fresh: isNewHero(g.save), authToken: null });
       return;
     }
+    setActiveGuestId(null);
     this.busy = true;
     this.say(msg, `Entering the world as ${c.name}…`);
     const r = await api('/api/characters/select', { body: { id: c.id } });
@@ -719,6 +711,7 @@ export class StartFlow {
       if (!this.user) {
         const g = this.guestChars[idx]; if (!g) return;
         this.guestChars.splice(idx, 1); storeGuests(this.guestChars);
+        if (getActiveGuestId() === g.id) setActiveGuestId(null);
         this.chars = this.guestChars.map((x) => characterSummary(x.save, undefined, x.createdAt));
         this.closeModal(); this.showCharacters(); return;
       }

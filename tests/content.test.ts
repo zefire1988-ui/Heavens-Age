@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { RARE_DROP_BASE, RARE_DROP_AMP, ITEM_AMP_MS, LEVEL_CAP, REBIRTH_LEVEL, CONTINENTS } from '../shared/constants';
 import { SKILLS_BY_JOB, ALL_JOB_IDS } from '../shared/jobs';
+import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
 
 const dir = path.resolve('src/data/generated');
 const items = JSON.parse(fs.readFileSync(path.join(dir, 'items.json'), 'utf8'));
@@ -56,6 +57,48 @@ test('set gear exists only as dungeon boss drops; world bosses do not drop set g
     assert.ok(d.boss && d.boss.name);
   }
   assert.ok(items.sets.every((s: any) => s.pieces.length === 6), 'each set has six pieces');
+});
+
+test('items.json keeps all 11 holiday trophies and 420 items; the generator refuses to shrink it', () => {
+  assert.equal(items.items.length, 420, 'items.json must keep its 420 items (incl. 11 holiday trophies)');
+  for (const hb of HOLIDAY_BOSSES) {
+    const it = items.items.find((i: any) => i.id === hb.drop.baseId);
+    assert.ok(it, `missing holiday trophy ${hb.drop.baseId}`);
+    assert.equal(it.kind, 'trophy');
+    assert.equal(it.name, hb.drop.name);
+    assert.equal(it.icon, hb.drop.icon);
+    assert.equal(it.rarity, hb.drop.rarity);
+    assert.equal(it.stack, true);
+  }
+  const gen = fs.readFileSync(path.resolve('scripts/generate-content.ts'), 'utf8');
+  assert.ok(/for \(const hb of HOLIDAY_BOSSES\)/.test(gen), 'generator emits the holiday trophies');
+  assert.ok(/previousItemCount !== items\.length/.test(gen), 'generator checks the item count before and after');
+  const before = items.items.length;
+  assert.equal(before, 420, 'count before matches the guard check');
+});
+
+test('ring items use the ring1 base slot (ring2 is chosen on equip)', () => {
+  const rings = items.items.filter((i: any) => String(i.id).startsWith('acc_ring_'));
+  assert.equal(rings.length, 8);
+  for (const r of rings) assert.equal(r.slot, 'ring1', `${r.id} slot ${r.slot}`);
+  assert.ok(items.items.every((i: any) => i.slot !== 'ring'), 'no item still uses the old ring slot');
+});
+
+test('every monster level is inside its continent band', () => {
+  for (const m of monsters.monsters) {
+    const band = CONTINENTS[m.continent].levels;
+    assert.ok(m.level >= band[0] && m.level <= band[1], `${m.id} ${m.name} level ${m.level} outside continent ${m.continent} band ${band[0]}-${band[1]}`);
+  }
+});
+
+test('every world boss spawns outside every town and citadel (wb_3_0 is clear of Sunspire)', () => {
+  for (const wb of world.worldBosses) {
+    for (const t of world.towns) {
+      if (t.continent !== wb.continent) continue;
+      const d = Math.hypot(wb.spawn.x - t.x, wb.spawn.z - t.z);
+      assert.ok(d >= 60, `${wb.id} spawns ${d.toFixed(1)} m from ${t.id} (inside the 48 m citadel)`);
+    }
+  }
 });
 
 test('rare drop amp constants: 10% base, +10% for 1 hour, level cap 200, rebirth at 100', () => {
