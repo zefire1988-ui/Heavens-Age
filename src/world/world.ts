@@ -14,7 +14,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onWorldMaps, getWorldMap, useSurface, markPlain, type WorldMapName } from '../core/worldTex';
 import { woodPropGeo } from './props';
 import { buildCitadel } from './citadel';
-import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, type BuildMats } from './buildings';
+import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, auditLanterns, auditGlows, bannerMaterial, setWindowGlow, setBannerWind, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
 
 const CHUNK = 200;
@@ -23,6 +23,12 @@ const MAX_ROCKS = 900;
 const MAX_GRASS = 8000;
 const _dummy = new THREE.Object3D();
 const _col = new THREE.Color();
+// Scratch objects for the water reflection camera (no per-frame allocation).
+const _vN = new THREE.Vector3(), _vM = new THREE.Vector3(), _vC = new THREE.Vector3(), _vV = new THREE.Vector3(), _vL = new THREE.Vector3(), _vT = new THREE.Vector3();
+const _rot = new THREE.Matrix4();
+const _plane = new THREE.Plane(), _clip = new THREE.Vector4(), _q = new THREE.Vector4();
+const _cDuskSun = new THREE.Color(0xff9550), _cMoon = new THREE.Color(0x9fb8ff), _cDuskFog = new THREE.Color(0xffb07a), _cNightFog = new THREE.Color(0x0c1424);
+const _cWhite = new THREE.Color(0xffffff), _cBird = new THREE.Color(0x1c2430);
 
 export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'bank' | 'shop' | 'guild' | 'arena' | 'healer' | 'stones' | 'equipment' | 'mailbox' | 'quest' | 'daily' | 'holiday'; x: number; y: number; z: number; townId: string; group: THREE.Group; }
 export interface PortalInfo { id: string; name: string; x: number; y: number; z: number; tier: number; def: DungeonDef; }
@@ -93,7 +99,7 @@ void main(){
 }`;
 
 const WATER_VERT = `varying vec3 vWorld; varying vec2 vUv; void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
-const WATER_FRAG = `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uTop; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform float uTime; uniform float uNight; uniform sampler2D uNorm; varying vec3 vWorld; varying vec2 vUv;
+const WATER_FRAG = `uniform vec3 uDeep; uniform vec3 uShallow; uniform vec3 uSky; uniform vec3 uTop; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform vec3 uFogColor; uniform float uFogDensity; uniform float uTime; uniform float uNight; uniform float uUseRefl; uniform sampler2D uNorm; uniform sampler2D uRefl; uniform mat4 uReflMatrix; varying vec3 vWorld; varying vec2 vUv;
 float wave(vec2 p){ return sin(p.x*0.09 + uTime*0.8) * 0.5 + sin(p.y*0.13 - uTime*0.6) * 0.5 + sin((p.x+p.y)*0.21 + uTime*1.3) * 0.25; }
 void main(){
   vec2 p = vWorld.xz;
@@ -108,11 +114,20 @@ void main(){
   vec3 n = normalize(vec3(swell.x + n1.xy * 0.5 + n2.xy * 0.36 + n3.xy * 0.5, 0.8));
   vec3 v = normalize(cameraPosition - vWorld);
   float fres = clamp(pow(1.0 - max(dot(n, v), 0.0), 4.0) * 1.15 + 0.05, 0.0, 0.94);
-  // Sky reflection: gradient from horizon colour to zenith colour, plus a soft sun path.
+  // Reflection: sky gradient, replaced on the high tier by the planar reflection (mirrored scene render:
+  // sky, mountains, town and hero), distorted by the ripple normal.
   vec3 refl = reflect(-v, n);
   vec3 skyR = mix(uSky, uTop, clamp(pow(max(refl.y, 0.0), 0.55), 0.0, 1.0));
   float sg = pow(max(dot(refl, normalize(uSunDir)), 0.0), 9.0);
   skyR += uSunColor * sg * 0.35 * (1.0 - uNight);
+  if (uUseRefl > 0.5) {
+    vec4 rp = uReflMatrix * vec4(vWorld, 1.0);
+    vec2 ruv = rp.xy / max(rp.w, 1e-4);
+    ruv += n.xz * 0.05 + n.xy * 0.02;
+    vec3 rt = texture2D(uRefl, clamp(ruv, 0.002, 0.998)).rgb;
+    // Fade the real reflection toward the sky colour at grazing angles so the far lake blends into the horizon.
+    skyR = mix(skyR, rt, 0.88 * (1.0 - 0.45 * pow(1.0 - fres, 2.0)));
+  }
   float bodyMix = clamp(0.26 + 0.3 * h0 + 0.34 * n2.z + 0.2 * n3.y, 0.0, 1.0);
   vec3 body = mix(uDeep, uShallow, bodyMix);
   vec3 col = mix(body, skyR, fres);
@@ -129,6 +144,10 @@ void main(){
   foam *= 0.3 + fres * 1.25;
   col = mix(col, mix(vec3(0.9, 0.95, 1.0), uSky, 0.35), clamp(foam, 0.0, 0.55));
   col = mix(col, col * vec3(0.34, 0.42, 0.58), uNight * 0.55);
+  // Depth fog: the lake melts into the valley haze at a distance (cold blue mountain air).
+  float wf = length(cameraPosition - vWorld);
+  float fogK = 1.0 - exp(-uFogDensity * uFogDensity * wf * wf * 1.2);
+  col = mix(col, uFogColor, clamp(fogK, 0.0, 0.92));
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -140,8 +159,8 @@ void main(){
   p = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5 + uCenter;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = clamp(uSize * (260.0 / max(1.0, -mv.z)), 1.0, 14.0);
-  vAlpha = smoothstep(0.0, 3.0, -mv.z) * (0.55 + 0.45 * sin(aSeed * 30.0 + uTime));
+  gl_PointSize = clamp(uSize * (150.0 / max(1.0, -mv.z)), 1.0, 7.0);
+  vAlpha = smoothstep(1.2, 6.5, -mv.z) * (0.55 + 0.45 * sin(aSeed * 30.0 + uTime));
 }`;
 const WEATHER_FRAG = `uniform vec3 uColor; uniform float uOpacity; varying float vAlpha;
 void main(){ float d = length(gl_PointCoord - vec2(0.5)); float a = smoothstep(0.5, 0.08, d) * vAlpha * uOpacity; if (a < 0.01) discard; gl_FragColor = vec4(uColor, a); }`;
@@ -159,16 +178,67 @@ void main(){
   vFade = smoothstep(5.0, 24.0, dc) * (1.0 - smoothstep(75.0, 135.0, dc));
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }`;
-const MIST_FRAG = `uniform vec3 uColor; uniform float uOpacity; uniform float uTime; varying vec2 vUv; varying float vFade;
+const MIST_FRAG = `uniform vec3 uColor; uniform vec3 uSunColor; uniform float uSunTint; uniform float uOpacity; uniform float uTime; varying vec2 vUv; varying float vFade;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
 void main(){
   vec2 q = vUv - 0.5;
-  float a = smoothstep(0.5, 0.04, length(q * vec2(1.0, 2.1)));
-  a *= 0.5 + 0.5 * noise(vUv * vec2(3.0, 1.4) + vec2(uTime * 0.025, 0.0));
+  float a = smoothstep(0.5, 0.03, length(q * vec2(1.0, 2.2)));
+  float n1 = noise(vUv * vec2(2.6, 1.3) + vec2(uTime * 0.022, 0.0));
+  float n2 = noise(vUv * vec2(6.0, 3.0) + vec2(-uTime * 0.015, uTime * 0.006));
+  a *= 0.32 + 0.68 * (0.65 * n1 + 0.35 * n2);
+  // Brighter top edge (sunlit mist over the valley), denser base.
+  a *= mix(1.15, 0.65, smoothstep(0.25, 0.85, vUv.y));
   a *= vFade * uOpacity;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(uColor, a);
+  vec3 col = mix(uColor, uColor * 0.75 + uSunColor * uSunTint, 0.55);
+  gl_FragColor = vec4(col, a);
+}`;
+
+// Drifting dust / ice motes around the player (soft additive points, one draw call).
+const MOTE_VERT = `attribute vec3 aOffset; attribute float aSeed; uniform float uTime; uniform vec3 uCenter; uniform vec3 uBox; varying float vAlpha;
+void main(){
+  vec3 p = aOffset;
+  p.x += sin(uTime * 0.21 + aSeed * 6.28) * 2.2;
+  p.y += sin(uTime * 0.35 + aSeed * 11.0) * 1.4 - mod(uTime * (0.25 + aSeed * 0.4), 1.0) * 1.0;
+  p.z += cos(uTime * 0.18 + aSeed * 4.7) * 2.2;
+  p = mod(p - uCenter + uBox * 0.5, uBox) - uBox * 0.5 + uCenter;
+  vec4 mv = viewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp((2.2 + aSeed * 3.4) * (60.0 / max(1.0, -mv.z)), 1.0, 5.0);
+  vAlpha = smoothstep(0.5, 4.0, -mv.z) * (1.0 - smoothstep(30.0, 46.0, -mv.z)) * (0.5 + 0.5 * sin(uTime * 0.9 + aSeed * 40.0));
+}`;
+const MOTE_FRAG = `uniform vec3 uColor; uniform float uOpacity; varying float vAlpha;
+void main(){ float d = length(gl_PointCoord - vec2(0.5)); float a = smoothstep(0.5, 0.05, d) * vAlpha * uOpacity; if (a < 0.01) discard; gl_FragColor = vec4(uColor, a); }`;
+
+// Birds far off: two wing triangles per bird, flapping in the vertex shader from the instance transform (one draw call).
+const BIRD_VERT = `attribute float aWing; uniform float uTime; varying float vShade;
+void main(){
+  vec3 p = position;
+  float seed = instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.17;
+  float flap = sin(uTime * 6.5 + seed * 12.0);
+  p.y += aWing * flap * 0.75;
+  p.x *= 1.0 - abs(aWing) * 0.18 * (1.0 - flap) * 0.5;
+  vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  vShade = 0.7 + 0.3 * flap * abs(aWing);
+}`;
+const BIRD_FRAG = `uniform vec3 uColor; varying float vShade; void main(){ gl_FragColor = vec4(uColor * vShade, 1.0); }`;
+
+// Window / gate light shafts: crossed additive planes streaming out of the citadel openings in the morning sun.
+const SHAFT_VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+const SHAFT_FRAG = `uniform vec3 uColor; uniform float uTime; uniform float uStrength; varying vec2 vUv;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f); return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }
+void main(){
+  // u along the beam (0 at the window, 1 far), v across.
+  float along = vUv.x, across = abs(vUv.y - 0.5) * 2.0;
+  float beam = smoothstep(1.0, 0.0, along) * smoothstep(1.0, 0.15, across);
+  beam *= 0.55 + 0.45 * noise(vec2(along * 4.0 - uTime * 0.12, vUv.y * 2.0 + along * 1.5));
+  beam *= smoothstep(0.0, 0.12, along);
+  float a = beam * uStrength;
+  if (a < 0.002) discard;
+  gl_FragColor = vec4(uColor * (0.6 + 0.4 * along), a);
 }`;
 
 const NIGHT_HOR = new THREE.Color(0.06, 0.09, 0.19);
@@ -176,6 +246,17 @@ const NIGHT_TOP = new THREE.Color(0.012, 0.022, 0.07);
 
 function mat(key: string, color: number, roughness = 0.8, metalness = 0.1, emissive = 0x000000, emissiveIntensity = 0, extra: Partial<THREE.MeshStandardMaterialParameters> = {}): THREE.MeshStandardMaterial {
   return stdMat(`w_${key}_${color}_${roughness}_${metalness}_${emissive}_${emissiveIntensity}`, { color, roughness, metalness, emissive, emissiveIntensity, envMapIntensity: 0.8, ...extra });
+}
+// Wet flagstone: a glossy clearcoat layer over the stone map so the plaza catches lantern and sky light after rain.
+const wetCache = new Map<string, THREE.MeshPhysicalMaterial>();
+function wetStone(key: string, color: number): THREE.MeshPhysicalMaterial {
+  const k = `wet_${key}_${color}`;
+  let m = wetCache.get(k);
+  if (!m) {
+    m = new THREE.MeshPhysicalMaterial({ color, roughness: 0.5, metalness: 0.05, clearcoat: 0.55, clearcoatRoughness: 0.24, envMapIntensity: 0.95 });
+    wetCache.set(k, m);
+  }
+  return m;
 }
 function glowSprite(parent: THREE.Object3D, color: number, scale: number, x: number, y: number, z: number, opacity = 0.8): THREE.Sprite {
   const s = new THREE.Sprite(glowSpriteMat(color, opacity));
@@ -435,14 +516,37 @@ export class World {
       const ground = new THREE.Mesh(new THREE.CircleGeometry(38, 24), new THREE.MeshBasicMaterial({ color: groundCol }));
       ground.rotation.x = -Math.PI / 2; ground.position.y = -0.5;
       envScene.add(ground);
+      // Town and cliff silhouette on the horizon (dark roofs, lit windows, warm lantern dots) so polished metal
+      // and wet stone reflect the town, not only an empty sky.
+      const townMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(c.ground.rock).lerp(new THREE.Color(0x141c28), 0.4) });
+      const warm = new THREE.Color(c.id === 0 || c.id === 4 ? 0xffd9a0 : c.ground.accent);
+      const winMat = new THREE.MeshBasicMaterial({ color: warm.clone().multiplyScalar(this.night > 0.3 ? 5.0 : 1.4) });
+      const envBox = new THREE.BoxGeometry(1, 1, 1);
+      const townParts: THREE.Mesh[] = [];
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + 0.35;
+        const r = 23 + (i % 3) * 2.2;
+        const h = 2.4 + ((i * 7) % 5) * 0.9;
+        const w = 3.2 + (i % 2) * 1.8;
+        const b = new THREE.Mesh(envBox, townMat);
+        b.position.set(Math.cos(a) * r, -0.4 + h * 0.5, Math.sin(a) * r);
+        b.scale.set(w, h, w * 0.8); b.rotation.y = -a;
+        envScene.add(b); townParts.push(b);
+        if (i % 2 === 0) {
+          const wm = new THREE.Mesh(envBox, winMat);
+          wm.position.set(Math.cos(a) * (r - w * 0.42), 0.6 + h * 0.35, Math.sin(a) * (r - w * 0.42));
+          wm.scale.set(0.9, 1.0, 0.2); wm.rotation.y = -a + Math.PI / 2;
+          envScene.add(wm); townParts.push(wm);
+        }
+      }
       const rt = this.pmrem.fromScene(envScene, 0.035, 0.1, 80);
       if (this.envRT) this.envRT.dispose();
       this.envRT = rt;
       this.scene.environment = rt.texture;
       this.envNight = this.night;
       this.envSunDir.copy(this.sunDir);
-      envSky.geometry.dispose(); card.geometry.dispose(); ground.geometry.dispose();
-      (card.material as THREE.Material).dispose(); (ground.material as THREE.Material).dispose();
+      envSky.geometry.dispose(); card.geometry.dispose(); ground.geometry.dispose(); envBox.dispose();
+      (card.material as THREE.Material).dispose(); (ground.material as THREE.Material).dispose(); townMat.dispose(); winMat.dispose();
     } catch { /* env reflections are optional */ }
   }
   private time = 0;
@@ -470,6 +574,22 @@ export class World {
   private mist!: THREE.InstancedMesh;
   private mistMat!: THREE.ShaderMaterial;
   private mistKey = '';
+  // Planar water reflection (high tier): mirrored camera render into a half-res HDR target.
+  private reflectRT: THREE.WebGLRenderTarget | null = null;
+  private reflectCam: THREE.PerspectiveCamera | null = null;
+  private reflectMatrix = new THREE.Matrix4();
+  private reflectFrame = 0;
+  private reflectOn = false;
+  // Drifting motes, distant birds and citadel window shafts.
+  private motePoints: THREE.Points | null = null;
+  private moteMat: THREE.ShaderMaterial | null = null;
+  private moteCount = 0;
+  private birdMesh: THREE.InstancedMesh | null = null;
+  private birdMat: THREE.ShaderMaterial | null = null;
+  private birdCount = 0;
+  private shaftMesh: THREE.Mesh | null = null;
+  private shaftMat: THREE.ShaderMaterial | null = null;
+  private shaftStrength = 0;
 
   private landmarkGroup = new THREE.Group();
   private townGroup = new THREE.Group();
@@ -497,6 +617,8 @@ export class World {
     this.buildWater();
     this.buildPools();
     this.buildMist();
+    this.buildMotes();
+    this.buildBirds();
     scene.add(this.chunkRoot, this.landmarkGroup, this.townGroup, this.portalGroup, this.backdrop);
     onWorldMaps(() => this.applyWorldTextures());
     this.initWorkers();
@@ -532,8 +654,9 @@ export class World {
     cam.near = SUN_DIST - 46; cam.far = SUN_DIST + 52;
     cam.updateProjectionMatrix();
     this.sun.shadow.bias = -0.00035;
-    this.sun.shadow.normalBias = 0.028;
-    this.sun.shadow.radius = 1.4;
+    this.sun.shadow.normalBias = 0.026;
+    // Soft penumbra on the top tiers; the tight hero shadow box keeps contact crisp.
+    this.sun.shadow.radius = this.quality === 'ultra' || this.quality === 'high' ? 2.4 : 1.5;
   }
 
   private buildSky(): void {
@@ -574,7 +697,9 @@ export class World {
         uSky: { value: new THREE.Color(0xb8d4ee) }, uTop: { value: new THREE.Color(0x173f70) },
         uSunColor: { value: new THREE.Color(0xfff1d0) },
         uSunDir: { value: this.sunDir }, uMoonDir: { value: this.moonDir }, uNight: { value: 0 },
-        uTime: { value: 0 }, uNorm: { value: makeWaterNormal() }
+        uTime: { value: 0 }, uNorm: { value: makeWaterNormal() },
+        uUseRefl: { value: 0 }, uRefl: { value: null as THREE.Texture | null }, uReflMatrix: { value: this.reflectMatrix },
+        uFogColor: { value: new THREE.Color(0x9fbcd9) }, uFogDensity: { value: 0.0014 }
       }
     });
     const geo = new THREE.PlaneGeometry(5200, 5200, 1, 1);
@@ -584,6 +709,71 @@ export class World {
     this.water.renderOrder = 1;
     this.water.frustumCulled = false;
     this.scene.add(this.water);
+    try {
+      this.reflectCam = new THREE.PerspectiveCamera();
+      this.reflectRT = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, type: THREE.HalfFloatType, depthBuffer: true });
+      this.reflectRT.texture.name = 'water.reflection';
+    } catch { this.reflectRT = null; }
+  }
+
+  /** Mirrored-camera render of the scene into the water reflection target (high tier, every second frame). */
+  private renderReflection(): void {
+    if (!this.reflectOn || !this.reflectRT || !this.reflectCam) return;
+    const gl = this.renderer.gl;
+    const cam = this.camera;
+    const wy = this.water.position.y;
+    if (cam.position.y < wy + 0.05) { this.waterMat.uniforms.uUseRefl.value = 0; return; }
+    const scale = QUALITY_PRESETS[this.quality].reflectionScale || 0.5;
+    const pr = gl.getPixelRatio();
+    const rw = Math.max(64, Math.round(this.renderer.width * pr * scale)), rh = Math.max(64, Math.round(this.renderer.height * pr * scale));
+    if (this.reflectRT.width !== rw || this.reflectRT.height !== rh) this.reflectRT.setSize(rw, rh);
+    const vc = this.reflectCam;
+    const n = _vN.set(0, 1, 0);
+    const mirror = _vM.set(this.water.position.x, wy, this.water.position.z);
+    const cp = _vC.copy(cam.position);
+    const view = _vV.subVectors(mirror, cp);
+    view.reflect(n).negate().add(mirror);
+    _rot.extractRotation(cam.matrixWorld);
+    const lookAt = _vL.set(0, 0, -1).applyMatrix4(_rot).add(cp);
+    const target = _vT.subVectors(mirror, lookAt);
+    target.reflect(n).negate().add(mirror);
+    vc.position.copy(view);
+    vc.up.set(0, 1, 0).applyMatrix4(_rot).reflect(n);
+    vc.lookAt(target);
+    vc.near = cam.near; vc.far = cam.far; vc.aspect = cam.aspect; vc.fov = cam.fov;
+    vc.updateMatrixWorld();
+    vc.projectionMatrix.copy(cam.projectionMatrix);
+    // Texture matrix: world position -> reflection texture uv.
+    this.reflectMatrix.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1);
+    this.reflectMatrix.multiply(vc.projectionMatrix).multiply(vc.matrixWorldInverse);
+    // Oblique near plane at the water surface so nothing under the water leaks into the reflection.
+    _plane.setFromNormalAndCoplanarPoint(n, mirror).applyMatrix4(vc.matrixWorldInverse);
+    _clip.set(_plane.normal.x, _plane.normal.y, _plane.normal.z, _plane.constant);
+    const pm = vc.projectionMatrix;
+    _q.x = (Math.sign(_clip.x) + pm.elements[8]) / pm.elements[0];
+    _q.y = (Math.sign(_clip.y) + pm.elements[9]) / pm.elements[5];
+    _q.z = -1.0;
+    _q.w = (1.0 + pm.elements[10]) / pm.elements[14];
+    _clip.multiplyScalar(2.0 / _clip.dot(_q));
+    pm.elements[2] = _clip.x; pm.elements[6] = _clip.y; pm.elements[10] = _clip.z + 1.0 - 0.003; pm.elements[14] = _clip.w;
+    vc.projectionMatrixInverse.copy(pm).invert();
+
+    const prevTarget = gl.getRenderTarget();
+    const prevAuto = gl.autoClear;
+    const prevShadow = gl.shadowMap.autoUpdate;
+    const wVis = this.water.visible, mVis = this.mist.visible, wmVis = this.weather ? this.weather.visible : false, gVis = this.godRayGroup.visible, sVis = this.shaftMesh ? this.shaftMesh.visible : false, mpVis = this.motePoints ? this.motePoints.visible : false;
+    this.water.visible = false; this.mist.visible = false; if (this.weather) this.weather.visible = false; this.godRayGroup.visible = false; if (this.shaftMesh) this.shaftMesh.visible = false; if (this.motePoints) this.motePoints.visible = false;
+    gl.shadowMap.autoUpdate = false;
+    gl.autoClear = true;
+    gl.setRenderTarget(this.reflectRT);
+    gl.clear();
+    gl.render(this.scene, vc);
+    gl.setRenderTarget(prevTarget);
+    gl.autoClear = prevAuto;
+    gl.shadowMap.autoUpdate = prevShadow;
+    this.water.visible = wVis; this.mist.visible = mVis; if (this.weather) this.weather.visible = wmVis; this.godRayGroup.visible = gVis; if (this.shaftMesh) this.shaftMesh.visible = sVis; if (this.motePoints) this.motePoints.visible = mpVis;
+    this.waterMat.uniforms.uRefl.value = this.reflectRT.texture;
+    this.waterMat.uniforms.uUseRefl.value = 1;
   }
 
   private buildPools(): void {
@@ -665,11 +855,11 @@ export class World {
     useSurface(trunkMat, 'bark', 1.6, 0.9);
     const foliageMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.02, vertexColors: true, map: makeNeedleTexture(), normalMap: tex.terrainNormal, normalScale: new THREE.Vector2(0.3, 0.3) });
     const roundMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.02, vertexColors: true, map: leafTex, alphaTest: 0.42, side: THREE.DoubleSide });
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0.04, vertexColors: true, flatShading: true });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0.05, vertexColors: true, flatShading: true, envMapIntensity: 0.9 });
     useSurface(rockMat, 'cliff', 1.0, 1.0);
     const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.0, vertexColors: true, envMapIntensity: 0.9 });
     const grassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide });
-    sway(foliageMat, 0.055); sway(roundMat, 0.05); sway(snowMat, 0.055);
+    sway(foliageMat, 0.055); sway(roundMat, 0.05); sway(snowMat, 0.055); sway(grassMat, 0.34);
     const trunkGeo = new THREE.CylinderGeometry(0.55, 1, 1, 7, 1); trunkGeo.translate(0, 0.5, 0);
     const coneGeo = makeConiferGeo();
     const roundGeo = makeRoundGeo();
@@ -717,18 +907,21 @@ export class World {
     return { materials, lanterns, glows };
   }
 
-  // ---------------- Low ground mist ----------------
+  // ---------------- Volumetric ground fog in the valleys ----------------
   private buildMist(): void {
-    const COUNT = 12;
+    const COUNT = 24;
     this.mistMat = new THREE.ShaderMaterial({
       vertexShader: MIST_VERT, fragmentShader: MIST_FRAG,
-      uniforms: { uColor: { value: new THREE.Color(0x9fbcd9) }, uOpacity: { value: 0.1 }, uTime: { value: 0 } },
+      uniforms: { uColor: { value: new THREE.Color(0x9fbcd9) }, uSunColor: { value: new THREE.Color(0xffe8c8) }, uSunTint: { value: 0.2 }, uOpacity: { value: 0.14 }, uTime: { value: 0 } },
       transparent: true, depthWrite: false, depthTest: true, fog: false, side: THREE.DoubleSide
     });
     this.mist = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), this.mistMat, COUNT);
-    this.mist.frustumCulled = false; this.mist.renderOrder = 6; this.mist.count = COUNT;
+    this.mist.frustumCulled = false; this.mist.renderOrder = 6; this.mist.count = Math.min(COUNT, QUALITY_PRESETS[this.quality].mistCount);
     this.mist.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.scene.add(this.mist);
+    // White placeholder instances so the first frame before updateMist never shows a stack at the origin.
+    for (let i = 0; i < COUNT; i++) { _dummy.position.set(0, -999, 0); _dummy.scale.set(1, 1, 1); _dummy.updateMatrix(); this.mist.setMatrixAt(i, _dummy.matrix); }
+    this.mist.instanceMatrix.needsUpdate = true;
   }
   private updateMist(px: number, pz: number): void {
     const key = `${Math.round(px / 8)}_${Math.round(pz / 8)}`;
@@ -737,14 +930,123 @@ export class World {
     const COUNT = this.mist.count;
     for (let i = 0; i < COUNT; i++) {
       const a = (i / COUNT) * Math.PI * 2 + hash2(i, 3, 17) * 0.8;
-      const r = 22 + hash2(i, 5, 17) * 62;
+      const r = 20 + hash2(i, 5, 17) * 78;
       const x = px + Math.cos(a) * r, z = pz + Math.sin(a) * r;
-      const y = Math.max(worldHeight(x, z), 1.2) + 3.5 + hash2(i, 7, 17) * 5.5;
+      // Valley sheets: sit low in the hollow, taller and wider than a ground-hugging strip.
+      const th = worldHeight(x, z);
+      const y = Math.max(th, 1.0) + 2.0 + hash2(i, 7, 17) * 6.5;
       _dummy.position.set(x, y, z); _dummy.rotation.set(0, 0, 0);
-      _dummy.scale.set(34 + hash2(i, 9, 17) * 36, 11 + hash2(i, 11, 17) * 9, 1); _dummy.updateMatrix();
+      _dummy.scale.set(38 + hash2(i, 9, 17) * 44, 9 + hash2(i, 11, 17) * 10, 1); _dummy.updateMatrix();
       this.mist.setMatrixAt(i, _dummy.matrix);
     }
     this.mist.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------------- Drifting dust / ice motes ----------------
+  private buildMotes(): void {
+    const MAX = 220;
+    const offsets = new Float32Array(MAX * 3), seeds = new Float32Array(MAX);
+    for (let i = 0; i < MAX; i++) {
+      offsets[i * 3] = Math.random() * 44; offsets[i * 3 + 1] = Math.random() * 14; offsets[i * 3 + 2] = Math.random() * 44;
+      seeds[i] = Math.random();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MAX * 3), 3));
+    geo.setAttribute('aOffset', new THREE.BufferAttribute(offsets, 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
+    this.moteMat = new THREE.ShaderMaterial({
+      vertexShader: MOTE_VERT, fragmentShader: MOTE_FRAG,
+      uniforms: { uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(44, 14, 44) }, uColor: { value: new THREE.Color(0xe8f2ff) }, uOpacity: { value: 0.55 } },
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false
+    });
+    this.motePoints = new THREE.Points(geo, this.moteMat);
+    this.motePoints.frustumCulled = false;
+    this.motePoints.renderOrder = 9;
+    this.motePoints.visible = false;
+    this.scene.add(this.motePoints);
+  }
+
+  // ---------------- Birds far off ----------------
+  private buildBirds(): void {
+    // A bird: two wing triangles joined along the body axis. aWing is 0 at the body and +-1 at the wing tips.
+    const pos = new Float32Array([
+      0, 0, 0.5, -1.25, 0, -0.15, 0, 0, -0.35,
+      0, 0, 0.5, 0, 0, -0.35, 1.25, 0, -0.15,
+      0, 0.06, 0.55, 0, 0, -0.35, 0, 0.06, 0.15
+    ]);
+    const wing = new Float32Array([0, 1, 0, 0, 0, 1, 0, 0, 0]);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aWing', new THREE.BufferAttribute(wing, 1));
+    geo.computeVertexNormals();
+    this.birdMat = new THREE.ShaderMaterial({ vertexShader: BIRD_VERT, fragmentShader: BIRD_FRAG, uniforms: { uTime: { value: 0 }, uColor: { value: new THREE.Color(0x1c2430) } }, side: THREE.DoubleSide });
+    const MAX = 20;
+    this.birdMesh = new THREE.InstancedMesh(geo, this.birdMat, MAX);
+    this.birdMesh.frustumCulled = false;
+    for (let i = 0; i < MAX; i++) {
+      const a = (i / MAX) * Math.PI * 2 + hash2(i, 3, 5) * 0.6;
+      const r = 70 + hash2(i, 5, 5) * 130;
+      const s = 1.6 + hash2(i, 7, 5) * 1.6;
+      _dummy.position.set(Math.cos(a) * r, 46 + hash2(i, 9, 5) * 38, Math.sin(a) * r);
+      _dummy.rotation.set(0, -a + Math.PI * 0.5, 0);
+      _dummy.scale.set(s, s, s); _dummy.updateMatrix();
+      this.birdMesh.setMatrixAt(i, _dummy.matrix);
+    }
+    this.birdMesh.instanceMatrix.needsUpdate = true;
+    this.birdMesh.count = MAX;
+    this.birdCount = MAX;
+    this.birdMesh.visible = false;
+    this.scene.add(this.birdMesh);
+  }
+
+  // ---------------- Citadel light shafts through windows and the gate ----------------
+  private buildWindowShafts(c: ContinentDef): void {
+    if (this.shaftMesh) { this.scene.remove(this.shaftMesh); this.shaftMesh.geometry.dispose(); this.shaftMesh = null; }
+    const t = this.content.towns.find((x) => x.continent === c.id && x.capital);
+    if (!t) return;
+    if (!this.shaftMat) {
+      this.shaftMat = new THREE.ShaderMaterial({
+        vertexShader: SHAFT_VERT, fragmentShader: SHAFT_FRAG,
+        uniforms: { uColor: { value: new THREE.Color(1.0, 0.86, 0.62) }, uTime: { value: 0 }, uStrength: { value: 0 } },
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false
+      });
+    }
+    // Shafts start at the keep windows (south face), the chapel side and the grand gate arch, and slant down into the ward.
+    const dir = new THREE.Vector3(-0.72, -0.34, 0.6).normalize();
+    const gateDir = new THREE.Vector3(-0.66, -0.3, -0.68).normalize();
+    const quads: { x: number; y: number; z: number; len: number; w: number; dir: THREE.Vector3 }[] = [
+      { x: -4.2, y: 15.5, z: -37.4, len: 22, w: 2.4, dir }, { x: 0.2, y: 15.5, z: -37.4, len: 24, w: 2.6, dir }, { x: 4.4, y: 15.5, z: -37.4, len: 22, w: 2.4, dir },
+      { x: -3.4, y: 8.8, z: -37.4, len: 18, w: 2.2, dir }, { x: 3.6, y: 8.8, z: -37.4, len: 18, w: 2.2, dir },
+      { x: -3.8, y: 15.0, z: 47.4, len: 20, w: 2.4, dir: gateDir }, { x: 0.2, y: 15.0, z: 47.4, len: 22, w: 2.6, dir: gateDir }, { x: 4.0, y: 15.0, z: 47.4, len: 20, w: 2.4, dir: gateDir },
+      { x: -1.6, y: 6.0, z: 49.6, len: 20, w: 3.2, dir: gateDir }, { x: 2.0, y: 6.0, z: 49.6, len: 20, w: 3.2, dir: gateDir }
+    ];
+    const P: number[] = [], U: number[] = [], I: number[] = [];
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), wp = new THREE.Vector3();
+    let vi = 0;
+    for (const s of quads) {
+      // Two crossed quads per shaft so it reads from any angle.
+      for (let pass = 0; pass < 2; pass++) {
+        right.crossVectors(s.dir, pass === 0 ? _vN.set(0, 1, 0) : _vN.set(1, 0, 0)).normalize();
+        up.crossVectors(right, s.dir).normalize();
+        const corners = [[0, -1], [0, 1], [1, 1], [1, -1]] as [number, number][];
+        for (const [a, b] of corners) {
+          wp.set(s.x, s.y, s.z).addScaledVector(s.dir, a * s.len).addScaledVector(up, b * s.w * (0.35 + 0.65 * a));
+          P.push(wp.x, wp.y, wp.z); U.push(a, b * 0.5 + 0.5);
+        }
+        I.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3);
+        vi += 4;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+    geo.setIndex(I);
+    this.shaftMesh = new THREE.Mesh(geo, this.shaftMat);
+    this.shaftMesh.position.set(t.x, t.y, t.z);
+    this.shaftMesh.frustumCulled = false;
+    this.shaftMesh.renderOrder = 4;
+    this.shaftMesh.visible = false;
+    this.scene.add(this.shaftMesh);
   }
 
   private initWorkers(): void {
@@ -766,10 +1068,18 @@ export class World {
     this.sun.shadow.mapSize.set(preset.shadowSize, preset.shadowSize);
     if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.applyShadowFrustum();
-    if (this.weatherMat) this.weatherMat.uniforms.uSize.value = Math.max(1.4, CONTINENTS[Math.max(0, this.continentId)].weather.size);
-    this.godRayGroup.visible = preset.godRays;
+    if (this.weatherMat) this.weatherMat.uniforms.uSize.value = Math.max(1.1, CONTINENTS[Math.max(0, this.continentId)].weather.size * 0.62);
+    this.godRayGroup.visible = preset.godRays && preset.godRayCount > 0;
     if (this.terrainU.uLow) this.terrainU.uLow.value = q === 'low' ? 1 : 0;
-    this.windU.value = q === 'low' ? 0 : 1;
+    this.windU.value = preset.wind;
+    // Volumetric fog, motes, birds, reflection and window shafts follow the tier.
+    if (this.mist) { this.mist.count = Math.min(24, preset.mistCount); this.mistKey = ''; }
+    if (this.motePoints) { this.moteCount = preset.motes; this.motePoints.geometry.setDrawRange(0, preset.motes); this.motePoints.visible = preset.motes > 0; }
+    if (this.birdMesh) this.birdMesh.visible = preset.birds;
+    this.reflectOn = preset.reflections;
+    if (this.waterMat) this.waterMat.uniforms.uUseRefl.value = 0;
+    if (this.shaftMesh) this.shaftMesh.visible = false;
+    this.applyTownDetail();
     this.sceneryKey = '';
     this.lastChunkKey = '';
     this.updateWeatherCount();
@@ -821,6 +1131,8 @@ export class World {
     this.applyTerrainTextures();
     this.mistKey = '';
     this.scene.fog = new THREE.FogExp2(s.fog, s.fogDensity);
+    (this.waterMat.uniforms.uFogColor.value as THREE.Color).setHex(s.fog);
+    (this.waterMat.uniforms.uFogDensity.value as number) = s.fogDensity;
     this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI * HEMI_SCALE;
     this.sun.color.setHex(s.sun); this.sun.intensity = s.sunI;
     this.sunDir.set(0.45, 0.62, 0.35).normalize();
@@ -873,8 +1185,8 @@ export class World {
       vertexShader: WEATHER_VERT, fragmentShader: WEATHER_FRAG,
       uniforms: {
         uTime: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(64, 36, 64) },
-        uDrift: { value: new THREE.Vector3(w.dirX, -fall, w.dirZ) }, uSize: { value: w.size },
-        uColor: { value: new THREE.Color(w.color) }, uOpacity: { value: w.type === 'rain' ? 0.55 : w.type === 'dust' || w.type === 'sand' ? 0.3 : 0.8 }
+        uDrift: { value: new THREE.Vector3(w.dirX, -fall, w.dirZ) }, uSize: { value: w.size * 0.62 },
+        uColor: { value: new THREE.Color(w.color) }, uOpacity: { value: w.type === 'rain' ? 0.5 : w.type === 'dust' || w.type === 'sand' ? 0.28 : 0.6 }
       },
       transparent: true, depthWrite: false, blending: w.type === 'rain' || w.type === 'dust' || w.type === 'sand' ? THREE.NormalBlending : THREE.AdditiveBlending, fog: false
     });
@@ -1139,8 +1451,35 @@ export class World {
         buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
       } else this.buildTown(t, c);
     }
+    this.buildWindowShafts(c);
+    this.markLowDetail();
+    this.applyTownDetail();
     this.rebuildCamBlockers();
     this.auditTownLook();
+  }
+
+  /** Flags small town/citadel decor (trim, window bars, small props, marker glows) as optional detail for the low tier. */
+  private markLowDetail(): void {
+    this.townGroup.traverse((o) => {
+      const sp = o as THREE.Sprite;
+      if (sp.isSprite) {
+        o.userData.lowCull = true;
+        return;
+      }
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      const geo = mesh.geometry as THREE.BufferGeometry;
+      if (!geo.boundingSphere) geo.computeBoundingSphere();
+      const r = geo.boundingSphere ? geo.boundingSphere.radius : 0;
+      const s = Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z);
+      if (r * s < 1.25) o.userData.lowCull = true;
+    });
+  }
+
+  /** Low tier hides the flagged small decor; the higher tiers show everything. */
+  private applyTownDetail(): void {
+    const low = this.quality === 'low';
+    this.townGroup.traverse((o) => { if (o.userData.lowCull) o.visible = !low; });
   }
 
   /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
@@ -1203,10 +1542,10 @@ export class World {
 
     // Plaza disc slightly raised.
     // Plaza slab top sits exactly at TOWN_FLOOR_Y, the height the player ground function uses (shared/world-data.ts).
-    const plazaM = mat('town_plaza_' + c.id, c.ground.rock, 0.9, 0.06); useSurface(plazaM, 'wall', 20, 0.9);
+    const plazaM = wetStone('town_plaza_' + c.id, c.ground.rock); useSurface(plazaM, 'wall', 20, 0.9);
     const plaza = new THREE.Mesh(new THREE.CylinderGeometry(42, 44, 0.6, 36), plazaM);
     plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
-    const plaza2M = mat('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex(), 0.8, 0.08); useSurface(plaza2M, 'cliff', 7, 0.8);
+    const plaza2M = wetStone('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex()); useSurface(plaza2M, 'cliff', 7, 0.8);
     const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), plaza2M);
     // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
     plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.01; plazaInner.receiveShadow = true; g.add(plazaInner);
@@ -1427,7 +1766,9 @@ export class World {
         const key = `${cx}_${cz}`;
         if (this.chunks.has(key) || this.pending.has(key)) continue;
         const dist = Math.max(Math.abs(dx), Math.abs(dz));
-        const seg = dist <= 1 ? 32 : dist <= 2 ? 20 : 12;
+        // The low tier uses a lighter terrain grid (fewer triangles, same view distance).
+        const lowT = this.quality === 'low';
+        const seg = dist <= 1 ? (lowT ? 14 : 32) : dist <= 2 ? (lowT ? 9 : 20) : (lowT ? 7 : 12);
         want.push({ key, gen, x0: cx * CHUNK, z0: cz * CHUNK, size: CHUNK, seg, cx, cz, dist });
         this.pending.set(key, { cx, cz });
       }
@@ -1462,9 +1803,11 @@ export class World {
     const groundRock = new THREE.Color(c.ground.rock), accent = new THREE.Color(c.ground.accent);
     const seed = c.seed;
     const treeKind = c.tree;
-    const treeCount = Math.round(2 + c.treeDensity * 5);
-    const grassCount = Math.round(c.grassDensity * 26);
-    const rockCount = Math.round(1 + c.rockDensity * 3);
+    // Low tier scatters fewer trees, rocks and grass tufts (same radius, lighter density).
+    const lowScatter = this.quality === 'low';
+    const treeCount = Math.round((2 + c.treeDensity * 5) * (lowScatter ? 0.72 : 1));
+    const grassCount = Math.round(c.grassDensity * 26 * (lowScatter ? 0.55 : 1));
+    const rockCount = Math.round((1 + c.rockDensity * 3) * (lowScatter ? 0.5 : 1));
 
     const nearTown = (x: number, z: number): boolean => {
       for (let i = 0; i < TOWN_FLATS.length; i++) { const t = TOWN_FLATS[i]; const dx = x - t.x, dz = z - t.z; if (dx * dx + dz * dz < 90 * 90) return true; }
@@ -1594,15 +1937,32 @@ export class World {
     const dv = Math.round(sv / texel) * texel - sv;
     this.sunTarget.position.set(px, py, pz).addScaledVector(this._lr, du).addScaledVector(this._lu, dv);
     this.sun.position.copy(this.sunTarget.position).addScaledVector(lightDir, SUN_DIST);
+    // Low sun: warm gold light and haze at dawn and dusk; moon-blue at night.
+    const lowSun = clamp(1 - Math.abs(elev) * 3.2, 0, 1);
+    const morning = clamp((this.dayClock - 0.22) / 0.08, 0, 1) * clamp((0.5 - this.dayClock) / 0.1, 0, 1);
     this.sun.intensity = lerp(this.baseSunI, this.baseSunI * 0.16, night);
-    this.sun.color.copy(this.daySun).lerp(new THREE.Color(0x9fb8ff), night);
+    this.sun.color.copy(this.daySun).lerp(_cDuskSun, lowSun * (1 - night) * 0.8).lerp(_cMoon, night);
+    this.hemi.color.copy(this.dayHorizon).lerp(_cDuskSun, lowSun * (1 - night) * 0.35).lerp(_cMoon, night * 0.5);
     this.hemi.intensity = lerp(this.baseAmbI * HEMI_SCALE, this.baseAmbI * HEMI_SCALE * 0.38, night);
-    const nightFog = new THREE.Color(0x0c1424);
     if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.color.copy(this.dayFog).lerp(nightFog, night);
-      this.scene.fog.density = this.baseFogDensity * (1 + night * 0.55);
+      this.scene.fog.color.copy(this.dayFog).lerp(_cDuskFog, lowSun * (1 - night) * 0.4).lerp(_cNightFog, night);
+      this.scene.fog.density = this.baseFogDensity * (1 + night * 0.5 + morning * 0.38);
     }
     this.scene.environmentIntensity = lerp(ENV_DAY, 0.3, night);
+    if (this.waterMat) {
+      (this.waterMat.uniforms.uFogColor.value as THREE.Color).copy(this.scene.fog instanceof THREE.FogExp2 ? (this.scene.fog.color as THREE.Color) : this.dayFog);
+      (this.waterMat.uniforms.uFogDensity.value as number) = this.baseFogDensity * (1 + night * 0.35);
+    }
+    // Lit windows and lanterns glow from dusk to dawn.
+    setWindowGlow(night);
+    setBannerWind(this.timeU, this.windU);
+    // Backdrop mountain layers follow the day-night light (cold moon blue at night, warm at dusk).
+    for (let i = 0; i < this.backdrop.children.length; i++) {
+      const bm = (this.backdrop.children[i] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      if (!bm || !bm.color) continue;
+      const w = lowSun * (1 - night) * 0.22;
+      bm.color.setRGB(lerp(1, 0.16, night) + w * 0.2, lerp(1, 0.21, night), lerp(1, 0.38, night) - w * 0.05);
+    }
     // Refresh the IBL when the sun has moved on or night falls, so metal reflections follow the sky.
     if (this.envSunDir.dot(this.sunDir) < 0.965 || Math.abs(this.envNight - night) > 0.3) this.buildEnvironment();
     // Water sky reflection and mist follow the same day-night blend.
@@ -1614,24 +1974,45 @@ export class World {
     (this.waterMat.uniforms.uMoonDir.value as THREE.Vector3).copy(this.moonDir);
     if (this.mistMat) {
       (this.mistMat.uniforms.uColor.value as THREE.Color).copy(this.scene.fog instanceof THREE.FogExp2 ? (this.scene.fog.color as THREE.Color) : this.dayFog);
-      const lowSun = clamp(1 - Math.abs(elev) * 4, 0, 1);
-      (this.mistMat.uniforms.uOpacity.value as number) = clamp(0.05 + this.baseFogDensity * 34 + night * 0.1 + lowSun * 0.06, 0.05, 0.32);
+      (this.mistMat.uniforms.uSunColor.value as THREE.Color).copy(this.sun.color);
+      (this.mistMat.uniforms.uSunTint.value as number) = clamp(0.25 + lowSun * 0.75, 0, 1) * (1 - night);
+      const preset = QUALITY_PRESETS[this.quality];
+      const fogBoost = preset.volumetricFog ? 1 : 0.55;
+      (this.mistMat.uniforms.uOpacity.value as number) = clamp((0.06 + this.baseFogDensity * 38 + night * 0.1 + lowSun * 0.07 + morning * 0.06) * fogBoost, 0.04, 0.36);
     }
-    // God rays: follow the sun and fade out on low quality, at night and when the sun is low.
-    const rays = QUALITY_PRESETS[this.quality].godRays && night < 0.6 && elev > 0.05;
+    // God rays: follow the sun, strongest in the low morning sun; off on low tier and at night.
+    const presetG = QUALITY_PRESETS[this.quality];
+    const rays = presetG.godRays && presetG.godRayCount > 0 && night < 0.6 && elev > 0.04;
     this.godRayGroup.visible = rays;
     if (rays) {
-      const k = 1 - night;
+      const k = (1 - night) * (0.72 + 0.55 * lowSun + morning * 0.35);
+      const count = presetG.godRayCount;
       for (let i = 0; i < this.godRayGroup.children.length; i++) {
         const s = this.godRayGroup.children[i] as THREE.Sprite;
+        s.visible = i < count;
+        if (!s.visible) continue;
         const off = i === 0 ? 0 : (i * 37 - 80);
         s.position.set(px + this.sunDir.x * 900 + off * 0.8, py + this.sunDir.y * 900 - 40 + (i % 2) * 60, pz + this.sunDir.z * 900 + off * 0.3);
-        (s.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.2 : 0.06) * k;
+        (s.material as THREE.SpriteMaterial).opacity = (i === 0 ? 0.2 : 0.065) * k;
+        (s.material as THREE.SpriteMaterial).color.copy(this.sun.color);
       }
     }
-    // Lamps and lit windows switch on at dusk.
+    // Citadel window and gate shafts: morning sun streams down through the openings.
+    if (this.shaftMesh && this.shaftMat) {
+      const st = presetG.windowShafts ? (0.2 + 0.8 * morning) * clamp(elev * 5.0, 0, 1) * (1 - night) : 0;
+      this.shaftStrength = st;
+      this.shaftMat.uniforms.uStrength.value = st * 0.42;
+      this.shaftMat.uniforms.uTime.value = this.time;
+      this.shaftMat.uniforms.uColor.value.copy(this.sun.color);
+      this.shaftMesh.visible = st > 0.01;
+    }
+    // Lamps and lit windows switch on at dusk; their halos swell a little at night.
     const lampsOn = night > 0.22;
-    for (let i = 0; i < this.lamps.length; i++) this.lamps[i].visible = lampsOn;
+    for (let i = 0; i < this.lamps.length; i++) {
+      const l = this.lamps[i];
+      l.visible = lampsOn && this.quality !== 'low';
+      if (lampsOn) { const m = l.material as THREE.SpriteMaterial; m.opacity = 0.45 + 0.3 * night; }
+    }
   }
 
   update(dt: number, time: number, px: number, py: number, pz: number, playerContin: number): void {
@@ -1649,6 +2030,27 @@ export class World {
     if (this.weather && this.weatherMat) {
       this.weatherMat.uniforms.uTime.value = time;
       (this.weatherMat.uniforms.uCenter.value as THREE.Vector3).set(px, py + 16, pz);
+    }
+    // Drifting motes around the player.
+    if (this.motePoints && this.moteMat && this.moteCount > 0) {
+      this.moteMat.uniforms.uTime.value = time;
+      (this.moteMat.uniforms.uCenter.value as THREE.Vector3).set(px, py + 5, pz);
+      this.moteMat.uniforms.uColor.value.copy(this.sun.color).lerp(_cWhite, 0.55);
+      this.moteMat.uniforms.uOpacity.value = lerp(0.42, 0.28, this.night);
+    }
+    // Distant birds wheel slowly around the player.
+    if (this.birdMesh && this.birdMat && this.birdMesh.visible) {
+      this.birdMesh.position.set(px, py, pz);
+      this.birdMesh.rotation.y = time * 0.022;
+      this.birdMat.uniforms.uTime.value = time;
+      this.birdMat.uniforms.uColor.value.copy(_cBird).lerp(this.scene.fog instanceof THREE.FogExp2 ? (this.scene.fog.color as THREE.Color) : _cBird, 0.45);
+    }
+    // Water planar reflection (high tier): mirrored scene render every second frame.
+    if (this.reflectOn && this.reflectRT) {
+      this.reflectFrame++;
+      if (this.reflectFrame % 2 === 0) this.renderReflection();
+    } else if (this.waterMat) {
+      this.waterMat.uniforms.uUseRefl.value = 0;
     }
     for (let i = 0; i < this.spin.length; i++) {
       const s = this.spin[i];

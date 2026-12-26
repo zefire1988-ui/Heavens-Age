@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { QUALITY_PRESETS, type QualityName } from '../../shared/constants';
+import { cappedPixelRatio, isPhoneHints } from '../../shared/quality';
+import { deviceHints } from './quality';
 import type { CinematicPost } from './postfx';
 
 // One WebGL canvas, one Three.js renderer. All 3D views (world, characters, VFX, previews) go through this.
-// HDR output (ACES filmic tone mapping) + a lazy-loaded cinematic post chain (bloom, depth of field, motion blur, grade, vignette, grain).
+// HDR output (ACES filmic tone mapping) + a lazy-loaded cinematic post chain (far depth blur, bloom, colour grade,
+// vignette, grain, chromatic edge, optional camera motion blur).
 export class EngineRenderer {
   readonly canvas: HTMLCanvasElement;
   readonly gl: THREE.WebGLRenderer;
@@ -21,14 +24,14 @@ export class EngineRenderer {
   private dofFocus = 12;
   /** Total time of the last frame, used for camera motion blur damping. */
   private lastFrame = 0;
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, opts: { antialias?: boolean } = {}) {
     this.canvas = canvas;
-    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false, alpha: false });
+    this.gl = new THREE.WebGLRenderer({ canvas, antialias: opts.antialias !== false, powerPreference: 'high-performance', stencil: false, alpha: false });
     this.gl.outputColorSpace = THREE.SRGBColorSpace;
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.0;
     this.gl.shadowMap.enabled = true;
-    this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.shadowMap.type = THREE.PCFShadowMap;
     this.gl.setClearColor(0x0a1220, 1);
   }
 
@@ -63,10 +66,13 @@ export class EngineRenderer {
   setQuality(q: QualityName): void {
     this.quality = q;
     const preset = QUALITY_PRESETS[q];
-    const dpr = Math.min(window.devicePixelRatio || 1, preset.pixelRatio);
+    const hints = deviceHints();
+    const dpr = cappedPixelRatio(preset.pixelRatio, hints.dpr, isPhoneHints(hints));
     this.gl.setPixelRatio(dpr);
     this.gl.shadowMap.enabled = preset.shadows;
-    this.gl.toneMappingExposure = q === 'low' ? 1.06 : q === 'medium' ? 1.03 : 1.0;
+    this.gl.toneMapping = THREE.ACESFilmicToneMapping;
+    // A touch more exposure on the lighter tiers keeps them close to the full look.
+    this.gl.toneMappingExposure = q === 'low' ? 1.08 : q === 'medium' ? 1.05 : 1.0;
     if (this.post) {
       this.post.setQuality(q);
       this.post.setSize(this.width, this.height, dpr);
@@ -94,14 +100,16 @@ export class EngineRenderer {
     return this.gl.getPixelRatio();
   }
   get postReady(): boolean { return !!this.post; }
+  /** Clears camera motion-blur history after a cut or a camera jump. */
+  resetPostHistory(): void { this.post?.resetHistory(); }
 
   render(dt = 0.016): void {
     if (!this.scene || !this.camera) return;
     this.lastFrame = dt;
-    const preset = QUALITY_PRESETS[this.quality];
-    if (this.post && preset.post !== 'none') {
+    if (this.post) {
       this.post.render(dt);
     } else {
+      // Before the post chunk arrives (first frames on a slow network) draw directly with tone mapping on.
       this.gl.setRenderTarget(null);
       this.gl.render(this.scene, this.camera);
     }

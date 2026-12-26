@@ -11,7 +11,7 @@ import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
-import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, type BuildMats } from './buildings';
+import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
@@ -392,7 +392,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const glowM = markPlain(H.mat('cit_glow_' + id, S.glow, 0.4, 0.1, S.glow, 2.2));
   // Woven cloth banner: generated weave map with a trim border and diamond emblem in the continent colours.
   const bannerM = bannerMaterial(H, 'cit_banner_' + id, S.banner, S.trim, S.banner, 0.1, id);
-  const glassM = markPlain(H.mat('cit_glass_' + id, 0x2c2118, 0.35, 0.1, S.glow, 0.6));
+  const glassM = registerWindowGlass(markPlain(H.mat('cit_glass_' + id, 0x2c2118, 0.35, 0.1, S.glow, 0.6)));
   const fireM = markPlain(H.mat('cit_fire', 0xff7a2a, 0.4, 0.1, 0xff5a1a, 2.4));
   const darkM = markPlain(H.mat('cit_dark_' + id, 0x1a1c22, 0.8, 0.2));
   const timberM = surfaceMat(H, 'cit_timber', S.timber ?? 0x4a3424, 0.86, 0.04, 'wood', 2.4, 0.85);

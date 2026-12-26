@@ -30,15 +30,40 @@ export const STONE_SHOP_IDS = [
 ];
 export const MAILBOX_LIMIT = 40;
 
+// Graphics tiers. low / medium / high are the three tiers picked from the device on load (?perf=low|medium|high forces
+// one); ultra stays as an opt-in desktop preset. Post chain: cheap = cheap bloom + grade, bloom = bloom + grade +
+// far depth blur, full = bloom + far depth blur + camera motion blur + grade.
 export const QUALITY_PRESETS = {
-  // post: none = direct render (fastest, phones); bloom = bloom + film grade; full = bloom + grade + motion blur + depth of field.
-  low: { hero: 'low' as 'low' | 'medium' | 'high', pixelRatio: 0.75, viewChunks: 2, bloom: false, shadows: false, weather: 120, sceneryRadius: 2, shadowSize: 1024, post: 'none' as 'none' | 'bloom' | 'full', dof: false, motionBlur: false, godRays: false, mountains: 1, particles: 0.45, cutIns: false },
-  medium: { hero: 'medium' as 'low' | 'medium' | 'high', pixelRatio: 1.0, viewChunks: 3, bloom: true, shadows: true, weather: 220, sceneryRadius: 3, shadowSize: 1024, post: 'bloom' as 'none' | 'bloom' | 'full', dof: false, motionBlur: false, godRays: false, mountains: 2, particles: 0.7, cutIns: true },
-  high: { hero: 'high' as 'low' | 'medium' | 'high', pixelRatio: 1.35, viewChunks: 4, bloom: true, shadows: true, weather: 360, sceneryRadius: 4, shadowSize: 2048, post: 'full' as 'none' | 'bloom' | 'full', dof: true, motionBlur: true, godRays: true, mountains: 3, particles: 1, cutIns: true },
-  ultra: { hero: 'high' as 'low' | 'medium' | 'high', pixelRatio: 2.0, viewChunks: 5, bloom: true, shadows: true, weather: 520, sceneryRadius: 5, shadowSize: 4096, post: 'full' as 'none' | 'bloom' | 'full', dof: true, motionBlur: true, godRays: true, mountains: 3, particles: 1.35, cutIns: true }
+  low: {
+    hero: 'low' as 'low' | 'medium' | 'high', pixelRatio: 0.75, viewChunks: 2, bloom: true, shadows: false, weather: 100, sceneryRadius: 2, shadowSize: 1024,
+    post: 'cheap' as 'cheap' | 'bloom' | 'full', bloomMode: 'cheap' as 'cheap' | 'normal', dof: false, farDof: false, motionBlur: false,
+    godRays: false, godRayCount: 0, reflections: false, reflectionScale: 0, volumetricFog: false, mistCount: 6, motes: 0, birds: false,
+    clothWind: true, wind: 0.6, wetStone: false, windowShafts: false, msaa: false, mountains: 1, particles: 0.45, cutIns: false
+  },
+  medium: {
+    hero: 'medium' as 'low' | 'medium' | 'high', pixelRatio: 1.0, viewChunks: 3, bloom: true, shadows: true, weather: 200, sceneryRadius: 3, shadowSize: 1024,
+    post: 'bloom' as 'cheap' | 'bloom' | 'full', bloomMode: 'normal' as 'cheap' | 'normal', dof: false, farDof: true, motionBlur: false,
+    godRays: true, godRayCount: 3, reflections: false, reflectionScale: 0, volumetricFog: true, mistCount: 11, motes: 60, birds: true,
+    clothWind: true, wind: 1, wetStone: true, windowShafts: true, msaa: true, mountains: 2, particles: 0.7, cutIns: true
+  },
+  high: {
+    hero: 'high' as 'low' | 'medium' | 'high', pixelRatio: 1.35, viewChunks: 4, bloom: true, shadows: true, weather: 340, sceneryRadius: 4, shadowSize: 2048,
+    post: 'full' as 'cheap' | 'bloom' | 'full', bloomMode: 'normal' as 'cheap' | 'normal', dof: true, farDof: true, motionBlur: true,
+    godRays: true, godRayCount: 5, reflections: true, reflectionScale: 0.5, volumetricFog: true, mistCount: 18, motes: 140, birds: true,
+    clothWind: true, wind: 1, wetStone: true, windowShafts: true, msaa: true, mountains: 3, particles: 1, cutIns: true
+  },
+  ultra: {
+    hero: 'high' as 'low' | 'medium' | 'high', pixelRatio: 2.0, viewChunks: 5, bloom: true, shadows: true, weather: 480, sceneryRadius: 5, shadowSize: 4096,
+    post: 'full' as 'cheap' | 'bloom' | 'full', bloomMode: 'normal' as 'cheap' | 'normal', dof: true, farDof: true, motionBlur: true,
+    godRays: true, godRayCount: 5, reflections: true, reflectionScale: 0.75, volumetricFog: true, mistCount: 24, motes: 200, birds: true,
+    clothWind: true, wind: 1, wetStone: true, windowShafts: true, msaa: true, mountains: 3, particles: 1.35, cutIns: true
+  }
 } as const;
 
 export type QualityName = keyof typeof QUALITY_PRESETS;
+/** The three tiers picked from the device on load. */
+export type QualityTier = 'low' | 'medium' | 'high';
+export const QUALITY_TIERS: readonly QualityTier[] = ['low', 'medium', 'high'];
 
 // XP curve: xpToNext = 100 * level^1.6 + 50 * level. Total XP to reach level L.
 export const XP_TO_NEXT: number[] = new Array(LEVEL_CAP + 1).fill(0);
@@ -331,4 +356,4 @@ export function townWorld(ox: number, oz: number, continent: number): { x: numbe
   return { x: c.x + ox, z: c.z + oz };
 }
 
-export const DEFAULT_SETTINGS = { quality: 'high' as const, volume: 0.6, sensitivity: 1, showPerf: false, hudScale: 'normal' as const, hudDim: true };
+export const DEFAULT_SETTINGS = { quality: 'high' as const, qualityLocked: false, volume: 0.6, sensitivity: 1, showPerf: false, hudScale: 'normal' as const, hudDim: true };
