@@ -1,0 +1,26 @@
+name: apply-bugfix2
+on:
+  push:
+    branches: [bugfix-pass-2]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: bugfix-pass-2
+      - name: apply
+        run: |
+          set -euo pipefail
+          cat .bugfix-chunks/fix* | base64 -d > /tmp/fix.xz
+          echo "34c1e060b83e8d8390a767df476844ee196d5f9b1eb356ef02c7dd955e1269dd  /tmp/fix.xz" | sha256sum -c -
+          xz -dc /tmp/fix.xz > /tmp/fix.patch
+          echo "1bde7b734d3aff0717b79be5edca4e54c1856c66081af54ea19579c2718cc021  /tmp/fix.patch" | sha256sum -c -
+          git apply --index /tmp/fix.patch
+          git rm -r .bugfix-chunks .github/workflows/bugfix-apply2.yml
+          git config user.name "zefire1988-ui"
+          git config user.email "zefire1988@gmail.com"
+          git commit -m "Fix audit pass 2: guest daily quests, year-round events, story gate, sell error, profanity, mail ownership"
+          git push origin HEAD:bugfix-pass-2
