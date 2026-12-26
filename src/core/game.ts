@@ -204,7 +204,7 @@ export class Game {
     // Make sure the saved Y is on the terrain.
     const cont = continentAt(this.pos.x, this.pos.z);
     this.continentId = cont;
-    this.pos.y = groundHeight(this.pos.x, this.pos.z);
+    this.pos.y = this.world.groundVisualY(this.pos.x, this.pos.z);
     this.world.setContinent(cont);
     this.world.update(0.016, 0, this.pos.x, this.pos.y, this.pos.z, cont);
     this.rebuildRig();
@@ -1211,7 +1211,7 @@ export class Game {
     const cont = continent !== undefined ? continent : continentAt(x, z);
     if (this.dungeon) this.exitDungeon(true);
     if (this.arena) this.exitArena(true);
-    this.pos.set(x, groundHeight(x, z), z); this.camYaw = this.yaw; this.netTp = true;
+    this.pos.set(x, this.world.groundVisualY(x, z), z); this.camYaw = this.yaw; this.netTp = true;
     if (cont !== this.continentId) this.switchContinent(cont, true);
     this.world.update(0.016, this.time, this.pos.x, this.pos.y, this.pos.z, cont);
     this.rig.root.position.copy(this.pos);
@@ -2113,7 +2113,7 @@ export class Game {
       const leanTarget = Math.max(-1, Math.min(1, (dy * turn) / Math.max(0.0001, dt) * 0.05));
       this.lean = lerp(this.lean, leanTarget, Math.min(1, dt * 10));
     } else this.lean = lerp(this.lean, 0, Math.min(1, dt * 8));
-    if (this.dungeon || inArena) this.pos.y = 0; else this.pos.y = groundHeight(this.pos.x, this.pos.z);
+    if (this.dungeon || inArena) this.pos.y = 0; else this.pos.y = this.world.groundVisualY(this.pos.x, this.pos.z);
 
     // Continent switching.
     if (!this.dungeon && !inArena) {

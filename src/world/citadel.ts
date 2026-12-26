@@ -416,10 +416,10 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
   plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
   const inner = new THREE.Mesh(new THREE.CylinderGeometry(22, 22, 0.16, 36), inlayM);
-  // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
-  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.01; inner.receiveShadow = true; g.add(inner);
-  // Cobbled avenue from the gate to the monument.
-  H.box(g, inlayM, 9.5, 0.06, 22, 0, CITADEL_FLOOR_Y + 0.03, 35, 0, 0, 0, false);
+  // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
+  inner.position.y = CITADEL_FLOOR_Y - 0.08 + 0.001; inner.receiveShadow = true; g.add(inner);
+  // Cobbled avenue from the gate to the monument (sunk so its top is flush with the floor, not 6 cm proud).
+  H.box(g, inlayM, 9.5, 0.06, 22, 0, CITADEL_FLOOR_Y - 0.029, 35, 0, 0, 0, false);
 
   // Rock plinth under the whole citadel (tall cliff-crag plinth for Stormreach).
   const plinthH = id === 6 ? 5.2 : id === 4 || id === 8 ? 2.6 : 1.9, plinthOut = id === 6 ? 5.6 : id === 4 || id === 8 ? 3.8 : 3.0;

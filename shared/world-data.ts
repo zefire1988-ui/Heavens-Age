@@ -42,6 +42,15 @@ export function groundHeight(x: number, z: number): number {
   return worldHeight(x, z) + townFloorAt(x, z);
 }
 
+/**
+ * Height on the drawn terrain mesh inside one grid cell. The terrain worker splits each cell into the triangles
+ * (a, c, b) and (b, c, d) with a = (0,0), b = (1,0), c = (0,1), d = (1,1); tx/tz are the position inside the cell
+ * (0..1). Used so the hero stands on the visible terrain surface, not on the analytic height between grid points.
+ */
+export function sampleTerrainCell(a: number, b: number, c: number, d: number, tx: number, tz: number): number {
+  return tx + tz <= 1 ? a + (b - a) * tx + (c - a) * tz : d + (c - d) * (1 - tx) + (b - d) * (1 - tz);
+}
+
 const NOISE_SEEDS = [11, 37, 73, 131, 197];
 
 function vnoise(x: number, y: number, seed: number): number {

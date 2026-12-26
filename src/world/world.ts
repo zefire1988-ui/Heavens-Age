@@ -1,7 +1,7 @@
 // Open world: streaming terrain, sky, water, weather, instanced scenery, landmarks, towns, NPCs and dungeon portals.
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
-import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y } from '../../shared/world-data';
+import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
 import { anyBlockerContains, makeBlocker, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
@@ -34,7 +34,7 @@ export interface NpcInfo { id: string; name: string; type: 'job' | 'forge' | 'ba
 export interface PortalInfo { id: string; name: string; x: number; y: number; z: number; tier: number; def: DungeonDef; }
 export interface TownInfo { id: string; name: string; x: number; z: number; y: number; capital: boolean; }
 
-interface ChunkEntry { mesh: THREE.Mesh; cx: number; cz: number; }
+interface ChunkEntry { mesh: THREE.Mesh; cx: number; cz: number; seg: number; }
 interface ChunkReq { key: string; gen: number; x0: number; z0: number; size: number; seg: number; cx: number; cz: number; dist: number; }
 interface PendingEntry { cx: number; cz: number; }
 
@@ -1274,6 +1274,29 @@ export class World {
   }
   private groundAt(x: number, z: number): number { return groundHeight(x, z); }
 
+  /**
+   * Height of the ground the player sees under (x, z): the town/citadel floor slab height inside towns, and the
+   * actual drawn terrain mesh height outside them (bilinear on the chunk grid, same triangles as the worker mesh).
+   * The analytic worldHeight can sit several centimetres away from the drawn mesh between grid points; standing on
+   * the mesh height keeps both boot soles on the visible snow instead of sinking into it.
+   */
+  groundVisualY(x: number, z: number): number {
+    const base = groundHeight(x, z);
+    if (townFloorAt(x, z) > 0) return base;
+    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
+    const ch = this.chunks.get(`${cx}_${cz}`);
+    if (!ch || ch.seg < 1) return base;
+    const n = ch.seg + 1, step = CHUNK / ch.seg;
+    const fx = (x - cx * CHUNK) / step, fz = (z - cz * CHUNK) / step;
+    if (fx < 0 || fz < 0 || fx >= ch.seg || fz >= ch.seg) return base;
+    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz;
+    const pos = ch.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    if (!pos) return base;
+    const a = pos.getY(iz * n + ix), b = pos.getY(iz * n + ix + 1);
+    const c = pos.getY((iz + 1) * n + ix), d = pos.getY((iz + 1) * n + ix + 1);
+    return sampleTerrainCell(a, b, c, d, tx, tz) + townFloorAt(x, z);
+  }
+
   private buildRuin(l: LandmarkDef, c: ContinentDef): void {
     const g = new THREE.Group();
     const y = this.groundAt(l.x, l.z);
@@ -1547,8 +1570,8 @@ export class World {
     plaza.position.y = TOWN_FLOOR_Y - 0.3; plaza.receiveShadow = true; g.add(plaza);
     const plaza2M = wetStone('town_plaza2_' + c.id, new THREE.Color(c.ground.rock).lerp(new THREE.Color(0xdfe6ee), 0.35).getHex()); useSurface(plaza2M, 'cliff', 7, 0.8);
     const plazaInner = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 0.12, 32), plaza2M);
-    // Inlay ring is flush with the slab top (1 cm proud so it never z-fights).
-    plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.01; plazaInner.receiveShadow = true; g.add(plazaInner);
+    // Inlay ring is flush with the slab top (1 mm proud so it never z-fights, and the player's soles stay on the floor).
+    plazaInner.position.y = TOWN_FLOOR_Y - 0.06 + 0.001; plazaInner.receiveShadow = true; g.add(plazaInner);
 
     // Buildings around the plaza.
     const seed = hash2(t.x | 0, t.z | 0, c.seed);
@@ -1741,7 +1764,8 @@ export class World {
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false; mesh.updateMatrix();
     this.chunkRoot.add(mesh);
-    this.chunks.set(data.key, { mesh, cx: p.cx, cz: p.cz });
+    const gridN = Math.round(Math.sqrt(data.positions.length / 3));
+    this.chunks.set(data.key, { mesh, cx: p.cx, cz: p.cz, seg: Math.max(1, gridN - 1) });
     this.pumpQueue();
   }
 
