@@ -45,7 +45,7 @@ test('holiday events rotate with the real calendar', () => {
   assert.equal(at(2027, 5, 12)?.id, 'founders');
   assert.equal(at(2027, 9, 25)?.id, 'harvest');
   assert.equal(at(2027, 11, 15)?.id, 'firstfrost');
-  assert.equal(at(2027, 5, 25), null);
+  assert.equal(at(2027, 5, 25)?.id, 'founders');
   // Every event has its own look, contest and quest.
   assert.equal(EVENTS.length, 11);
   const looks = new Set(EVENTS.map((e) => `${e.icon}|${e.palette.join(',')}`));

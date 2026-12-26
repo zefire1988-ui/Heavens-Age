@@ -48,7 +48,10 @@ export function sendMail(fromAccount: number, accountName: string, toName: strin
   return { ok: true, message: `Letter sent to ${toNameReal}.` };
 }
 export function markMailRead(accountId: number, id: number): boolean {
-  const r = raw.run('UPDATE mail SET read = 1 WHERE id = ? AND to_account = ?', id, accountId); return !!r && Number((r as any).changes) > 0;
+  const row = raw.get('SELECT id FROM mail WHERE id = ? AND to_account = ?', id, accountId);
+  if (!row) return false;
+  raw.run('UPDATE mail SET read = 1 WHERE id = ? AND to_account = ?', id, accountId);
+  return true;
 }
 export function deleteMail(accountId: number, id: number): boolean {
   const r = raw.run('DELETE FROM mail WHERE id = ? AND to_account = ?', id, accountId); return !!r && Number((r as any).changes) > 0;

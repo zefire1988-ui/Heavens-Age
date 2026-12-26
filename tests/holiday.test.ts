@@ -46,8 +46,8 @@ test('calendar: 11 events follow the real calendar and rotate on their own', () 
   assert.equal(at(2027, 9, 25)?.id, 'harvest', 'autumn harvest');
   assert.equal(at(2027, 10, 28)?.id, 'halloween');
   assert.equal(at(2027, 11, 15)?.id, 'firstfrost');
-  assert.equal(at(2027, 5, 25), null, 'between events');
-  assert.equal(at(2027, 9, 15), null, 'before the harvest');
+  assert.equal(at(2027, 5, 25)?.id, 'founders', 'gaps are filled by the running event');
+  assert.equal(at(2027, 9, 15)?.id, 'starlight', 'before the harvest');
   // The harvest event is the autumn one and the events touch every month of the year.
   for (let m = 1; m <= 12; m++) {
     const touched = EVENTS.some((e) => {
@@ -59,18 +59,19 @@ test('calendar: 11 events follow the real calendar and rotate on their own', () 
   // Autumn harvest window is in autumn (Sep/Oct).
   const harvest = EVENTS.find((e) => e.id === 'harvest')!;
   assert.ok(harvest.start[0] === 9 && harvest.end[0] === 10);
-  assert.match(eventDatesLabel(harvest), /Sep 22 - Oct 12/);
+  assert.match(eventDatesLabel(harvest), /Sep 22 - Oct 24/);
 });
 
-test('calendar: one event live at a time on every day of three years', () => {
-  let liveDays = 0;
+test('calendar: one event live on every day of three years', () => {
+  let liveDays = 0; let totalDays = 0;
   for (let y = 2026; y <= 2028; y++) {
     for (let m = 1; m <= 12; m++) {
       for (let d = 1; d <= 31; d++) {
         const date = new Date(Date.UTC(y, m - 1, d, 12));
         if (date.getUTCMonth() !== m - 1) continue;
+        totalDays++;
         const live = EVENTS.filter((e) => isEventLive(e, date));
-        assert.ok(live.length <= 1, `overlap on ${date.toISOString()}: ${live.map((e) => e.id).join(',')}`);
+        assert.equal(live.length, 1, `exactly one event on ${date.toISOString().slice(0, 10)}: ${live.map((e) => e.id).join(',') || 'none'}`);
         const act = activeEvent(date);
         assert.equal(act?.id ?? null, live[0]?.id ?? null);
         if (act) liveDays++;
@@ -83,12 +84,12 @@ test('calendar: one event live at a time on every day of three years', () => {
       }
     }
   }
-  assert.ok(liveDays > 450, `events are live a large part of the year (${liveDays} days in 3 years)`);
+  assert.equal(liveDays, totalDays, 'no free days in the calendar');
 });
 
 test('calendar: nextEvent points at the next window and wraps across New Year', () => {
-  const nx = nextEvent(new Date(Date.UTC(2027, 5, 1, 12)));
-  assert.equal(nx?.def.id, 'summer');
+  const nx = nextEvent(new Date(Date.UTC(2027, 4, 1, 12)));
+  assert.equal(nx?.def.id, 'founders');
   assert.ok(nx && nx.inMs > 0);
   const wy = nextEvent(new Date(Date.UTC(2027, 11, 1, 12)));
   assert.equal(wy?.def.id, 'winter');
@@ -229,7 +230,7 @@ test('server: eventStatus serves the live event, its boss, the calendar and the 
   const harvest = new Date(Date.UTC(2027, 8, 25, 12));
   const st = ev.eventStatus(acc.id, harvest);
   assert.equal(st.active?.id, 'harvest');
-  assert.equal(st.active?.dates, 'Sep 22 - Oct 12');
+  assert.equal(st.active?.dates, 'Sep 22 - Oct 24');
   assert.equal(st.active?.bossId, 'hb_harvest');
   assert.equal(st.active?.boss.name, 'Cornucopia, the Straw-Hat Scarecrow');
   assert.equal(st.active?.boss.attacks.length, 3);
@@ -241,11 +242,11 @@ test('server: eventStatus serves the live event, its boss, the calendar and the 
   assert.equal(st.next?.id, 'halloween');
   assert.match(st.next!.boss, /Hollow/);
   assert.ok(st.next!.inMs > 0);
-  // between events: no active event, next one is served
+  // no free days: the day that used to be a gap is covered by founders, and the next event is still served.
   const gap = ev.eventStatus(acc.id, new Date(Date.UTC(2027, 4, 25, 12)));
-  assert.equal(gap.active, null);
+  assert.equal(gap.active?.id, 'founders');
   assert.equal(gap.next?.id, 'summer');
-  assert.equal(gap.schedule.filter((s: any) => s.live).length, 0);
+  assert.equal(gap.schedule.filter((s: any) => s.live).length, 1);
   // winter holidays -> the frost stag with its ice antlers
   const win = ev.eventStatus(acc.id, new Date(Date.UTC(2026, 11, 20, 12)));
   assert.equal(win.active?.id, 'winter');

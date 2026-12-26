@@ -11,8 +11,8 @@ import { runGmCommand, type GmCtx } from './gm';
 import { eventStatus } from './events';
 import { listMail, sendMail as sendPlayerMail, markMailRead, deleteMail, seedWelcomeMail, unreadMail } from './mail';
 import { dailyOffers, getDaySet, ensureExt, dayKey } from './quests';
-import { levelFromXp } from '../shared/constants';
-import { maskProfanity } from './chatFilter';
+import { levelFromXp, LEVEL_CAP } from '../shared/constants';
+import { hasProfanity, maskProfanity } from './chatFilter';
 import { guard } from './guard';
 
 type Json = (res: http.ServerResponse, code: number, body: unknown) => void;
@@ -84,10 +84,12 @@ export async function handleAuthApi(req: http.IncomingMessage, res: http.ServerR
     // heroName is optional: the normal start flow creates the account first and then picks race, class and name
     // on the character screen (/api/characters/create). An explicit heroName still makes the first character here.
     const hasHero = body.heroName !== undefined && body.heroName !== null;
-    const rawHero = hasHero ? cleanHeroName(maskProfanity(cleanHeroName(body.heroName))) : '';
+    const cleanHero = hasHero ? cleanHeroName(body.heroName) : '';
+    const rawHero = hasHero ? maskProfanity(cleanHero) : '';
     const email = body.email ? String(body.email).trim().slice(0, 120) : null;
     if (!USERNAME_RE.test(username)) { json(res, 400, { ok: false, error: 'Username must be 3-20 letters, numbers or underscores.' }); return true; }
     if (!validPassword(password)) { json(res, 400, { ok: false, error: 'Password must be at least 8 characters.' }); return true; }
+    if (hasHero && hasProfanity(cleanHero)) { json(res, 400, { ok: false, error: 'That name is not allowed. Choose another name.' }); return true; }
     if (hasHero && rawHero.length < 2) { json(res, 400, { ok: false, error: 'Enter a hero name (2-18 characters).' }); return true; }
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { json(res, 400, { ok: false, error: 'That email address does not look valid.' }); return true; }
     if (findAccountByUsername(username)) { json(res, 409, { ok: false, error: 'That username is already taken.' }); return true; }
@@ -211,7 +213,17 @@ export async function handleAuthApi(req: http.IncomingMessage, res: http.ServerR
 
   // ---------------- characters (roster for the character screen)
   const acc = accountFromSession(bearer(req));
-  if (!acc) { json(res, 401, { ok: false, error: 'Not signed in.' }); return true; }
+  if (!acc) {
+    // Guests have no account: serve deterministic daily/guild/bounty offers for the day (no account data is read or written).
+    if (p === '/api/quest/daily' && req.method === 'GET') {
+      const now = Date.now(); const day = dayKey(now);
+      const level = Math.max(1, Math.min(LEVEL_CAP, Math.floor(Number(url.searchParams.get('level')) || 1)));
+      const build = (kind: 'daily' | 'guild' | 'bounty') => dailyOffers(kind, 0, day, level).map((d) => ({ ...d, progress: 0, done: false, claimed: false }));
+      json(res, 200, { ok: true, guest: true, day, level, daily: build('daily'), guild: build('guild'), bounty: build('bounty'), walletCents: 0 });
+      return true;
+    }
+    json(res, 401, { ok: false, error: 'Not signed in.' }); return true;
+  }
   if (p === '/api/characters' && req.method === 'GET') {
     json(res, 200, { ok: true, characters: listCharacters(acc), activeId: activeCharacterId(acc.id) });
     return true;
@@ -266,8 +278,14 @@ export async function handleAuthApi(req: http.IncomingMessage, res: http.ServerR
   }
   if (p === '/api/mail/list' && req.method === 'GET') { json(res, 200, { ok: true, mail: listMail(acc.id) }); return true; }
   if (p === '/api/mail/send' && req.method === 'POST') { const r = sendPlayerMail(acc.id, acc.username, String(body.to ?? ''), String(body.subject ?? ''), String(body.body ?? '')); json(res, r.ok ? 200 : 400, r); return true; }
-  if (p === '/api/mail/read' && req.method === 'POST') { markMailRead(acc.id, Math.floor(Number(body.id))); json(res, 200, { ok: true }); return true; }
-  if (p === '/api/mail/delete' && req.method === 'POST') { deleteMail(acc.id, Math.floor(Number(body.id))); json(res, 200, { ok: true }); return true; }
+  if (p === '/api/mail/read' && req.method === 'POST') {
+    if (!markMailRead(acc.id, Math.floor(Number(body.id)))) { json(res, 404, { ok: false, error: 'Letter not found.' }); return true; }
+    json(res, 200, { ok: true }); return true;
+  }
+  if (p === '/api/mail/delete' && req.method === 'POST') {
+    if (!deleteMail(acc.id, Math.floor(Number(body.id)))) { json(res, 404, { ok: false, error: 'Letter not found.' }); return true; }
+    json(res, 200, { ok: true }); return true;
+  }
   if (p === '/api/guild/sieges' && req.method === 'GET') {
     const rows = raw.all('SELECT * FROM sieges ORDER BY ts DESC LIMIT 20');
     json(res, 200, { ok: true, sieges: rows, owners: Object.values((globalThis as any).__citadelOwners?.() ?? {}) }); return true;

@@ -14,6 +14,7 @@ import { applyNewPlayerGifts, newSave } from '../src/systems/save';
 import { makeUid } from '../shared/rng';
 import { dbAvailable, loadSaveJson, storeSaveJson, transaction, logGuard, accountById } from './db';
 import { guard } from './guard';
+import { hasProfanity } from './chatFilter';
 
 import { items, sets, worldJson } from './content';
 import { applyQuestEvent, claimDaily, ensureExt, grantXp } from './quests';
@@ -81,7 +82,8 @@ export function applyAction(accountId: number, accountName: string, action: any,
       }
       case 'sell': {
         const uid = String(action.uid ?? ''); const loc = findInstance(save, uid);
-        if (!loc || loc.where === 'equipped') return fail('Unequip the item first.');
+        if (!loc) return fail('Item not found.');
+        if (loc.where === 'equipped') return fail('Unequip the item first.');
         const base = items.get(loc.inst.baseId); if (!base) return fail('Unknown item.');
         if (base.id === 'scroll_item_amp') return fail('The Scroll of Item Amp cannot be sold.');
         const value = BigInt(Math.max(1, Math.floor(base.price * 0.25))) * BigInt(loc.inst.count);
@@ -276,7 +278,11 @@ export function applyAction(accountId: number, accountName: string, action: any,
         if (p.attrs && typeof p.attrs === 'object') for (const k of ['might', 'agi', 'int', 'vit', 'spr'] as const) save.attrs[k] = Math.floor(num(p.attrs[k], 0, 100_000, save.attrs[k] ?? 0));
         if (p.lineId === null || (typeof p.lineId === 'string' && jobLine(p.lineId))) save.lineId = p.lineId;
         if (p.tier !== undefined) save.tier = Math.floor(num(p.tier, 0, 2, save.tier ?? 0));
-        if (typeof p.name === 'string' && p.name.trim().length >= 1 && p.name.length <= 24) save.name = p.name.trim();
+        if (typeof p.name === 'string' && p.name.trim().length >= 1 && p.name.length <= 24) {
+          const nm = p.name.trim();
+          if (hasProfanity(nm)) return fail('That name is not allowed. Choose another name.', 400);
+          save.name = nm;
+        }
         if (p.pos && typeof p.pos === 'object') {
           const x = num(p.pos.x, -6100, 6100, save.pos?.x ?? 0), z = num(p.pos.z, -7600, 7600, save.pos?.z ?? 0);
           save.pos = { x, y: save.pos?.y ?? 0, z, yaw: num(save.pos?.yaw, -10, 10, 0) };

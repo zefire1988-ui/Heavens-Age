@@ -32,6 +32,7 @@ import { inTownSpawnExclusion } from './spawnRules';
 import { getTextures } from './textures';
 import { stdMat } from './materials';
 import { activeEvent } from '../../shared/events';
+import { mergeGuestDaily, progressGuestDaily, takeGuestDaily, utcDayKey, type GuestDailyKind, type GuestDailyStore } from './guestDaily';
 import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
 import { getHolidayTemplate } from '../entities/holidayBosses';
 
@@ -720,7 +721,8 @@ export class Game {
   }
   sellItem(uid: string): { ok: boolean; message: string } {
     const loc = findInstance(this.save, uid);
-    if (!loc || loc.where === 'equipped') return { ok: false, message: 'Unequip the item first.' };
+    if (!loc) return { ok: false, message: 'Item not found.' };
+    if (loc.where === 'equipped') return { ok: false, message: 'Unequip the item first.' };
     const base = this.content.items.get(loc.inst.baseId); if (!base) return { ok: false, message: 'Unknown item.' };
     if (base.id === 'scroll_item_amp') return { ok: false, message: 'The Scroll of Item Amp cannot be sold.' };
     const value = BigInt(Math.max(1, Math.floor(base.price * 0.25))) * BigInt(loc.inst.count);
@@ -1372,6 +1374,40 @@ export class Game {
   }
 
   // ============================================================ QUESTS
+  /** Guest daily/guild/bounty state lives in the local save; the server supplies today's offers. */
+  private guestQuestExt(): any {
+    const s = this.save as any;
+    if (!s.questExt || typeof s.questExt !== 'object') s.questExt = { main: {}, walletCents: 0 };
+    if (!s.questExt.main || typeof s.questExt.main !== 'object') s.questExt.main = {};
+    if (typeof s.questExt.walletCents !== 'number') s.questExt.walletCents = 0;
+    return s.questExt;
+  }
+  syncGuestDaily(data: any): { day: string; daily: any[]; guild: any[]; bounty: any[] } {
+    const ext = this.guestQuestExt();
+    const store = mergeGuestDaily(ext.guestDaily, String(data?.day || utcDayKey()), data);
+    ext.guestDaily = store;
+    this.saveSoon();
+    return { day: store.day, daily: store.daily, guild: store.guild, bounty: store.bounty };
+  }
+  guestDailyView(): { day: string; daily: any[]; guild: any[]; bounty: any[] } | null {
+    const ext = (this.save as any).questExt; const store = ext?.guestDaily as GuestDailyStore | undefined;
+    return store && store.day === utcDayKey() ? { day: store.day, daily: store.daily, guild: store.guild, bounty: store.bounty } : null;
+  }
+  claimGuestDaily(kind: GuestDailyKind, index: number): { ok: boolean; message: string } {
+    const ext = this.guestQuestExt();
+    const r = takeGuestDaily(ext.guestDaily as GuestDailyStore | undefined, kind, Math.floor(Number(index)));
+    if (!r.ok || !r.item) return { ok: false, message: r.message };
+    const item = r.item;
+    this.setCoins(this.getCoins() + BigInt(Math.max(0, Math.floor(item.coins))));
+    if (item.xp > 0) this.gainXp(item.xp);
+    let extra = '';
+    if (r.lastBounty) {
+      if (Math.random() < 0.05) { ext.walletCents = (Number(ext.walletCents) || 0) + 25; extra = ' The boss drops a $0.25 premium shop coupon! It was added to your premium wallet.'; }
+      else extra = ' The boss drops no coupon this time.';
+    }
+    this.audio.play('success'); this.saveSoon(); this.ui?.panelDirty();
+    return { ok: true, message: `Claimed: ${item.title}. +${item.xp} XP and ${formatCoins(BigInt(Math.max(0, Math.floor(item.coins))))} Omega Coins.${extra}` };
+  }
   refreshQuests(announce = true): void {
     this.syncLevel();
     const active = this.save.quests.active;
@@ -1396,6 +1432,10 @@ export class Game {
       active[q.id] = Math.min(q.count, cur + amount);
       changed = true;
       if (active[q.id] >= q.count) this.completeQuest(q);
+    }
+    const ext = (this.save as any).questExt;
+    if (ext?.guestDaily && progressGuestDaily(ext.guestDaily as GuestDailyStore, kind, target, amount)) {
+      changed = true; this.saveSoon();
     }
     if (changed) this.ui?.hudDirty();
   }
