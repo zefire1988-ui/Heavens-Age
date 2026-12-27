@@ -5,7 +5,7 @@
 // detail level; the skeleton is per NPC so each one breathes, shifts weight, looks around and turns to the player.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { getProcTextures, FACE, FACE_UV } from '../core/heroTex';
+import { getProcTextures, FACE, FACE_UV, NPC_EYE_UV, NPC_EYE_SWATCH_R } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import { glowSpriteMat } from '../core/materials';
 import { headSculpt, heroHeadTopHeight, HeroRig } from './rig';
@@ -34,10 +34,16 @@ export interface NpcLook {
   boot: number;
   pants: number;
   outfit: 'plate' | 'robe' | 'apron' | 'coat' | 'jerkin' | 'gladiator' | 'tunic';
-  hat: 'none' | 'cowl' | 'hood' | 'wizard' | 'courier' | 'crest' | 'festive' | 'circlet';
+  hat: 'none' | 'cowl' | 'hood' | 'wizard' | 'courier' | 'crest' | 'festive' | 'circlet' | 'helm';
   prop: 'none' | 'staff' | 'hammer' | 'ledger' | 'scroll' | 'letter' | 'gift' | 'arcanestaff';
   longRobe: boolean;
+  /** Skin variation per NPC: -1 cooler, +1 warmer, and a roughness multiplier (about 0.9 to 1.12). */
+  skinTemp: number;
+  skinRough: number;
 }
+
+/** Hard cap on triangles for one NPC head (skull, eyes, lids and ears). */
+export const NPC_HEAD_TRI_CAP = 1300;
 
 const FEMALE_NAMES = ['Astrild', 'Yrsa', 'Edda', 'Inga', 'Eir', 'Dagmar', 'Sol', 'Sigrun'];
 const SKIN_TONES = [0xf2d6c2, 0xe8b894, 0xd49a6e, 0xb07a52, 0x875a3c];
@@ -54,8 +60,8 @@ export function npcGenderFor(name: string): 'm' | 'f' {
   return 'm';
 }
 
-const BASE_LOOKS: Record<NpcRole, Omit<NpcLook, 'role' | 'gender' | 'skin'>> = {
-  job: { hair: HAIR_COLORS[5], hairStyle: 'short', beard: true, height: 1.04, build: 1.1, cloth: 0x2c4a78, cloth2: 0x1c3050, trim: 0xffc23a, metal: 0xa8b6c8, leather: 0x3a2a1c, boot: 0x2a2220, pants: 0x22293a, outfit: 'plate', hat: 'circlet', prop: 'none', longRobe: false },
+const BASE_LOOKS: Record<NpcRole, Omit<NpcLook, 'role' | 'gender' | 'skin' | 'skinTemp' | 'skinRough'>> = {
+  job: { hair: HAIR_COLORS[5], hairStyle: 'short', beard: true, height: 1.04, build: 1.1, cloth: 0x2c4a78, cloth2: 0x1c3050, trim: 0xffc23a, metal: 0xa8b6c8, leather: 0x3a2a1c, boot: 0x2a2220, pants: 0x22293a, outfit: 'plate', hat: 'helm', prop: 'none', longRobe: false },
   healer: { hair: HAIR_COLORS[4], hairStyle: 'long', beard: false, height: 0.99, build: 0.93, cloth: 0xe9e4d6, cloth2: 0x3fae6a, trim: 0x6ad890, metal: 0xd8d0b8, leather: 0x6a5238, boot: 0x5a4630, pants: 0xd6d0c0, outfit: 'robe', hat: 'hood', prop: 'staff', longRobe: true },
   forge: { hair: HAIR_COLORS[1], hairStyle: 'bald', beard: true, height: 1.03, build: 1.14, cloth: 0x4a4038, cloth2: 0x6a4024, trim: 0xd08a3a, metal: 0x8a9098, leather: 0x7a4a26, boot: 0x2e2420, pants: 0x2e2a28, outfit: 'apron', hat: 'none', prop: 'hammer', longRobe: false },
   bank: { hair: HAIR_COLORS[6], hairStyle: 'bun', beard: false, height: 1.0, build: 0.92, cloth: 0x181c2a, cloth2: 0x252b3c, trim: 0xe4ecf4, metal: 0xe4ecf4, leather: 0x22202a, boot: 0x1a1820, pants: 0x1a1c26, outfit: 'coat', hat: 'none', prop: 'ledger', longRobe: true },
@@ -67,7 +73,7 @@ const BASE_LOOKS: Record<NpcRole, Omit<NpcLook, 'role' | 'gender' | 'skin'>> = {
   guild: { hair: HAIR_COLORS[3], hairStyle: 'braid', beard: false, height: 0.99, build: 0.92, cloth: 0x5a3ab4, cloth2: 0x2e1f68, trim: 0xffd75a, metal: 0xffd75a, leather: 0x3a2a50, boot: 0x241c3a, pants: 0x2c2456, outfit: 'robe', hat: 'circlet', prop: 'scroll', longRobe: true },
   arena: { hair: HAIR_COLORS[0], hairStyle: 'short', beard: false, height: 1.06, build: 1.15, cloth: 0x9a2a22, cloth2: 0x5a1a18, trim: 0xd09a4a, metal: 0xb08a5a, leather: 0x5a2a20, boot: 0x3a201c, pants: 0x3a201c, outfit: 'gladiator', hat: 'crest', prop: 'none', longRobe: false },
   daily: { hair: HAIR_COLORS[2], hairStyle: 'long', beard: false, height: 0.98, build: 0.94, cloth: 0xb85a22, cloth2: 0xffc86a, trim: 0xffc86a, metal: 0xd8a850, leather: 0x5a3a20, boot: 0x3a2418, pants: 0x4a2e1e, outfit: 'tunic', hat: 'none', prop: 'scroll', longRobe: false },
-  holiday: { hair: HAIR_COLORS[4], hairStyle: 'long', beard: false, height: 1.0, build: 0.95, cloth: 0xe83a7a, cloth2: 0xffffff, trim: 0xffd75a, metal: 0xffd75a, leather: 0xffffff, boot: 0x9a2248, pants: 0xf2e6ea, outfit: 'coat', hat: 'festive', prop: 'gift', longRobe: true }
+  holiday: { hair: HAIR_COLORS[4], hairStyle: 'long', beard: false, height: 1.0, build: 0.95, cloth: 0xe83a7a, cloth2: 0xffffff, trim: 0xffd75a, metal: 0xffd75a, leather: 0xffffff, boot: 0x9a2248, pants: 0xf2e6ea, outfit: 'coat', hat: 'hood', prop: 'gift', longRobe: true }
 };
 
 export function npcLookFor(type: string, name: string): NpcLook {
@@ -78,6 +84,8 @@ export function npcLookFor(type: string, name: string): NpcLook {
   const look: NpcLook = {
     ...base, role, gender,
     skin: SKIN_TONES[h % SKIN_TONES.length],
+    skinTemp: (((h >>> 5) & 255) / 255 - 0.5) * 1.6,
+    skinRough: 0.92 + (((h >>> 13) & 255) / 255) * 0.2,
     hair: base.hair,
     hairStyle: gender === 'f' ? (base.hairStyle === 'short' || base.hairStyle === 'bald' ? 'long' : base.hairStyle) : base.hairStyle,
     beard: base.beard && gender === 'm'
@@ -109,11 +117,13 @@ interface NpcMats {
 }
 let npcMats: NpcMats | null = null;
 
-/** Colour ratio that turns the painted warm-north skin atlas into another skin tone. */
-function toneRatio(hex: number): THREE.Color {
+/** Colour ratio that turns the painted warm-north skin atlas into another skin tone, warmed or cooled per NPC. */
+function toneRatio(hex: number, temp = 0): THREE.Color {
   const t = new THREE.Color(hex);
   const base = new THREE.Color().setRGB(232 / 255, 182 / 255, 154 / 255, THREE.SRGBColorSpace);
-  return new THREE.Color(Math.min(2, t.r / base.r), Math.min(2, t.g / base.g), Math.min(2, t.b / base.b));
+  const r = Math.min(2, t.r / base.r), g = Math.min(2, t.g / base.g), b = Math.min(2, t.b / base.b);
+  const w = temp * 0.06;
+  return new THREE.Color(Math.min(2, r * (1 + w)), Math.min(2, g * (1 + w * 0.15)), Math.min(2, b * (1 - w * 1.15)));
 }
 
 function getNpcMats(): NpcMats {
@@ -142,18 +152,322 @@ function getNpcMats(): NpcMats {
   return npcMats;
 }
 
-function faceMatFor(skinHex: number): THREE.MeshPhysicalMaterial {
+function faceMatFor(look: NpcLook): THREE.MeshPhysicalMaterial {
   const mats = getNpcMats();
-  let m = mats.face.get(skinHex);
+  const key = look.skin * 100000 + Math.round((look.skinTemp + 1) * 500) * 100 + Math.round((look.skinRough - 0.9) * 1000);
+  let m = mats.face.get(key);
   if (m) return m;
   const proc = getProcTextures();
+  const rough = 0.86 + (look.skinRough - 0.92) * 0.8; // a little shinier or matter per NPC
+  const ns = 0.40 + Math.abs(look.skinTemp) * 0.04;
   m = new THREE.MeshPhysicalMaterial({
-    color: toneRatio(skinHex), map: proc.faceMap, normalMap: proc.faceNormal, normalScale: new THREE.Vector2(0.36, 0.36),
-    roughness: 1.0, roughnessMap: proc.faceRough, metalness: 0.0, sheen: 0.08, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffc4a6),
+    color: toneRatio(look.skin, look.skinTemp), map: proc.faceMap, normalMap: proc.faceNormal, normalScale: new THREE.Vector2(ns, ns),
+    roughness: Math.min(1.05, Math.max(0.78, rough)), roughnessMap: proc.faceRough, metalness: 0.0, sheen: 0.08, sheenRoughness: 0.6, sheenColor: new THREE.Color(0xffc4a6),
     clearcoat: 0.03, clearcoatRoughness: 0.5, emissive: 0x3a1a12, emissiveIntensity: 0.05, envMapIntensity: 0.28
   });
-  mats.face.set(skinHex, m);
+  mats.face.set(key, m);
   return m;
+}
+
+// ---------------------------------------------------------------- NPC sculpted head, eyes, lids and ears
+/** Head centre and scale shared with the body (unchanged from the old NPC head so height stays exact). */
+const HC = { x: 0, y: 1.685, z: 0.012, k: 0.72 };
+
+function placeGeo(g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): THREE.BufferGeometry {
+  return g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), new THREE.Vector3(sx, sy, sz)));
+}
+function flipTris(g: THREE.BufferGeometry): void {
+  const idx = g.index; if (!idx) return;
+  const a = idx.array as Uint16Array | Uint32Array;
+  for (let i = 0; i < a.length; i += 3) { const t = a[i + 1]; a[i + 1] = a[i + 2]; a[i + 2] = t; }
+  idx.needsUpdate = true; g.computeVertexNormals();
+}
+function normalsOut(g: THREE.BufferGeometry, test: (p: THREE.Vector3, n: THREE.Vector3) => number): void {
+  g.computeVertexNormals();
+  const p = g.attributes.position, n = g.attributes.normal; let sum = 0;
+  for (let i = 0; i < p.count; i++) sum += test(new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)), new THREE.Vector3(n.getX(i), n.getY(i), n.getZ(i)));
+  if (sum < 0) flipTris(g);
+}
+function bufGeo(pos: number[], uv: number[], idx: number[]): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+const npcHeadCache = new Map<string, THREE.BufferGeometry>();
+/** High resolution sculpted NPC skull: a front-dense sphere grid so the nose, lips, brow and chin resolve. */
+function npcHeadGeo(low: boolean): THREE.BufferGeometry {
+  const key = low ? 'low' : 'high'; const hit = npcHeadCache.get(key); if (hit) return hit;
+  const cols = low ? 14 : 24, rows = low ? 11 : 17;
+  const lons: number[] = [];
+  for (let c = 0; c < cols; c++) { const u = -1 + 2 * (c / cols); lons.push(Math.sign(u) * Math.PI * Math.pow(Math.abs(u), 1.75)); }
+  // Latitude samples: denser across the face (brow to chin), with the poles at the top and bottom of the skull.
+  const fine = 2400, latsFine: number[] = [], cdf: number[] = [];
+  let acc = 0;
+  for (let i = 0; i <= fine; i++) {
+    const lat = -Math.PI / 2 + Math.PI * (i / fine);
+    const w = 1 + 2.2 * Math.exp(-(((lat + 0.18) / 0.62) ** 2));
+    acc += w; latsFine.push(lat); cdf.push(acc);
+  }
+  const lats: number[] = [];
+  for (let r = 0; r <= rows; r++) {
+    const target = acc * (1 - r / rows); let k = cdf.findIndex((v) => v >= target); if (k < 0) k = fine;
+    lats.push(r === 0 ? Math.PI / 2 : r === rows ? -Math.PI / 2 : latsFine[k]);
+  }
+  void lons[0];
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const addVert = (nx: number, ny: number, nz: number): number => {
+    const [x, y, z] = headSculpt(nx, ny, nz);
+    pos.push(HC.x + x * HC.k, HC.y + y * HC.k, HC.z + z * HC.k);
+    uv.push(0.5 + x / (2 * FACE_UV.hw), 0.5 + y / (2 * FACE_UV.hh));
+    return pos.length / 3 - 1;
+  };
+  const north = addVert(0, 1, 0);
+  const rowStart: number[] = [];
+  for (let r = 1; r < rows; r++) {
+    rowStart[r] = pos.length / 3;
+    const lat = lats[r], c = Math.cos(lat), sy = Math.sin(lat);
+    for (let col = 0; col <= cols; col++) { const lon = lons[col % cols]; addVert(c * Math.sin(lon), sy, c * Math.cos(lon)); }
+  }
+  const south = addVert(0, -1, 0);
+  const at = (r: number, c: number): number => rowStart[r] + c;
+  for (let c = 0; c < cols; c++) idx.push(north, at(1, c), at(1, c + 1));
+  for (let r = 1; r < rows - 1; r++) for (let c = 0; c < cols; c++) {
+    const a = at(r, c), b = at(r, c + 1), d = at(r + 1, c), e = at(r + 1, c + 1);
+    idx.push(a, d, b, d, e, b);
+  }
+  for (let c = 0; c < cols; c++) idx.push(south, at(rows - 1, c + 1), at(rows - 1, c));
+  const g = bufGeo(pos, uv, idx);
+  normalsOut(g, (p, n) => n.dot(p.clone().sub(new THREE.Vector3(HC.x, HC.y, HC.z))));
+  g.computeBoundingBox();
+  npcHeadCache.set(key, g);
+  return g;
+}
+
+function eyeScleraGeo(ER: number, segs: number, rings: number): THREE.BufferGeometry {
+  const zs = 0.95, half = 1.18, su = NPC_EYE_UV.sclera[0], sv = NPC_EYE_UV.sclera[1];
+  const pos: number[] = [0, 0, ER * zs], uv: number[] = [su, sv], idx: number[] = [];
+  const sm = Math.sin(half), sr = NPC_EYE_SWATCH_R * 0.94;
+  for (let j = 1; j <= rings; j++) {
+    const th = half * (j / rings), st = Math.sin(th), ct = Math.cos(th);
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2, rr = (st / sm) * sr;
+      pos.push(ER * st * Math.cos(a), ER * st * Math.sin(a), ER * ct * zs);
+      uv.push(su + rr * Math.cos(a), sv + rr * Math.sin(a));
+    }
+  }
+  for (let i = 0; i < segs; i++) idx.push(0, 1 + i, 1 + (i + 1) % segs);
+  for (let j = 1; j < rings; j++) for (let i = 0; i < segs; i++) {
+    const r0 = 1 + (j - 1) * segs, r1 = 1 + j * segs, i1 = (i + 1) % segs;
+    idx.push(r0 + i, r1 + i, r1 + i1, r0 + i, r1 + i1, r0 + i1);
+  }
+  const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, n) => n.z); return g;
+}
+/** Disc that hugs the front of the eyeball, mapped to one atlas swatch (iris, pupil or highlight). */
+function eyeDiscGeo(ER: number, radius: number, segs: number, rings: number, swatch: readonly [number, number], lift: number, bulge: number): THREE.BufferGeometry {
+  const zs = 0.95, su = swatch[0], sv = swatch[1], sr = NPC_EYE_SWATCH_R * 0.90;
+  const zAt = (r: number): number => zs * Math.sqrt(Math.max(0, ER * ER - r * r)) + lift + bulge * (1 - (r / radius) ** 2);
+  const pos: number[] = [0, 0, zAt(0)], uv: number[] = [su, sv], idx: number[] = [];
+  for (let j = 1; j <= rings; j++) {
+    const r = radius * (j / rings);
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      pos.push(r * Math.cos(a), r * Math.sin(a), zAt(r));
+      const rr = (r / radius) * sr;
+      uv.push(su + rr * Math.cos(a), sv + rr * Math.sin(a));
+    }
+  }
+  for (let i = 0; i < segs; i++) idx.push(0, 1 + i, 1 + (i + 1) % segs);
+  for (let j = 1; j < rings; j++) for (let i = 0; i < segs; i++) {
+    const r0 = 1 + (j - 1) * segs, r1 = 1 + j * segs, i1 = (i + 1) % segs;
+    idx.push(r0 + i, r1 + i, r1 + i1, r0 + i, r1 + i1, r0 + i1);
+  }
+  const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, n) => n.z); return g;
+}
+/** Small catchlight hexagon in the upper-left of the iris. */
+function eyeHighlightGeo(ER: number, x0: number, y0: number, radius: number, lift: number): THREE.BufferGeometry {
+  const zs = 0.95, su = NPC_EYE_UV.highlight[0], sv = NPC_EYE_UV.highlight[1];
+  const zAt = (x: number, y: number): number => zs * Math.sqrt(Math.max(0, ER * ER - x * x - y * y)) + lift;
+  const pos: number[] = [x0, y0, zAt(x0, y0)], uv: number[] = [su, sv], idx: number[] = [];
+  const segs = 6;
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2, px = x0 + radius * Math.cos(a), py = y0 + radius * Math.sin(a);
+    pos.push(px, py, zAt(px, py)); uv.push(su, sv);
+  }
+  for (let i = 0; i < segs; i++) idx.push(0, 1 + i, 1 + (i + 1) % segs);
+  const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, n) => n.z); return g;
+}
+function eyeLidGeo(ER: number, sx: number, upper: boolean, segs: number, rows: number): THREE.BufferGeometry {
+  const LR = ER + 0.0024, zs = 0.95, A = 1.03, tilt = 0.07, upH = 0.275, lowH = 0.325;
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const rim = upper ? 0.20 : -0.17;
+  for (let i = 0; i <= segs; i++) {
+    const u = -1 + 2 * (i / segs), ap = u * A, a = ap * sx;
+    const bc = 0.012 + tilt * u, k = 1 - Math.min(1, (ap / A) ** 2);
+    const b0 = upper ? bc + upH * k : bc - lowH * k;
+    for (let j = 0; j <= rows; j++) {
+      const s = j / rows, b = b0 + rim * s;
+      const roll = 1 + 0.045 * (1 - Math.min(1, s / 0.5));
+      const ct = Math.cos(b), st = Math.sin(b);
+      pos.push(LR * roll * ct * Math.sin(a), LR * roll * st, LR * roll * zs * ct * Math.cos(a));
+      uv.push(i / segs, s);
+    }
+  }
+  for (let i = 0; i < segs; i++) for (let j = 0; j < rows; j++) {
+    const a0 = i * (rows + 1) + j, b0 = (i + 1) * (rows + 1) + j;
+    const rev = sx < 0 ? upper : !upper;
+    if (!rev) idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1); else idx.push(a0, a0 + 1, b0, b0, a0 + 1, b0 + 1);
+  }
+  return bufGeo(pos, uv, idx);
+}
+
+interface NpcEyeParts { face: THREE.BufferGeometry[]; lids: { geo: THREE.BufferGeometry; upper: boolean; sx: number }[]; tris: { sclera: number; iris: number; pupil: number; highlight: number; lids: number }; }
+const npcEyeCache = new Map<string, NpcEyeParts>();
+function npcEyeParts(low: boolean, irisIdx: number, withHighlight: boolean): NpcEyeParts {
+  const key = `${low ? 'l' : 'h'}|${irisIdx}|${withHighlight ? 1 : 0}`; const hit = npcEyeCache.get(key); if (hit) return hit;
+  const ER = FACE.eyeR * HC.k, EX = FACE.eyeX * HC.k, EY = HC.y + FACE.eyeY * HC.k, EZ = HC.z + (FACE.eyeZ - 0.001) * HC.k;
+  const irisSwatch = [NPC_EYE_UV.irisBrown, NPC_EYE_UV.irisBlue, NPC_EYE_UV.irisGreen][irisIdx % 3];
+  const face: THREE.BufferGeometry[] = [], lids: { geo: THREE.BufferGeometry; upper: boolean; sx: number }[] = [];
+  const sSeg = low ? 6 : 10, sRing = low ? 1 : 2, iSeg = low ? 6 : 10, iRing = 1, pSeg = low ? 5 : 8;
+  const IR = ER * 0.43, PR = IR * 0.42;
+  let tris = { sclera: 0, iris: 0, pupil: 0, highlight: 0, lids: 0 };
+  for (const sx of [-1, 1]) {
+    const ex = sx * EX;
+    const sclera = placeGeo(eyeScleraGeo(ER, sSeg, sRing), ex, EY, EZ);
+    const iris = placeGeo(eyeDiscGeo(ER, IR, iSeg, iRing, irisSwatch, 0.0007, 0.0010), ex, EY, EZ);
+    const pupil = placeGeo(eyeDiscGeo(ER, PR, pSeg, 1, NPC_EYE_UV.pupil, 0.0019, 0.0010), ex, EY, EZ);
+    face.push(sclera, iris, pupil);
+    tris.sclera += sclera.index!.count / 3; tris.iris += iris.index!.count / 3; tris.pupil += pupil.index!.count / 3;
+    if (withHighlight) {
+      const hx = -IR * 0.36, hy = IR * 0.38;
+      const hl = placeGeo(eyeHighlightGeo(ER, hx, hy, ER * 0.085, 0.0042), ex, EY, EZ);
+      face.push(hl); tris.highlight += hl.index!.count / 3;
+    }
+    for (const upper of [true, false]) {
+      const lg = placeGeo(eyeLidGeo(ER, sx, upper, low ? 4 : 7, low ? 1 : 2), ex, EY, EZ);
+      lids.push({ geo: lg, upper, sx }); tris.lids += lg.index!.count / 3;
+    }
+  }
+  const out = { face, lids, tris };
+  npcEyeCache.set(key, out);
+  return out;
+}
+
+const npcEarCache = new Map<string, { geo: THREE.BufferGeometry; dark: boolean }[]>();
+function npcEarParts(low: boolean, sx: number): { geo: THREE.BufferGeometry; dark: boolean }[] {
+  const key = `${low ? 'l' : 'h'}|${sx}`; const hit = npcEarCache.get(key); if (hit) return hit;
+  const ex = HC.x + sx * 0.109, ey = HC.y + 0.010, ez = HC.z - 0.004;
+  const parts: { geo: THREE.BufferGeometry; dark: boolean }[] = [];
+  // Outer ear shell: a rounded oval that sits half in the skull side.
+  const shell = placeGeo(new THREE.SphereGeometry(1, low ? 5 : 6, low ? 3 : 4), ex, ey, ez, 0, sx * 0.30, 0, 0.0118, 0.029, 0.0185);
+  parts.push({ geo: shell, dark: false });
+  // Helix rim: a raised C-shaped band around the back and top of the ear.
+  {
+    const segs = low ? 3 : 6, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    const ph0 = -0.22, ph1 = Math.PI + 0.30;
+    for (let i = 0; i <= segs; i++) {
+      const ph = ph0 + (ph1 - ph0) * (i / segs);
+      for (let j = 0; j < 2; j++) {
+        const rr = j === 0 ? 0.78 : 1.04;
+        pos.push(ex + sx * (0.0132 + 0.0018 * j), ey + 0.029 * rr * Math.cos(ph), ez - 0.002 - 0.018 * rr * Math.sin(ph));
+        uv.push(i / segs, j);
+      }
+    }
+    for (let i = 0; i < segs; i++) for (let j = 0; j < 1; j++) {
+      const a = i * 2 + j, b = (i + 1) * 2 + j;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, n) => n.x * sx);
+    parts.push({ geo: g, dark: false });
+  }
+  // Concha shadow: a small dark inset disc in the bowl of the ear.
+  {
+    const n = low ? 4 : 6, pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    const cx = ex + sx * 0.0142, cy = ey - 0.001, cz = ez + 0.005;
+    pos.push(cx, cy, cz); uv.push(0.5, 0.5);
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; pos.push(cx, cy + 0.009 * Math.cos(a), cz + 0.012 * Math.sin(a)); uv.push(0.5 + 0.2 * Math.cos(a), 0.5 + 0.2 * Math.sin(a)); }
+    for (let i = 0; i < n; i++) idx.push(0, 1 + i, 1 + (i + 1) % n);
+    const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, nrm) => nrm.x * sx);
+    parts.push({ geo: g, dark: true });
+  }
+  npcEarCache.set(key, parts);
+  return parts;
+}
+
+const npcBrowCache = new Map<string, THREE.BufferGeometry[]>();
+/** Short 3D eyebrow strips that follow the brow ridge, so the brows read from every angle. */
+function npcBrowParts(low: boolean): THREE.BufferGeometry[] {
+  const key = low ? 'l' : 'h'; const hit = npcBrowCache.get(key); if (hit) return hit;
+  const out: THREE.BufferGeometry[] = [];
+  const segs = low ? 3 : 4;
+  const Z = (xc: number, yc: number): number => {
+    const dz = 0.19 * Math.sqrt(Math.max(0.01, 1 - (xc / 0.145) ** 2 - (yc / 0.204) ** 2));
+    const [, , z] = headSculpt(xc, yc, dz);
+    return HC.z + z * HC.k + 0.0022;
+  };
+  for (const sx of [-1, 1]) {
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const xc = sx * (0.016 + 0.060 * u);
+      const yc = 0.079 + 0.0062 * Math.sin(Math.PI * Math.min(1, u * 1.05)) - 0.003 * u;
+      const hw = 0.0029 * (1 - 0.58 * u) + 0.0006;
+      for (let j = 0; j < 2; j++) {
+        const yj = yc + (j === 0 ? -hw : hw);
+        pos.push(HC.x + xc * HC.k, HC.y + yj * HC.k, Z(xc, yj));
+        uv.push(u, j);
+      }
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = i * 2, b = (i + 1) * 2;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+    const g = bufGeo(pos, uv, idx); normalsOut(g, (_p, n) => n.z);
+    out.push(g);
+  }
+  npcBrowCache.set(key, out);
+  return out;
+}
+
+const npcBeardCache = new Map<string, THREE.BufferGeometry[]>();
+/** Short full beard that follows the jaw, cheeks and upper lip of the sculpted head. */
+function npcBeardParts(low: boolean): THREE.BufferGeometry[] {
+  const key = low ? 'l' : 'h'; const hit = npcBeardCache.get(key); if (hit) return hit;
+  // Grid on the sculpted lower face; the bottom and top edge follow a latitude that can vary with longitude.
+  const patch = (lon0: number, lon1: number, bot: (t: number) => number, top: (t: number) => number, us: number, vs: number, off: number): THREE.BufferGeometry => {
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let i = 0; i <= us; i++) {
+      const t = i / us, lon = lon0 + (lon1 - lon0) * t;
+      const la = bot(t), lb = top(t);
+      for (let j = 0; j <= vs; j++) {
+        const lat = la + (lb - la) * (j / vs), cl = Math.cos(lat), sl = Math.sin(lat);
+        const nx = cl * Math.sin(lon), ny = sl, nz = cl * Math.cos(lon);
+        const [x, y, z] = headSculpt(nx, ny, nz);
+        let ox = nx / 0.145, oy = ny / 0.204, oz = nz / 0.19; const ol = Math.hypot(ox, oy, oz) || 1; ox /= ol; oy /= ol; oz /= ol;
+        pos.push(HC.x + (x + ox * off) * HC.k, HC.y + (y + oy * off) * HC.k, HC.z + (z + oz * off) * HC.k);
+        uv.push(t, j / vs);
+      }
+    }
+    for (let i = 0; i < us; i++) for (let j = 0; j < vs; j++) {
+      const a = i * (vs + 1) + j, b = (i + 1) * (vs + 1) + j, c = a + 1, d = b + 1;
+      idx.push(a, c, b, c, d, b);
+    }
+    const g = bufGeo(pos, uv, idx);
+    normalsOut(g, (p, n) => n.dot(p.clone().sub(new THREE.Vector3(HC.x, HC.y, HC.z))));
+    return g;
+  };
+  const out: THREE.BufferGeometry[] = [];
+  // chin and jaw beard below the mouth
+  out.push(patch(-1.18, 1.18, () => -1.43, () => -0.80, low ? 4 : 8, low ? 2 : 3, 0.016));
+  // cheek beards from the jaw up to the sideburns, framing the mouth
+  out.push(patch(0.50, 1.15, () => -0.82, (t) => -0.60 + 0.46 * t, low ? 2 : 4, low ? 2 : 3, 0.014));
+  out.push(patch(-1.15, -0.50, () => -0.82, (t) => -0.60 + 0.46 * (1 - t), low ? 2 : 4, low ? 2 : 3, 0.014));
+  // moustache above the upper lip, thinner and tapered at the corners
+  out.push(patch(-0.48, 0.48, (t) => -0.475 - 0.045 * Math.pow(Math.abs(2 * t - 1), 1.3), (t) => -0.405 - 0.055 * Math.pow(Math.abs(2 * t - 1), 1.2), low ? 3 : 6, 1, 0.010));
+  npcBeardCache.set(key, out);
+  return out;
 }
 
 // ---------------------------------------------------------------- skeleton
@@ -278,7 +592,8 @@ class Fig {
   }
 }
 
-interface FigGeos { cloth?: THREE.BufferGeometry; metal?: THREE.BufferGeometry; skin?: THREE.BufferGeometry; hair?: THREE.BufferGeometry; face?: THREE.BufferGeometry; tris: number; headTop: number; }
+export interface NpcHeadParts { total: number; face: number; sclera: number; iris: number; pupil: number; highlight: number; lids: number; ears: number; eyes: number; pupils: number; earCount: number; nose: boolean; noseTipZ: number; cheekZ: number; }
+interface FigGeos { cloth?: THREE.BufferGeometry; metal?: THREE.BufferGeometry; skin?: THREE.BufferGeometry; hair?: THREE.BufferGeometry; face?: THREE.BufferGeometry; tris: number; headTop: number; headParts: NpcHeadParts; }
 
 let heroHeightCache: number | null = null;
 
@@ -327,14 +642,19 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   const { segMul, rowsMul } = safeMenus(detail);
   const low = detail === 'low';
   const F = new Fig();
-  const skinTint = toneRatio(look.skin);
+  const skinTint = toneRatio(look.skin, look.skinTemp);
+  const skinLid = skinTint.clone().multiplyScalar(0.84).getHex();
+  const eyeParts = npcEyeParts(low, hashStr(look.role + look.gender) % 3, true);
+  let earTris = 0;
   const T = (hex: number): number => hex;
   const seg = (n: number): number => Math.max(low ? 3 : 4, Math.round(n * (low ? 0.34 : 0.52)));
-  const sphG = (w = 8, h = 6): THREE.BufferGeometry => new THREE.SphereGeometry(1, Math.max(low ? 4 : 6, seg(w)), Math.max(low ? 3 : 4, seg(h)));
-  const capG = (r: number, len: number, rad = 6): THREE.BufferGeometry => new THREE.CapsuleGeometry(r, len, 1, Math.max(low ? 4 : 6, seg(rad)));
-  const cylG = (rt: number, rb: number, h: number, s = 12): THREE.BufferGeometry => new THREE.CylinderGeometry(rt, rb, h, Math.max(low ? 4 : 7, seg(s)), 1);
-  const torG = (r: number, tube: number, s = 12, ts = 4): THREE.BufferGeometry => new THREE.TorusGeometry(r, tube, Math.max(3, Math.round(ts * (low ? 0.5 : 1))), Math.max(low ? 4 : 5, seg(s)));
-  const coneG = (r: number, h: number, s = 10): THREE.BufferGeometry => new THREE.ConeGeometry(r, h, Math.max(low ? 4 : 5, seg(s)), 1);
+  const bodySides = low ? 5 : 8; // round enough to read as a real torso, waist and hips, still cheap
+  // Small rounded detail parts are kept lean (20-30 triangles) so the budget goes to the head and body silhouette.
+  const sphG = (w = 8, h = 6): THREE.BufferGeometry => new THREE.SphereGeometry(1, Math.max(low ? 4 : 5, Math.round(w * (low ? 0.34 : 0.42))), Math.max(3, Math.round(h * (low ? 0.34 : 0.42))));
+  const capG = (r: number, len: number, rad = 5): THREE.BufferGeometry => new THREE.CapsuleGeometry(r, len, 1, Math.max(4, Math.round(low ? rad * 0.55 : rad)));
+  const cylG = (rt: number, rb: number, h: number, s = 12): THREE.BufferGeometry => new THREE.CylinderGeometry(rt, rb, h, Math.max(low ? 4 : 6, Math.round(s * (low ? 0.36 : 0.5))), 1);
+  const torG = (r: number, tube: number, s = 12, ts = 4): THREE.BufferGeometry => new THREE.TorusGeometry(r, tube, Math.max(3, Math.min(low ? 3 : 4, Math.round(ts * (low ? 0.55 : 0.7)))), Math.max(low ? 4 : 5, Math.round(s * (low ? 0.32 : 0.44))));
+  const coneG = (r: number, h: number, s = 10): THREE.BufferGeometry => new THREE.ConeGeometry(r, h, Math.max(low ? 4 : 5, Math.round(s * 0.45)), 1);
   const boxG = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
   const loftG = (rings: number[][], s = 10): THREE.BufferGeometry => {
     const rows = rings.length, pos: number[] = [], uv: number[] = [], idx: number[] = [];
@@ -366,21 +686,28 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   void boneSkin;
 
   // ============================================================ LEGS AND BOOTS
+  // A long robe reaches the floor and a long coat reaches the knee: parts fully under that cloth are not built.
+  const legsHidden = look.outfit === 'robe';
+  const thighsHidden = legsHidden || look.outfit === 'coat';
   for (const sx of [-1, 1]) {
     const side = sx < 0 ? 'L' : 'R';
-    // thigh
-    F.add('cloth', capG(legR, 0.27, 9), look.outfit === 'gladiator' ? look.pants : look.pants, `thigh${side}`, sx * hipX, 0.72, 0.004, 0, 0, 0, 1, 1, 1.04);
-    // shin
-    F.add('cloth', capG(shinR, 0.25, 8), look.pants, `shin${side}`, sx * hipX, 0.3, 0.0, 0, 0, 0, 1, 1, 1.04);
-    // boot: sole, upper, toe, cuff
-    F.add('cloth', boxG(0.108, 0.03, 0.25), look.boot, `foot${side}`, sx * hipX, 0.015, 0.055);
-    F.add('cloth', sphG(12, 8), look.boot, `foot${side}`, sx * hipX, 0.058, 0.055, 0, 0, 0, 0.058, 0.052, 0.115);
-    F.add('cloth', sphG(10, 7), look.boot, `foot${side}`, sx * hipX, 0.05, 0.132, 0, 0, 0, 0.055, 0.046, 0.062);
-    F.add('cloth', cylG(0.066, 0.07, 0.13, 12), look.boot, `shin${side}`, sx * hipX, 0.135, 0.0);
-    // metal greaves for heavy armour roles
-    if (look.outfit === 'plate' || look.outfit === 'gladiator') {
-      F.add('metal', cylG(0.07, 0.062, 0.27, 12), look.metal, `shin${side}`, sx * hipX, 0.315, 0.008);
-      F.add('metal', sphG(10, 6), look.trim, `shin${side}`, sx * hipX, 0.49, 0.045, 0, 0, 0, 0.052, 0.06, 0.04);
+    if (!thighsHidden) {
+      // thigh: fuller at the top, tapering to the knee
+      F.add('cloth', capG(legR, 0.27, 8), look.pants, `thigh${side}`, sx * hipX, 0.72, 0.004, 0, 0, 0, 1, 1, 1.04);
+    }
+    if (!legsHidden) {
+      // shin: calf shape tapering to the ankle
+      F.add('cloth', capG(shinR, 0.25, 8), look.pants, `shin${side}`, sx * hipX, 0.3, 0.0, 0, 0, 0, 1, 1, 1.04);
+      // boot: sole, upper, toe, cuff
+      F.add('cloth', boxG(0.108, 0.03, 0.25), look.boot, `foot${side}`, sx * hipX, 0.015, 0.055);
+      F.add('cloth', sphG(12, 8), look.boot, `foot${side}`, sx * hipX, 0.058, 0.055, 0, 0, 0, 0.058, 0.052, 0.115);
+      F.add('cloth', sphG(10, 7), look.boot, `foot${side}`, sx * hipX, 0.05, 0.132, 0, 0, 0, 0.055, 0.046, 0.062);
+      F.add('cloth', cylG(0.066, 0.07, 0.13, 12), look.boot, `shin${side}`, sx * hipX, 0.135, 0.0);
+      // metal greaves for heavy armour roles
+      if (look.outfit === 'plate' || look.outfit === 'gladiator') {
+        F.add('metal', cylG(0.07, 0.062, 0.27, 12), look.metal, `shin${side}`, sx * hipX, 0.315, 0.008);
+        F.add('metal', sphG(10, 6), look.trim, `shin${side}`, sx * hipX, 0.49, 0.045, 0, 0, 0, 0.052, 0.06, 0.04);
+      }
     }
   }
 
@@ -396,12 +723,13 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     ? [[0.96, hipW * 1.02, 0.113, 0], [1.04, waistW * 0.92, 0.1, 0.002], [1.13, waistW * 0.9, 0.098, 0.004], [1.24, chestW * 1.0, 0.132, 0.006], [1.35, chestW * 1.0, 0.122, 0], [1.44, sw * 0.98, 0.1, -0.005], [1.5, 0.082, 0.072, -0.004]]
     : [[0.96, hipW * 1.1, 0.117, 0], [1.04, waistW * 1.03, 0.106, 0.002], [1.13, waistW * 0.98, 0.104, 0.004], [1.24, chestW * 0.99, 0.126, 0.006], [1.36, chestW * 1.04, 0.126, 0], [1.45, sw * 0.98, 0.102, -0.005], [1.51, 0.085, 0.072, -0.004]];
   if (look.outfit === 'gladiator') {
-    F.add('skin', loftG(torsoRings, seg(10)), skinTint.getHex(), 'chest', 0, 0, 0);
+    F.add('skin', loftG(torsoRings, bodySides), skinTint.getHex(), 'chest', 0, 0, 0);
     // diagonal leather chest strap and bronze disk
     F.add('cloth', boxG(0.07, 0.62, 0.02), look.leather, 'chest', 0.0, 1.27, 0.128, 0, 0, 0.55);
     F.add('metal', cylG(0.055, 0.06, 0.025, 14), look.trim, 'chest', 0.0, 1.3, 0.138, Math.PI / 2, 0, 0);
-  } else {
-    F.add('cloth', loftG(torsoRings, seg(10)), look.cloth, 'chest', 0, 0, 0);
+  } else if (look.outfit !== 'plate' && look.outfit !== 'jerkin') {
+    // Shirt under open outfits; the cuirass and the jerkin fully cover the base torso, so they skip it.
+    F.add('cloth', loftG(torsoRings, bodySides), look.cloth, 'chest', 0, 0, 0);
   }
   // Collar of the shirt
   F.add('cloth', cylG(0.074, 0.086, 0.07, 12), look.outfit === 'gladiator' ? look.leather : look.cloth2, 'chest', 0, 1.5, -0.004);
@@ -411,7 +739,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     const side = sx < 0 ? 'L' : 'R';
     const sleeveSkin = look.outfit === 'gladiator' || look.outfit === 'apron';
     // shoulder ball + upper arm
-    F.add(sleeveSkin ? 'skin' : 'cloth', capG(armR, 0.18, 9), sleeveSkin ? skinTint.getHex() : look.cloth, `upperArm${side}`, sx * armX, 1.245, 0.0);
+    F.add(sleeveSkin ? 'skin' : 'cloth', capG(armR, 0.18, 8), sleeveSkin ? skinTint.getHex() : look.cloth, `upperArm${side}`, sx * armX, 1.245, 0.0);
     if (!sleeveSkin) F.add('cloth', sphG(10, 8), look.cloth, `upperArm${side}`, sx * (sw + 0.008), 1.41, 0, 0, 0, 0, 0.064, 0.062, 0.068);
     // forearm: sleeve, bare skin (rolled sleeves, gladiator) or glove leather
     let foreColor = look.cloth as number; let foreBin: 'cloth' | 'skin' = 'cloth';
@@ -419,7 +747,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     if (look.outfit === 'apron') { foreBin = 'skin'; foreColor = skinTint.getHex(); }
     F.add(foreBin, capG(foreR, 0.17, 8), foreColor, `lowerArm${side}`, sx * armX, 0.96, 0.004);
     if (look.outfit === 'apron') { // leather gloves over the forearms
-      F.add('cloth', capG(foreR + 0.004, 0.1, 8), look.leather, `lowerArm${side}`, sx * armX, 0.9, 0.004);
+      F.add('cloth', capG(foreR + 0.004, 0.1, 6), look.leather, `lowerArm${side}`, sx * armX, 0.9, 0.004);
     }
     if (look.outfit === 'plate' || look.outfit === 'gladiator') {
       F.add('metal', cylG(0.054, 0.048, 0.15, 12), look.metal, `lowerArm${side}`, sx * armX, 0.93, 0.004);
@@ -434,16 +762,17 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     const hx = sx * armX, hy = 0.825;
     const handCol = (look.outfit === 'apron') ? look.leather : skinTint.getHex();
     const handBin = (look.outfit === 'apron') ? 'cloth' : 'skin';
-    F.add(handBin, sphG(10, 8), handCol, `hand${side}`, hx, hy - 0.045, 0.012, 0, 0, 0, 0.038, 0.052, 0.024);
+    // Palm: slightly wider across the knuckles and thinner front to back, with a soft heel pad.
+    F.add(handBin, sphG(10, 8), handCol, `hand${side}`, hx, hy - 0.045, 0.012, 0, 0, 0, 0.039, 0.052, 0.023);
     if (gripping) {
-      F.add(handBin, capG(0.017, 0.045, 7), handCol, `hand${side}`, hx, hy - 0.072, 0.036, 0, 0, Math.PI / 2);
-      F.add(handBin, capG(0.011, 0.034, 6), handCol, `hand${side}`, hx - sx * 0.028, hy - 0.062, 0.032, 0.4, 0, 0.5);
+      F.add(handBin, capG(0.017, 0.045, 4), handCol, `hand${side}`, hx, hy - 0.072, 0.036, 0, 0, Math.PI / 2);
+      F.add(handBin, capG(0.011, 0.034, 4), handCol, `hand${side}`, hx - sx * 0.028, hy - 0.062, 0.032, 0.4, 0, 0.5);
     } else {
       for (let f = 0; f < 4; f++) {
         const fx = hx + (f - 1.5) * 0.017 * sx;
-        F.add(handBin, capG(0.0085, 0.042, 6), handCol, `hand${side}`, fx, hy - 0.108, 0.016, -0.18, 0, 0);
+        F.add(handBin, capG(0.0085, 0.042, 4), handCol, `hand${side}`, fx, hy - 0.108, 0.016, -0.18, 0, 0);
       }
-      F.add(handBin, capG(0.01, 0.03, 6), handCol, `hand${side}`, hx - sx * 0.036, hy - 0.07, 0.03, 0.25, 0, sx * 0.55);
+      F.add(handBin, capG(0.01, 0.03, 4), handCol, `hand${side}`, hx - sx * 0.036, hy - 0.07, 0.03, 0.25, 0, sx * 0.55);
     }
   }
 
@@ -453,16 +782,16 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     F.add('metal', loftG([
       [1.06, waistW * 1.1, 0.132, 0.002], [1.16, waistW * 1.04, 0.128, 0.004], [1.27, chestW * 1.06, 0.15, 0.007],
       [1.38, chestW * 1.1, 0.148, 0.002], [1.46, sw * 0.98, 0.118, -0.004], [1.5, 0.095, 0.082, -0.004]
-    ], seg(10)), look.metal, 'chest', 0, 0, 0);
+    ], bodySides), look.metal, 'chest', 0, 0, 0);
     F.add('metal', cylG(waistW * 1.14, waistW * 1.18, 0.07, 16), look.trim, 'chest', 0, 1.075, 0.002, 0, 0, 0, 1, 1, 0.82);
     F.add('metal', torG(0.078, 0.014, 14, 5), look.trim, 'chest', 0, 1.5, -0.004, Math.PI / 2, 0, 0);
     F.add('metal', sphG(10, 7), look.trim, 'chest', 0, 1.32, 0.152, 0, 0, 0, 0.04, 0.05, 0.018);
     F.add('cloth', sphG(10, 7), look.cloth2, 'chest', 0, 1.32, 0.165, 0, 0, 0, 0.022, 0.03, 0.012);
     // fauld skirt
-    F.add('metal', loftG([[0.86, hipW * 1.2, 0.14, 0], [0.98, hipW * 1.08, 0.128, 0], [1.06, hipW * 1.02, 0.124, 0]], seg(10)), look.metal, 'pelvis', 0, 0, 0);
+    F.add('metal', loftG([[0.86, hipW * 1.2, 0.14, 0], [0.98, hipW * 1.08, 0.128, 0], [1.06, hipW * 1.02, 0.124, 0]], bodySides), look.metal, 'pelvis', 0, 0, 0);
     F.add('metal', cylG(hipW * 1.21, hipW * 1.24, 0.025, 16), look.trim, 'pelvis', 0, 0.862, 0, 0, 0, 0, 1, 1, 0.86);
     // tabard front
-    F.add('cloth', loftG([[0.45, 0.085, 0.012, 0.15], [0.8, 0.095, 0.012, 0.155], [1.04, 0.09, 0.012, 0.142]], 10), look.cloth2, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.45, 0.085, 0.012, 0.15], [0.8, 0.095, 0.012, 0.155], [1.04, 0.09, 0.012, 0.142]], bodySides), look.cloth2, 'pelvis', 0, 0, 0);
     F.add('cloth', boxG(0.17, 0.02, 0.026), look.trim, 'pelvis', 0, 0.46, 0.152);
     // pauldrons on the upper arms
     for (const sx of [-1, 1]) {
@@ -476,25 +805,25 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     // Long flared robe skirt from the waist to just above the floor, with a coloured hem band and a stole.
     const hemR = L.female ? 0.27 : 0.28;
     F.add('cloth', loftG([
-      [0.07, hemR, hemR * 0.86, 0], [0.3, hemR * 0.88, hemR * 0.76, 0], [0.6, hemR * 0.74, 0.16, 0], [0.86, hipW * 1.16, 0.132, 0], [1.0, hipW * 1.02, 0.118, 0], [1.06, waistW * 1.04, 0.112, 0]
-    ], seg(10)), look.cloth, 'pelvis', 0, 0, 0);
+      [0.0, hemR, hemR * 0.86, 0], [0.3, hemR * 0.88, hemR * 0.76, 0], [0.6, hemR * 0.74, 0.16, 0], [0.86, hipW * 1.16, 0.132, 0], [1.0, hipW * 1.02, 0.118, 0], [1.06, waistW * 1.04, 0.112, 0]
+    ], bodySides), look.cloth, 'pelvis', 0, 0, 0);
     F.add('cloth', cylG(hemR * 1.01, hemR * 1.02, 0.075, 14), look.cloth2, 'pelvis', 0, 0.12, 0, 0, 0, 0, 1, 1, 0.86);
     F.add('cloth', cylG(hemR * 1.03, hemR * 1.03, 0.022, 14), look.trim, 'pelvis', 0, 0.085, 0, 0, 0, 0, 1, 1, 0.86);
     // front stole following the robe line
-    F.add('cloth', loftG([[0.14, 0.07, 0.012, hemR * 0.78], [0.55, 0.062, 0.012, 0.17], [0.95, 0.055, 0.012, 0.128], [1.32, 0.05, 0.012, 0.124]], 10), look.cloth2, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[0.14, 0.07, 0.012, hemR * 0.78], [0.55, 0.062, 0.012, 0.17], [0.95, 0.055, 0.012, 0.128], [1.32, 0.05, 0.012, 0.124]], bodySides), look.cloth2, 'chest', 0, 0, 0);
     F.add('cloth', boxG(0.1, 0.02, 0.02), look.trim, 'pelvis', 0, 0.16, hemR * 0.78 + 0.005);
     // waist sash
     F.add('cloth', cylG(waistW * 1.1, waistW * 1.12, 0.075, 16), look.cloth2, 'pelvis', 0, 1.03, 0, 0, 0, 0, 1, 1, 0.8);
     F.add('cloth', torG(0.03, 0.012, 12, 5), look.trim, 'pelvis', 0.02, 1.02, 0.108, 0, 0, 0, 1.4, 1, 1);
     // shoulder mantle
-    F.add('cloth', loftG([[1.24, chestW * 1.04, 0.15, 0.004], [1.36, sw * 1.16, 0.15, 0], [1.45, sw * 1.0, 0.115, -0.004], [1.5, 0.09, 0.078, -0.004]], seg(10)), look.cloth2, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[1.24, chestW * 1.04, 0.15, 0.004], [1.36, sw * 1.16, 0.15, 0], [1.45, sw * 1.0, 0.115, -0.004], [1.5, 0.09, 0.078, -0.004]], bodySides), look.cloth2, 'chest', 0, 0, 0);
     F.add('cloth', cylG(sw * 1.02 + 0.006, sw * 1.04 + 0.006, 0.022, 16), look.trim, 'chest', 0, 1.44, 0, 0, 0, 0, 1, 1, 0.62);
   } else if (look.outfit === 'apron') {
     // Leather smith's apron over a soot shirt: bib, skirt, plus a skirt cloth below the belt.
-    F.add('cloth', loftG([[0.5, 0.18, 0.12, 0], [0.8, 0.17, 0.128, 0], [1.0, hipW * 1.04, 0.12, 0], [1.06, waistW * 1.06, 0.114, 0]], seg(10)), look.cloth2, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.5, 0.18, 0.12, 0], [0.8, 0.17, 0.128, 0], [1.0, hipW * 1.04, 0.12, 0], [1.06, waistW * 1.06, 0.114, 0]], bodySides), look.cloth2, 'pelvis', 0, 0, 0);
     // apron front: chest bib and long skirt slab
-    F.add('cloth', loftG([[0.33, 0.19, 0.014, 0.152], [0.6, 0.175, 0.014, 0.15], [0.88, 0.16, 0.014, 0.138], [1.06, 0.15, 0.014, 0.126]], 10), look.leather, 'pelvis', 0, 0, 0);
-    F.add('cloth', loftG([[1.06, 0.145, 0.014, 0.126], [1.22, 0.15, 0.016, 0.128], [1.36, 0.155, 0.018, 0.124]], 10), look.leather, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[0.33, 0.19, 0.014, 0.152], [0.6, 0.175, 0.014, 0.15], [0.88, 0.16, 0.014, 0.138], [1.06, 0.15, 0.014, 0.126]], bodySides), look.leather, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[1.06, 0.145, 0.014, 0.126], [1.22, 0.15, 0.016, 0.128], [1.36, 0.155, 0.018, 0.124]], bodySides), look.leather, 'chest', 0, 0, 0);
     F.add('cloth', boxG(0.18, 0.14, 0.022), look.leather, 'pelvis', 0, 0.72, 0.158);
     F.add('metal', sphG(8, 5), look.trim, 'chest', 0.0, 1.3, 0.145, 0, 0, 0, 0.02, 0.02, 0.012);
     // neck strap
@@ -504,7 +833,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   } else if (look.outfit === 'coat') {
     // Fine long coat: skirt to the knee, lapels, shoulder capelet, buttons and trim lines.
     const hem = L.female ? 0.235 : 0.245;
-    F.add('cloth', loftG([[0.28, hem, hem * 0.82, 0], [0.55, hem * 0.86, 0.16, 0], [0.84, hipW * 1.14, 0.132, 0], [1.0, hipW * 1.03, 0.118, 0], [1.07, waistW * 1.04, 0.112, 0]], seg(10)), look.cloth, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.28, hem, hem * 0.82, 0], [0.55, hem * 0.86, 0.16, 0], [0.84, hipW * 1.14, 0.132, 0], [1.0, hipW * 1.03, 0.118, 0], [1.07, waistW * 1.04, 0.112, 0]], bodySides), look.cloth, 'pelvis', 0, 0, 0);
     F.add('cloth', cylG(hem * 1.01, hem * 1.02, 0.05, 18), look.cloth2, 'pelvis', 0, 0.32, 0, 0, 0, 0, 1, 1, 0.82);
     F.add('cloth', cylG(hem * 1.03, hem * 1.03, 0.018, 18), look.trim, 'pelvis', 0, 0.295, 0, 0, 0, 0, 1, 1, 0.82);
     // coat front opening trim (two vertical strips)
@@ -512,7 +841,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     // lpanel strips on the chest
     for (const sx of [-1, 1]) F.add('cloth', boxG(0.05, 0.36, 0.02), look.cloth2, 'chest', sx * 0.07, 1.31, 0.132, -0.12, 0, sx * 0.28);
     // shoulder capelet
-    F.add('cloth', loftG([[1.27, chestW * 1.04, 0.148, 0.004], [1.37, sw * 1.13, 0.145, 0], [1.45, sw * 1.0, 0.112, -0.004], [1.5, 0.088, 0.076, -0.004]], seg(10)), look.cloth2, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[1.27, chestW * 1.04, 0.148, 0.004], [1.37, sw * 1.13, 0.145, 0], [1.45, sw * 1.0, 0.112, -0.004], [1.5, 0.088, 0.076, -0.004]], bodySides), look.cloth2, 'chest', 0, 0, 0);
     F.add('cloth', cylG(sw * 1.03 + 0.004, sw * 1.05 + 0.004, 0.02, 16), look.trim, 'chest', 0, 1.445, 0, 0, 0, 0, 1, 1, 0.62);
     // buttons
     for (let i = 0; i < 4; i++) F.add('metal', sphG(7, 5), look.trim, 'chest', 0, 1.42 - i * 0.1, 0.142, 0, 0, 0, 0.014, 0.014, 0.01);
@@ -522,8 +851,8 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     // Leather jerkin over a cloth shirt, shoulder yoke, belt and pouch.
     F.add('cloth', loftG([
       [1.0, waistW * 1.08, 0.118, 0.002], [1.1, waistW * 1.04, 0.116, 0.004], [1.24, chestW * 1.02, 0.138, 0.007], [1.36, chestW * 1.05, 0.134, 0.002], [1.45, sw * 0.98, 0.108, -0.004], [1.5, 0.086, 0.076, -0.004]
-    ], seg(10)), look.leather, 'chest', 0, 0, 0);
-    F.add('cloth', loftG([[0.78, hipW * 1.06, 0.128, 0], [0.96, hipW * 1.08, 0.126, 0], [1.04, waistW * 1.06, 0.12, 0]], seg(10)), look.leather, 'pelvis', 0, 0, 0);
+    ], bodySides), look.leather, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[0.78, hipW * 1.06, 0.128, 0], [0.96, hipW * 1.08, 0.126, 0], [1.04, waistW * 1.06, 0.12, 0]], bodySides), look.leather, 'pelvis', 0, 0, 0);
     F.add('cloth', boxG(0.02, 0.4, 0.02), look.cloth2, 'chest', 0, 1.27, 0.142, -0.06, 0, 0);
     for (let i = 0; i < 3; i++) F.add('metal', sphG(7, 5), look.trim, 'chest', 0.04, 1.38 - i * 0.11, 0.143, 0, 0, 0, 0.013, 0.013, 0.01);
     for (const sx of [-1, 1]) F.add('cloth', sphG(10, 7), look.leather, 'upperArm', sx * (sw + 0.015), 1.42, 0, 0, 0, 0, 0.075, 0.06, 0.08);
@@ -536,8 +865,8 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     if (look.role === 'equipment') for (const sx of [-1, 1]) F.add('metal', cylG(0.052, 0.05, 0.12, 12), look.metal, `lowerArm${sx < 0 ? 'L' : 'R'}`, sx * armX, 0.92, 0.004);
   } else if (look.outfit === 'tunic') {
     // Bright tunic with a tabard front and back, short sleeves and a sash.
-    F.add('cloth', loftG([[0.84, hipW * 1.1, 0.13, 0], [0.98, hipW * 1.05, 0.124, 0], [1.06, waistW * 1.06, 0.118, 0]], seg(10)), look.cloth, 'pelvis', 0, 0, 0);
-    F.add('cloth', loftG([[0.4, 0.105, 0.014, 0.155], [0.75, 0.1, 0.014, 0.15], [1.05, 0.095, 0.014, 0.13]], 10), look.cloth2, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.84, hipW * 1.1, 0.13, 0], [0.98, hipW * 1.05, 0.124, 0], [1.06, waistW * 1.06, 0.118, 0]], bodySides), look.cloth, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.4, 0.105, 0.014, 0.155], [0.75, 0.1, 0.014, 0.15], [1.05, 0.095, 0.014, 0.13]], bodySides), look.cloth2, 'pelvis', 0, 0, 0);
     F.add('cloth', boxG(0.19, 0.022, 0.026), look.trim, 'pelvis', 0, 0.42, 0.154);
     F.add('cloth', boxG(0.24, 0.3, 0.016), look.cloth2, 'chest', 0, 1.3, -0.132);
     F.add('cloth', cylG(waistW * 1.11, waistW * 1.13, 0.065, 16), look.cloth2, 'pelvis', 0, 1.04, 0, 0, 0, 0, 1, 1, 0.82);
@@ -545,13 +874,13 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     for (const sx of [-1, 1]) F.add('cloth', cylG(armR + 0.012, armR + 0.004, 0.14, 12), look.cloth2, `upperArm${sx < 0 ? 'L' : 'R'}`, sx * armX, 1.28, 0);
   } else if (look.outfit === 'gladiator') {
     // Red leather kilt with bronze studs, short red cape and a belt disk.
-    F.add('cloth', loftG([[0.55, 0.21, 0.15, 0], [0.72, 0.19, 0.14, 0], [0.86, hipW * 1.16, 0.132, 0], [0.98, hipW * 1.04, 0.122, 0]], seg(10)), look.cloth, 'pelvis', 0, 0, 0);
+    F.add('cloth', loftG([[0.55, 0.21, 0.15, 0], [0.72, 0.19, 0.14, 0], [0.86, hipW * 1.16, 0.132, 0], [0.98, hipW * 1.04, 0.122, 0]], bodySides), look.cloth, 'pelvis', 0, 0, 0);
     F.add('cloth', cylG(0.215, 0.22, 0.03, 12), look.trim, 'pelvis', 0, 0.56, 0, 0, 0, 0, 1, 1, 0.7);
     for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2; F.add('cloth', boxG(0.07, 0.26, 0.025), look.leather, 'pelvis', Math.sin(a) * 0.195, 0.68, Math.cos(a) * 0.135, 0, a, 0); }
     F.add('cloth', cylG(hipW * 1.14, hipW * 1.16, 0.085, 16), look.leather, 'pelvis', 0, 1.0, 0, 0, 0, 0, 1, 1, 0.8);
     F.add('metal', cylG(0.062, 0.066, 0.03, 14), look.trim, 'pelvis', 0, 1.0, 0.122, Math.PI / 2, 0, 0);
     // short back cape
-    F.add('cloth', loftG([[0.72, 0.24, 0.022, -0.155], [1.05, 0.23, 0.022, -0.16], [1.38, sw * 1.12, 0.022, -0.12], [1.46, sw * 0.9, 0.02, -0.095]], seg(10)), look.cloth2, 'chest', 0, 0, 0);
+    F.add('cloth', loftG([[0.72, 0.24, 0.022, -0.155], [1.05, 0.23, 0.022, -0.16], [1.38, sw * 1.12, 0.022, -0.12], [1.46, sw * 0.9, 0.02, -0.095]], bodySides), look.cloth2, 'chest', 0, 0, 0);
     F.add('cloth', boxG(0.11, 0.68, 0.02), look.cloth, 'pelvis', 0, 1.02, 0.126);
     // one bronze pauldron (left shoulder)
     F.add('metal', sphG(12, 8), look.metal, 'upperArmL', -(sw + 0.03), 1.45, 0, 0, 0, 0, 0.11, 0.08, 0.115);
@@ -562,68 +891,75 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   // ============================================================ NECK
   F.add('skin', cylG(0.05, 0.058, 0.13, 12), skinTint.getHex(), 'neck', 0, 1.525, -0.004);
 
-  // ============================================================ HEAD (sculpted, painted atlas)
-  const C = { x: 0, y: 1.685, z: 0.012 }; const K = 0.72;
-  const headSrc = new THREE.SphereGeometry(1, Math.max(10, seg(10)), Math.max(7, seg(12)));
-  const sp = headSrc.attributes.position;
-  const hpos = new Float32Array(sp.count * 3), huv = new Float32Array(sp.count * 2);
-  for (let i = 0; i < sp.count; i++) {
-    const [x, y, z] = headSculpt(sp.getX(i), sp.getY(i), sp.getZ(i));
-    hpos[i * 3] = C.x + x * K; hpos[i * 3 + 1] = C.y + y * K; hpos[i * 3 + 2] = C.z + z * K;
-    huv[i * 2] = 0.5 + x / (2 * FACE_UV.hw); huv[i * 2 + 1] = 0.5 + y / (2 * FACE_UV.hh);
+  // ============================================================ HEAD (high resolution sculpt with real eyes, lids and ears)
+  const C = { x: HC.x, y: HC.y, z: HC.z }; const K = HC.k;
+  const headGeo = npcHeadGeo(low).clone();
+  // Eyes (sclera, iris, pupil, catchlight) share the face mesh and atlas material; lids and ears are skin.
+  const merged = mergeGeometries([headGeo, ...eyeParts.face], false);
+  headGeo.dispose();
+  // Record real geometry landmarks for the tests: nose tip protrudes past the cheeks.
+  let noseTipZ = -1e9, cheekZ = -1e9;
+  {
+    const pa = npcHeadGeo(low).attributes.position;
+    for (let i = 0; i < pa.count; i++) {
+      const x = pa.getX(i), y = pa.getY(i), z = pa.getZ(i);
+      if (Math.abs(x - C.x) < 0.012 && Math.abs(y - (C.y - 0.040 * K)) < 0.012) noseTipZ = Math.max(noseTipZ, z);
+      if (Math.abs(Math.abs(x - C.x) - 0.088 * K) < 0.014 && Math.abs(y - (C.y - 0.020 * K)) < 0.014) cheekZ = Math.max(cheekZ, z);
+    }
   }
-  const headGeo = new THREE.BufferGeometry();
-  headGeo.setAttribute('position', new THREE.BufferAttribute(hpos, 3));
-  headGeo.setAttribute('uv', new THREE.BufferAttribute(huv, 2));
-  headGeo.setIndex(headSrc.index!.clone());
-  headGeo.computeVertexNormals();
-  headSrc.dispose();
-  F.face = headGeo;
-
-  // Ears (skin)
+  F.face = merged;
   for (const sx of [-1, 1]) {
-    skinPart(sphG(6, 4), 'head', C.x + sx * 0.109, C.y + 0.012, C.z - 0.004, 0, sx * 0.15, 0, 0.013, 0.03, 0.02);
+    for (const e of npcEarParts(low, sx)) {
+      F.add('skin', e.geo, e.dark ? 0x6a4434 : skinTint.getHex(), 'head', 0, 0, 0);
+      earTris += (e.geo.index ? e.geo.index.count : e.geo.attributes.position.count) / 3;
+    }
   }
-  // Eyes: sclera and dark iris in the skin-bin vertex colours, set in the sculpted sockets.
-  const eyeCol = [0xf2ece4, 0x3a2a1c, 0x2a4a5a];
-  const irisColor = eyeCol[hashStr(look.role + look.gender) % 2 + 1];
-  for (const sx of [-1, 1]) {
-    F.add('skin', sphG(8, 6), 0xf2ece4, 'head', C.x + sx * FACE.eyeX * K, C.y + FACE.eyeY * K, C.z + (FACE.eyeZ - 0.002) * K, 0, 0, 0, 0.72 * 0.027, 0.72 * 0.024, 0.72 * 0.026);
-    F.add('skin', sphG(6, 5), irisColor, 'head', C.x + sx * FACE.eyeX * K, C.y + FACE.eyeY * K, C.z + (FACE.eyeZ + 0.015) * K, 0, 0, 0, 0.72 * 0.014, 0.72 * 0.014, 0.72 * 0.011);
+  for (const lid of eyeParts.lids) {
+    F.add('skin', lid.geo, lid.upper ? 0x3a241c : skinLid, 'head', 0, 0, 0);
   }
 
-  // ============================================================ HAIR, BEARD
+  // ============================================================ HAIR, BROWS, BEARD
   const hair = look.hair;
+  const browCol = new THREE.Color(hair).multiplyScalar(0.82).getHex();
+  for (const bg of npcBrowParts(low)) F.add('hair', bg, browCol, 'head', 0, 0, 0);
   if (look.hairStyle !== 'bald') {
     // Scalp dome tilted back so the hairline sits above the brows and reaches the nape.
-    F.add('hair', new THREE.SphereGeometry(1, Math.max(low ? 8 : 12, seg(12)), Math.max(low ? 5 : 7, seg(8)), 0, Math.PI * 2, 0, 1.46), hair, 'head', C.x, C.y + 0.032, C.z - 0.012, -0.56, 0, 0, 0.112, 0.152, 0.146);
+    F.add('hair', new THREE.SphereGeometry(1, low ? 8 : 12, low ? 4 : 6, 0, Math.PI * 2, 0, 1.46), hair, 'head', C.x, C.y + 0.032, C.z - 0.012, -0.56, 0, 0, 0.112, 0.152, 0.146);
     // sideburns in front of the ears
-    for (const sx of [-1, 1]) F.add('hair', capG(0.014, 0.04, 6), hair, 'head', C.x + sx * 0.099, C.y + 0.045, C.z - 0.012, 0, 0, sx * 0.08);
+    for (const sx of [-1, 1]) F.add('hair', capG(0.014, 0.04, 4), hair, 'head', C.x + sx * 0.099, C.y + 0.045, C.z - 0.012, 0, 0, sx * 0.08);
     if (look.hairStyle === 'long') {
       F.add('hair', sphG(10, 7), hair, 'head', C.x, C.y - 0.11, C.z - 0.085, 0.12, 0, 0, 0.115, 0.215, 0.072);
-      for (const sx of [-1, 1]) F.add('hair', capG(0.024, 0.16, 8), hair, 'head', C.x + sx * 0.1, C.y - 0.145, C.z + 0.02, 0.1, 0, sx * 0.06, 1, 1, 0.7);
+      for (const sx of [-1, 1]) F.add('hair', capG(0.024, 0.16, 5), hair, 'head', C.x + sx * 0.1, C.y - 0.145, C.z + 0.02, 0.1, 0, sx * 0.06, 1, 1, 0.7);
     } else if (look.hairStyle === 'bun') {
       F.add('hair', sphG(10, 7), hair, 'head', C.x, C.y + 0.06, C.z - 0.105, 0, 0, 0, 0.058, 0.058, 0.058);
       F.add('metal', torG(0.045, 0.008, 12, 5), look.trim, 'head', C.x, C.y + 0.06, C.z - 0.075, 0, 0, 0);
       F.add('hair', sphG(10, 7), hair, 'head', C.x, C.y - 0.06, C.z - 0.085, 0.1, 0, 0, 0.1, 0.12, 0.05);
     } else if (look.hairStyle === 'braid') {
-      F.add('hair', capG(0.026, 0.2, 8), hair, 'head', C.x + 0.1, C.y - 0.15, C.z + 0.045, 0.25, 0, 0.1);
+      F.add('hair', capG(0.026, 0.2, 5), hair, 'head', C.x + 0.1, C.y - 0.15, C.z + 0.045, 0.25, 0, 0.1);
       F.add('hair', sphG(10, 7), hair, 'head', C.x, C.y - 0.06, C.z - 0.08, 0.1, 0, 0, 0.1, 0.12, 0.05);
       F.add('metal', torG(0.022, 0.007, 10, 4), look.trim, 'head', C.x + 0.1, C.y - 0.25, C.z + 0.09, 0, 0, 0.1);
     }
   }
   if (look.beard) {
-    F.add('hair', sphG(10, 7), hair, 'head', C.x, C.y - 0.152, C.z + 0.042, 0, 0, 0, 0.07, 0.052, 0.06);
-    F.add('hair', sphG(10, 6), hair, 'head', C.x, C.y - 0.094, C.z + 0.132, 0, 0, 0, 0.034, 0.009, 0.011);
-    if (!low) for (const sx of [-1, 1]) {
-      F.add('hair', sphG(8, 6), hair, 'head', C.x + sx * 0.062, C.y - 0.118, C.z + 0.072, 0, sx * 0.5, 0, 0.026, 0.042, 0.04);
-      F.add('hair', sphG(8, 6), hair, 'head', C.x + sx * 0.086, C.y - 0.062, C.z + 0.03, 0, sx * 0.9, 0, 0.015, 0.048, 0.03);
-    }
+    for (const bg of npcBeardParts(low)) F.add('hair', bg, hair, 'head', 0, 0, 0);
   }
 
   // ============================================================ HATS
   if (look.hat !== 'none') {
     switch (look.hat) {
+      case 'helm': {
+        // Open-face plate helm for the guard: skull cap, gold brow band, nasal bar, cheek guards and a low crest ridge.
+        F.add('metal', sphG(12, 8), look.metal, 'head', C.x, C.y + 0.102, C.z - 0.016, 0, 0, 0, 0.119, 0.086, 0.127);
+        F.add('metal', torG(0.106, 0.014, 18, 5), look.trim, 'head', C.x, C.y + 0.088, C.z + 0.004, Math.PI / 2 - 0.14, 0, 0, 1, 1, 0.94);
+        // nasal bar from the brow down the bridge of the nose
+        F.add('metal', boxG(0.022, 0.082, 0.022), look.metal, 'head', C.x, C.y + 0.050, C.z + 0.136, 0.10, 0, 0);
+        // cheek guards framing the face, open at the mouth and eyes
+        for (const sx of [-1, 1]) F.add('metal', sphG(10, 7), look.metal, 'head', C.x + sx * 0.108, C.y - 0.036, C.z + 0.012, 0, 0, sx * 0.1, 0.020, 0.072, 0.050);
+        // low steel crest along the top
+        F.add('metal', sphG(12, 6), look.metal, 'head', C.x, C.y + 0.196, C.z - 0.012, 0, 0, 0, 0.020, 0.034, 0.105);
+        F.add('metal', sphG(9, 6), look.cloth, 'head', C.x, C.y + 0.205, C.z - 0.014, 0, 0, 0, 0.026, 0.030, 0.088);
+        break;
+      }
       case 'circlet': {
         F.add('metal', torG(0.09, 0.01, 18, 6), look.trim, 'head', C.x, C.y + 0.098, C.z + 0.0, Math.PI / 2 - 0.12, 0, 0, 1, 1, 0.98);
         F.add('metal', sphG(9, 7), look.metal, 'head', C.x, C.y + 0.108, C.z + 0.088, 0, 0, Math.PI / 4, 0.019, 0.024, 0.012);
@@ -631,10 +967,11 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
         break;
       }
       case 'hood': {
-        // Raised hood: back and sides only, the face stays open in front.
-        F.add('cloth', sphG(10, 7), look.cloth, 'head', C.x, C.y + 0.016, C.z - 0.062, 0.06, 0, 0, 0.128, 0.152, 0.128);
-        F.add('cloth', torG(0.114, 0.017, 20, 6), look.cloth2, 'head', C.x, C.y + 0.004, C.z + 0.05, 0.1, 0, 0, 0.95, 1.0, 1);
-        F.add('cloth', loftG([[1.4, 0.12, 0.1, -0.03], [1.47, 0.14, 0.11, -0.035]], 14), look.cloth, 'chest', 0, 0, 0);
+        // Raised hood: a front-open shell wrapping the crown, back and sides, with a soft rolled rim around the face.
+        const shell = new THREE.SphereGeometry(1, low ? 8 : 14, low ? 6 : 9, Math.PI / 2 + 1.14, Math.PI * 2 - 2.28, 0, Math.PI * 0.94);
+        F.add('cloth', shell, look.cloth, 'head', C.x, C.y + 0.018, C.z - 0.020, 0.04, 0, 0, 0.127, 0.157, 0.143);
+        F.add('cloth', torG(0.102, 0.0085, 20, 4), look.cloth2, 'head', C.x, C.y + 0.006, C.z + 0.046, 0.08, 0, 0, 1.00, 1.10, 1);
+        F.add('cloth', loftG([[1.4, 0.12, 0.1, -0.03], [1.47, 0.14, 0.11, -0.035]], bodySides), look.cloth, 'chest', 0, 0, 0);
         break;
       }
       case 'cowl': {
@@ -706,7 +1043,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
         const wood = 0xa88a5a;
         addProp('cloth', cylG(0.024, 0.03, 1.78, 10), wood, gx + 0.02, 0.9, gz + 0.01);
         addProp('metal', torG(0.036, 0.012, 12, 5), look.trim, gx + 0.02, 1.62, gz + 0.01, Math.PI / 2, 0, 0);
-        addProp('metal', cylG(0.03, 0.036, 0.07, 10), look.trim, gx + 0.02, 0.06, gz + 0.01);
+        addProp('metal', cylG(0.03, 0.036, 0.07, bodySides), look.trim, gx + 0.02, 0.06, gz + 0.01);
         addProp('metal', torG(0.07, 0.014, 16, 6), look.trim, gx + 0.02, 1.79, gz + 0.01);
         addProp('cloth', sphG(10, 7), 0x7dffb0, gx + 0.02, 1.79, gz + 0.01, 0, 0, 0, 0.055, 0.065, 0.055);
         break;
@@ -717,7 +1054,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
         addProp('metal', torG(0.034, 0.014, 12, 5), look.trim, gx + 0.02, 1.62, gz + 0.01, Math.PI / 2, 0, 0);
         addProp('metal', torG(0.085, 0.016, 18, 6), look.trim, gx + 0.02, 1.9, gz + 0.01, Math.PI / 2, 0, 0);
         addProp('cloth', new THREE.OctahedronGeometry(1, 0), 0xd8b8ff, gx + 0.02, 1.9, gz + 0.01, 0, 0, 0, 0.06, 0.085, 0.06);
-        addProp('metal', cylG(0.03, 0.04, 0.08, 10), look.trim, gx + 0.02, 0.06, gz + 0.01);
+        addProp('metal', cylG(0.03, 0.04, 0.08, bodySides), look.trim, gx + 0.02, 0.06, gz + 0.01);
         break;
       }
       case 'hammer': {
@@ -765,7 +1102,7 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
   }
 
   // ============================================================ MERGE PER MATERIAL
-  const out: FigGeos = { tris: 0, headTop: 0 };
+  const out: FigGeos = { tris: 0, headTop: 0, headParts: { total: 0, face: 0, sclera: 0, iris: 0, pupil: 0, highlight: 0, lids: 0, ears: 0, eyes: 2, pupils: 2, earCount: 2, nose: true, noseTipZ, cheekZ } };
   const mats = getNpcMats();
   void mats;
   for (const bin of ['cloth', 'metal', 'skin', 'hair'] as const) {
@@ -786,7 +1123,12 @@ function buildGeos(look: NpcLook, detail: NpcDetail): FigGeos {
     // Feet-to-top-of-head height of this figure in model space (soles at y = 0).
     out.headTop = fg.boundingBox ? fg.boundingBox.max.y : 0;
     out.face = fg;
-    out.tris += (fg.attributes.position.count / 3) | 0;
+    const fgTris = (fg.attributes.position.count / 3) | 0;
+    out.tris += fgTris;
+    out.headParts.face = fgTris;
+    out.headParts.sclera = eyeParts.tris.sclera; out.headParts.iris = eyeParts.tris.iris; out.headParts.pupil = eyeParts.tris.pupil;
+    out.headParts.highlight = eyeParts.tris.highlight; out.headParts.lids = eyeParts.tris.lids; out.headParts.ears = earTris;
+    out.headParts.total = fgTris + earTris + eyeParts.tris.lids;
   }
   geoCache.set(key, out);
   return out;
@@ -808,6 +1150,8 @@ export class NpcRig {
   readonly scale: number;
   /** Feet-to-top-of-head height of this figure in metres (scale applied, before the group seating offset). */
   readonly headHeight: number;
+  /** Measured head geometry counts (skull, eyes, pupils, lids, ears) and nose/cheek depths for the tests. */
+  headParts: NpcHeadParts;
   private baseRot: Record<string, [number, number, number]> = {};
   private basePos: Record<string, [number, number, number]> = {};
   private phase: number;
@@ -858,13 +1202,14 @@ export class NpcRig {
     mk(geos.metal, mats.metal, 'npc_metal');
     mk(geos.skin, mats.skin, 'npc_skin');
     mk(geos.hair, mats.hair, 'npc_hair');
-    mk(geos.face, faceMatFor(this.look.skin), 'npc_face');
+    mk(geos.face, faceMatFor(this.look), 'npc_face');
 
     // Apply the role's base pose (arms holding props, relaxed hang).
     for (const n of BONE_NAMES) { const r = this.baseRot[n]; bones[n].rotation.set(r[0], r[1], r[2]); }
     this.phase = (hashStr(name) % 1000) / 1000 * Math.PI * 2;
     // Figure scale: one uniform scale so the top of the head sits at the hero's head height. Body build,
     // proportions, outfit, face, hair and props come from the look and are not changed.
+    this.headParts = geos.headParts;
     const ownHeadTop = geos.headTop > 0.5 ? geos.headTop : 1.8;
     this.scale = heroFeetToHeadHeight() / ownHeadTop;
     this.headHeight = ownHeadTop * this.scale;

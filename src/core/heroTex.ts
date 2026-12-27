@@ -32,6 +32,15 @@ export const FACE = {
   eyeX: 0.058, eyeY: 0.043, eyeZ: 0.124, eyeR: 0.027,
   lipHalf: 0.045, lipLine: -0.1075
 };
+/** Eye swatches painted in the unused lower-left corner of the face atlas (UV centres). NPC eye meshes map here. */
+export const NPC_EYE_UV = {
+  sclera: [0.018, 0.018], irisBrown: [0.048, 0.018], irisBlue: [0.078, 0.018],
+  irisGreen: [0.018, 0.048], pupil: [0.048, 0.048], highlight: [0.078, 0.048]
+} as const;
+/** Radius of each eye swatch in UV units. */
+export const NPC_EYE_SWATCH_R = 0.013;
+/** All eye swatch centres, for texture loops. */
+export const NPC_EYE_SWATCHES: readonly (readonly [number, number])[] = Object.values(NPC_EYE_UV);
 
 let pbr: HeroMaps | null = null;
 let proc: ProcTextures | null = null;
@@ -365,6 +374,36 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     }
     g.restore();
   }
+  // NPC eye swatches in the unused lower-left corner of the atlas (the planar head UVs never sample this corner).
+  {
+    const SU = (u: number): number => u * S;
+    const SV = (v: number): number => (1 - v) * S;
+    const R = NPC_EYE_SWATCH_R;
+    const disc = (uv: readonly [number, number], r: number, stops: [number, string][]): void => {
+      const cx = SU(uv[0]), cy = SV(uv[1]);
+      const gr = g.createRadialGradient(cx, cy, 0, cx, cy, r * S);
+      for (const [t, col] of stops) gr.addColorStop(t, col);
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r * S, 0, Math.PI * 2); g.fill();
+    };
+    disc(NPC_EYE_UV.sclera, R, [[0, '#fffbf6'], [0.7, '#f2eae2'], [0.92, '#e2d4ca'], [1, '#c8b4a8']]);
+    const iris = (uv: readonly [number, number], outer: string, mid: string, inner: string): void => {
+      disc(uv, R, [[0, inner], [0.36, mid], [0.8, mid], [0.94, outer], [1, outer]]);
+      const cx = SU(uv[0]), cy = SV(uv[1]);
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2 + hashf(i, 3, 71) * 0.22;
+        g.strokeStyle = i % 2 ? 'rgba(255,238,214,0.18)' : 'rgba(18,10,6,0.24)';
+        g.lineWidth = Math.max(0.8, S * 0.00065);
+        g.beginPath();
+        g.moveTo(cx + Math.cos(a) * R * S * 0.42, cy + Math.sin(a) * R * S * 0.42);
+        g.lineTo(cx + Math.cos(a) * R * S * 0.93, cy + Math.sin(a) * R * S * 0.93); g.stroke();
+      }
+    };
+    iris(NPC_EYE_UV.irisBrown, '#22140c', '#6a4326', '#8c5e38');
+    iris(NPC_EYE_UV.irisBlue, '#1a2630', '#4a6c80', '#7096aa');
+    iris(NPC_EYE_UV.irisGreen, '#1e2414', '#5a6a34', '#7e8c4a');
+    disc(NPC_EYE_UV.pupil, R, [[0, '#050407'], [0.78, '#07060a'], [1, '#0c0a0e']]);
+    disc(NPC_EYE_UV.highlight, R, [[0, '#ffffff'], [0.7, '#ffffff'], [1, '#f4f0ea']]);
+  }
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8; map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
 
   // Roughness map: lips glossy, T-zone oily, cheeks and jaw matte, creases and stubble rougher, fine uneven scale noise.
@@ -381,6 +420,7 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     const lp = lipCurves(x); const inLip = clamp01((y - lp.bot) / 0.003) * clamp01((lp.top - y) / 0.003) * clamp01((FACE.lipHalf - Math.abs(x)) / 0.004);
     v -= 0.24 * inLip;
     v += 0.08 * g1(y, -0.115, 0.06) * (1 - inLip); // stubble is matte
+    { const uu = (px + 0.5) / R, vv = 1 - (py + 0.5) / R; for (const c of NPC_EYE_SWATCHES) if (Math.hypot(uu - c[0], vv - c[1]) < NPC_EYE_SWATCH_R + 0.002) { v = 0.22; break; } }
     const q = Math.max(0, Math.min(255, Math.round(Math.max(0.05, Math.min(1, v)) * 255))); const i = (py * R + px) * 4;
     rimg.data[i] = rimg.data[i + 1] = rimg.data[i + 2] = q; rimg.data[i + 3] = 255;
   }
@@ -413,6 +453,7 @@ function makeFace(): { map: THREE.Texture; normal: THREE.Texture; rough: THREE.T
     const stubbleB = (vnoise(x * 300, y * 300, 23) - 0.5) * 0.6 * clamp01((-0.05 - y) / 0.03) * (1 - inLip);
     hgt[py * N + px] = pores * (1 - 0.6 * inLip) * 0.26 + lipLines * 0.20 * inLip + browFurrow * 0.6 + crow * 0.6 + foreLines * 0.5
       + lid + naso + alar + phil + dim + stubbleB * 0.55;
+    { const uu = (px + 0.5) / N, vv = 1 - (py + 0.5) / N; for (const c of NPC_EYE_SWATCHES) if (Math.hypot(uu - c[0], vv - c[1]) < NPC_EYE_SWATCH_R + 0.0015) { hgt[py * N + px] = 0; break; } }
   }
   const normal = new THREE.CanvasTexture(normalCanvas(hgt, N, N, 1.7));
   normal.colorSpace = THREE.NoColorSpace; normal.wrapS = normal.wrapT = THREE.ClampToEdgeWrapping; normal.anisotropy = 4;

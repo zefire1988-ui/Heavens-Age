@@ -31,7 +31,7 @@ import { makeTownConifer } from '../src/world/world';
 import { CONTINENTS } from '../shared/constants';
 import { makeHelpers } from '../src/world/buildings';
 import { NPC_MODEL_FEET_Y } from '../src/world/floorField';
-import { NpcRig, addNpcFigure, npcLookFor, npcLookKey, npcGenderFor, BONE_NAMES, NPC_FEET_OFFSET, heroFeetToHeadHeight } from '../src/entities/npcRig';
+import { NpcRig, addNpcFigure, npcLookFor, npcLookKey, npcGenderFor, BONE_NAMES, NPC_FEET_OFFSET, NPC_HEAD_TRI_CAP, heroFeetToHeadHeight } from '../src/entities/npcRig';
 
 const ROLES = ['job', 'healer', 'forge', 'bank', 'shop', 'equipment', 'stones', 'mailbox', 'quest', 'guild', 'arena', 'daily', 'holiday'] as const;
 const NAMES = ['Jarl Hallvard', 'Mender Astrild', 'Smith Brokk', 'Keeper Yrsa', 'Trader Orin', 'Armorer Halstein', 'Runemaster Edda', 'Courier Vifil', 'Saga Keeper Inga', 'Steward Eir', 'Herald Tyr', 'Herald Dagmar', 'Festival Keeper Sol'];
@@ -163,6 +163,61 @@ test('each service role looks different, women look like women and men like men'
   // The two quest NPCs (woman quest giver, man chronicler) read differently.
   assert.notEqual(npcLookKey(npcLookFor('quest', 'Saga Keeper Inga')), npcLookKey(npcLookFor('quest', 'Lore Keeper Ottar')));
   assert.ok(npcLookFor('quest', 'Lore Keeper Ottar').build > npcLookFor('quest', 'Saga Keeper Inga').build, 'men are broader than women');
+});
+
+test('every NPC head has two eyes with a pupil, a sculpted nose and two ears, under the head triangle cap', () => {
+  for (let i = 0; i < ROLES.length; i++) {
+    for (const detail of ['high', 'low'] as const) {
+      const rig = new NpcRig(ROLES[i], NAMES[i], detail);
+      const hp = rig.headParts;
+      const tag = `${ROLES[i]}/${detail}`;
+      assert.equal(hp.eyes, 2, `${tag}: eye count`);
+      assert.equal(hp.pupils, 2, `${tag}: pupil count`);
+      assert.equal(hp.earCount, 2, `${tag}: ear count`);
+      assert.ok(hp.nose, `${tag}: head needs a sculpted nose`);
+      // Real geometry behind the counts: sclera, iris, pupil and catchlight triangles, ear and lid parts.
+      assert.ok(hp.sclera > 0 && hp.iris > 0 && hp.pupil > 0 && hp.highlight > 0, `${tag}: eye parts have no geometry (${JSON.stringify(hp)})`);
+      assert.ok(hp.pupil >= 8, `${tag}: pupil geometry too coarse (${hp.pupil})`);
+      assert.ok(hp.ears > 0 && hp.lids > 0, `${tag}: ears and eyelids need geometry`);
+      // The sculpted nose sticks out well past the cheekbones.
+      assert.ok(hp.noseTipZ > hp.cheekZ + 0.02, `${tag}: nose ${hp.noseTipZ.toFixed(3)} vs cheek ${hp.cheekZ.toFixed(3)}`);
+      // Hard cap on triangles per head.
+      assert.ok(hp.total <= NPC_HEAD_TRI_CAP, `${tag}: head ${hp.total} triangles over cap ${NPC_HEAD_TRI_CAP}`);
+      // The face mesh carries the skull and eyes, the skin mesh carries ears and lids.
+      const face = rig.meshes.find((m) => m.name === 'npc_face');
+      const skin = rig.meshes.find((m) => m.name === 'npc_skin');
+      assert.ok(face && skin, `${tag}: face and skin meshes missing`);
+      const fc = face!.geometry.index ? face!.geometry.index.count : face!.geometry.attributes.position.count;
+      assert.equal(fc / 3, hp.face, `${tag}: face mesh triangles do not match head report`);
+      const bb = face!.geometry.boundingBox;
+      assert.ok(bb && bb.max.y > 1.75 && bb.max.y < 1.9, `${tag}: skull top ${bb?.max.y}`);
+    }
+  }
+});
+
+test('every NPC stays within 1 cm of hero height with feet on the floor, and Vardfjell stays under the triangle and mesh caps', () => {
+  const heroH = heroFeetToHeadHeight();
+  for (let i = 0; i < ROLES.length; i++) {
+    for (const detail of ['high', 'low'] as const) {
+      const rig = new NpcRig(ROLES[i], NAMES[i], detail);
+      let bottom = 1e9;
+      for (const m of rig.meshes) { m.geometry.computeBoundingBox(); bottom = Math.min(bottom, m.geometry.boundingBox!.min.y); }
+      assert.ok(Math.abs(rig.headHeight - heroH) <= 0.01, `${ROLES[i]}/${detail}: height ${rig.headHeight.toFixed(3)} vs hero ${heroH.toFixed(3)}`);
+      assert.ok(Math.abs(bottom * rig.scale) <= 0.02, `${ROLES[i]}/${detail}: lowest point ${(bottom * rig.scale).toFixed(3)} is not on the feet plane`);
+    }
+  }
+  // Vardfjell (continent 7) built at high NPC detail: triangle, mesh and sprite caps.
+  const { g, ctx } = buildCitadelAt(7);
+  assert.ok(ctx.npcs.length >= 13);
+  let tris = 0, meshes = 0, sprites = 0;
+  g.traverse((o: any) => {
+    if (o.isSprite) sprites++;
+    if (o.isMesh) { meshes++; const geo = o.geometry; tris += (geo.index ? geo.index.count : geo.attributes.position.count) / 3; }
+  });
+  assert.ok(tris < 95000, `Vardfjell ${Math.round(tris)} triangles over the 95,000 cap`);
+  assert.ok(tris <= 90770 * 1.08, `Vardfjell ${Math.round(tris)} triangles rose more than 8% over live 90,770`);
+  assert.ok(meshes <= 130, `Vardfjell ${meshes} meshes over the 130 cap`);
+  assert.ok(sprites <= 34, `Vardfjell ${sprites} glow sprites over the 34 cap`);
 });
 
 test('low tier uses the same small draw count with much lighter geometry', () => {
