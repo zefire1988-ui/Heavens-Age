@@ -727,8 +727,12 @@ export function pishtaq(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: n
     H.box(g, band, 1.0, 1.1, 0.3, sx * (w / 2 - pw * 0.5), spring + rise * 0.3, D / 2 + 0.12);
     H.box(g, band, 1.0, 1.1, 0.3, sx * (w / 2 - pw * 0.5), spring + rise * 0.62, D / 2 + 0.12);
   }
-  // stepped infill for the pointed arch above the springing, between the piers
+  // Spandrel walls between the opening edge and the piers, from the foundation top up to the arch springing:
+  // the arch sides stand solidly on the plinth on both faces (no open bay beside the passage).
   const N = 8, inner = w / 2 - pw;
+  const sw = inner - OW;
+  if (sw > 0.05) for (const sx of [-1, 1]) H.box(g, M.wall, sw + 0.02, spring - 1.5 + 0.05, D, sx * (OW + sw / 2), 1.5 + (spring - 1.5 + 0.05) / 2, 0);
+  // stepped infill for the pointed arch above the springing, between the piers
   for (let k = 0; k < N; k++) {
     const t = (k + 0.5) / N, yc = spring + t * rise, wOpen = OW * Math.pow(1 - t, 0.7), fw = Math.max(0, inner - wOpen);
     if (fw > 0.04) for (const sx of [-1, 1]) H.box(g, M.wall, fw + 0.02, rise / N + 0.03, D, sx * (wOpen + fw / 2), yc, 0);

@@ -511,8 +511,10 @@ export function buildSideGates(H: MonHelpers, M: KitMats, g: THREE.Group, t: Tow
     // Two massive piers with the open arch passage between them (no stone across |x| < OW).
     for (const sx of [-1, 1]) {
       const pw = 2.7;
-      H.box(gate, stone, pw + 0.6, 1.2, D + 1.0, sx * (OW + (pw + 0.6) / 2), -0.6, 0);
-      H.box(gate, wall, pw, bh - 2.8, D, sx * (OW + pw / 2), 2.2 + (bh - 2.8) / 2, 0);
+      // Stone plinth course under the pier, from below ground up to 0.8 m (same build as the south gatehouse),
+      // with the pier body from there up to the top cap: the side wall stands solidly on the floor on both faces.
+      H.box(gate, stone, pw + 0.6, 2.2, D + 1.0, sx * (OW + (pw + 0.6) / 2), -0.3, 0);
+      H.box(gate, wall, pw, bh - 0.5, D, sx * (OW + pw / 2), 0.8 + (bh - 0.5) / 2, 0);
       H.box(gate, stone, pw + 0.3, 0.45, D + 0.4, sx * (OW + pw / 2), bh + 0.1, 0, 0, 0, 0, false);
       const tx = sx * 11.2;
       H.box(gate, wall, 4.2, 18.6, 4.2, tx, 9.0, 0.4);
