@@ -43,8 +43,8 @@ export interface FloorMoveResult {
 /** A precomputed walkable height grid. `height` is the drawn top surface (or the terrain base when none is drawn),
  *  `standable` is 1 for a walkable surface and 0 for a steep face that acts as a wall. */
 export class FloorField {
-  readonly minX: number; readonly minZ: number; readonly maxX: number; readonly maxZ: number;
-  readonly cell: number; readonly cols: number; readonly rows: number;
+  minX: number; minZ: number; maxX: number; maxZ: number;
+  cell: number; cols: number; rows: number;
   readonly height: Float32Array;
   readonly standable: Uint8Array;
   /** Instrumentation: one `sample()` call reads one grid cell and never touches a mesh again. */

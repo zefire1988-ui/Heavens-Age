@@ -18,8 +18,11 @@ import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, audit
 import { joinTitleName } from '../../shared/npcPrompt';
 import { addNpcFigure, NpcRig } from '../entities/npcRig';
 import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
+import { buildCitadelField } from './citadelField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
 import { safeZoneRadius } from '../core/spawnRules';
+import { applyGateOpenings, fieldHalfForTown } from './townGates';
+import { buildTownWilds } from './wildsBuild';
 
 /**
  * Soft pale-gold ground ribbon on the terrain at a town's safe-zone edge (built-up edge + 75 ft). One mesh per town,
@@ -1526,6 +1529,7 @@ export class World {
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
         buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high', conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
         g.add(buildSafeZoneRing(t));
+        g.add(buildTownWilds(t));
       } else this.buildTown(t, c);
     }
     this.buildWindowShafts(c);
@@ -1537,7 +1541,13 @@ export class World {
     for (let i = 0; i < this.townGroup.children.length && i < this.townInfos.length; i++) {
       const root = this.townGroup.children[i];
       const info = this.townInfos[i];
-      this.floorFields.push(buildFloorField(root, info.x, info.z, info.capital ? 62 : 48, info.y));
+      // Capitals use the analytic 500 m field (one flat plane + closed-form steps/terraces/rooms); small towns
+      // keep the sampled field. No 500 x 500 m 0.5 m grid is ever built.
+      const field: FloorField = info.capital
+        ? buildCitadelField({ x: info.x, z: info.z, y: info.y })
+        : buildFloorField(root, info.x, info.z, fieldHalfForTown(false), info.y);
+      applyGateOpenings(field, info.x, info.z, info.capital);
+      this.floorFields.push(field);
     }
     // Service NPCs are decor (excluded from the floor field), so seat their feet on the drawn floor now that the
     // field exists: no gap above plinths, steps or the citadel plaza.
@@ -1730,6 +1740,7 @@ export class World {
       for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 0.95, glowHex);
     }
     g.add(buildSafeZoneRing(t));
+    g.add(buildTownWilds(t));
   }
 
   // ---------------- Dungeon portals ----------------

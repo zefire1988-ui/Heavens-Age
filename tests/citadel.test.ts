@@ -87,7 +87,7 @@ test('every citadel is still a working city: NPCs, daily quest, holiday handler,
     assert.ok(ctx.npcs.filter((n: any) => n.type === 'quest').length >= 2, `continent ${id}: quest giver missing`);
     for (const n of ctx.npcs) {
       const dx = n.x, dz = n.z;
-      assert.ok(Math.hypot(dx, dz) < 49, `continent ${id}: NPC ${n.id} is outside the walls (r=${Math.hypot(dx, dz).toFixed(1)})`);
+      assert.ok(Math.abs(dx) < 244.4 && Math.abs(dz) < 244.4, `continent ${id}: NPC ${n.id} is outside the 500 m walls (${dx.toFixed(1)}, ${dz.toFixed(1)})`);
       // the citadel root is placed on the floor (t.y + CITADEL_FLOOR_Y 0.6); NPC groups stand 0.9 above that floor
       assert.ok(Math.abs(n.y - 0.9) < 0.01 && Math.abs(n.group.position.y - 0.9) < 0.01, `continent ${id}: NPC ${n.id} is not on the citadel floor`);
     }

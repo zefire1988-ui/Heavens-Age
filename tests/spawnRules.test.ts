@@ -7,16 +7,20 @@ import { readFileSync } from 'node:fs';
 import { newSave } from '../src/systems/save';
 import { TOWN_PLACES, continentCenter } from '../shared/constants';
 import { continentAt, TOWN_FLATS } from '../shared/world-data';
-import { TOWN_CLEAR_RADIUS, inTownSpawnExclusion, spawnPointAllowed } from '../src/core/spawnRules';
+import { TOWN_CLEAR_RADIUS, townEdgeRadius, townClearRadius, inTownSpawnExclusion, spawnPointAllowed } from '../src/core/spawnRules';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
 
-test('the town clear area is 150 m around every town centre, capitals and small towns alike', () => {
+test('the town clear area is 150 m from every town built-up edge (400 m from a capital centre, 198 m from a small town)', () => {
   assert.equal(TOWN_CLEAR_RADIUS, 150);
   assert.ok(TOWN_FLATS.some((t) => t.capital) && TOWN_FLATS.some((t) => !t.capital), 'both town kinds exist');
   for (const t of TOWN_FLATS) {
-    assert.equal(inTownSpawnExclusion(t.x + 149.9, t.z, TOWN_FLATS), true, `${t.id}: 149.9 m is still clear area`);
-    assert.equal(inTownSpawnExclusion(t.x + 150.1, t.z, TOWN_FLATS), false, `${t.id}: 150.1 m is open ground`);
+    const clear = townClearRadius(t);
+    assert.equal(clear, townEdgeRadius(t) + 150, `${t.id}: clear radius is edge + 150 m`);
+    assert.equal(clear, t.capital ? 400 : 198, `${t.id}: clear radius value`);
+    assert.equal(inTownSpawnExclusion(t.x + clear - 0.1, t.z, TOWN_FLATS), true, `${t.id}: just inside the clear area`);
+    assert.equal(inTownSpawnExclusion(t.x + clear + 0.1, t.z, TOWN_FLATS), false, `${t.id}: just outside the clear area`);
     assert.equal(spawnPointAllowed(t.x, t.z, TOWN_FLATS), false, `${t.id}: town centre never spawns`);
-    assert.equal(spawnPointAllowed(t.x + 150.1, t.z, TOWN_FLATS), true, `${t.id}: open ground outside 150 m`);
+    assert.equal(spawnPointAllowed(t.x + clear + 0.1, t.z, TOWN_FLATS), true, `${t.id}: open ground outside the clear area`);
   }
 });
 
@@ -25,7 +29,7 @@ test('the initial spawn ring around a new hero at Hearthvale has no allowed poin
   const c0 = continentCenter(0);
   const cx = c0.x + TOWN_PLACES[0].ox, cz = c0.z + TOWN_PLACES[0].oz;
   assert.equal(spawn.x, cx);
-  assert.equal(spawn.z, cz + 34);
+  assert.equal(spawn.z, cz + CITADEL_SPEC.spawnLocalZ);
   let allowed = 0, counted = 0;
   for (let r = 16; r <= 36; r += 4) {
     for (let k = 0; k < 36; k++) {

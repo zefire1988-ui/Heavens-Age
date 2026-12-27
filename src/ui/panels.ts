@@ -20,6 +20,8 @@ import { skillsFor, BASIC_ATTACKS } from '../../shared/jobs';
 import { nextJobChangeInfo, canRestatNow, spentAttrPoints } from '../systems/progression';
 import { findInstance, countItem, countCarried } from '../systems/inventory';
 import { api } from '../net/account';
+import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
+import { safeZoneRadius } from '../core/spawnRules';
 import type { QuestDef } from '../../shared/types';
 
 // ------------------------------------------------------------------ Forge 3D preview (rendered with the main WebGL renderer into a render target)
@@ -598,7 +600,7 @@ export class Panels {
     const body = `<div class="tabs" style="padding:0 0 10px">${tabs}</div>
       <div class="map-wrap">
         <div><canvas id="bigmap" width="640" height="800"></canvas>
-          <div class="small muted" style="margin-top:8px">🟨 Town · 🟪 Dungeon portal · 🔷 Landmark · 🔴 World boss · ⬜ You. Continent ${cont.name}: ${cont.blurb}</div></div>
+          <div class="small muted" style="margin-top:8px">🟨 Town · 🟪 Dungeon portal · 🔷 Landmark · 🔴 World boss · 🟢 Hunting ground · 🟡 Safe zone (75 ft) and roads · ⬜ You. Continent ${cont.name}: ${cont.blurb}</div></div>
         <div>
           <div class="card"><h3>${escapeHtml(cont.name)} <span class="pill-note" style="float:right">Lv ${cont.levels[0]}–${cont.levels[1]}</span></h3>
             <div class="small muted" style="line-height:1.5">${escapeHtml(cont.biome)} · Levels ${cont.levels[0]}–${cont.levels[1]}<br>Dungeons cleared: ${cleared}/${dungeons.length} · World bosses: ${bosses.length}</div></div>
@@ -628,6 +630,31 @@ export class Panels {
     ctx.font = '700 26px Cinzel, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,240,210,0.9)'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 8; ctx.fillText(c.name.toUpperCase(), W / 2, 44); ctx.shadowBlur = 0;
     ctx.font = '500 13px Inter, sans-serif'; ctx.fillStyle = 'rgba(230,240,255,0.8)'; ctx.fillText(`${c.biome} · Levels ${c.levels[0]}–${c.levels[1]}`, W / 2, 66);
     const txt = (x: number, y: number, s: string, color: string, size = 12): void => { ctx.font = `600 ${size}px Inter, sans-serif`; ctx.textAlign = 'center'; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4; ctx.fillStyle = color; ctx.fillText(s, x, y + 4); ctx.shadowBlur = 0; };
+    // Wilderness layer: safe-zone rings and roads first (under the town and landmark icons), then hunting grounds.
+    const mapTowns = g.content.towns.filter((t) => t.continent === this.mapCont);
+    const mapScale = W / 4000;
+    for (const t of mapTowns) {
+      const tx = u(t.x), ty = v(t.z);
+      ctx.strokeStyle = 'rgba(255,230,176,0.55)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(tx, ty, safeZoneRadius(t) * mapScale, 0, Math.PI * 2); ctx.stroke();
+      if (t.capital) {
+        // 500 m square citadel wall (outer face at +/- 250 m).
+        const halfPx = 250 * mapScale;
+        ctx.strokeStyle = 'rgba(255,236,190,0.85)'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(tx - halfPx, ty - halfPx, halfPx * 2, halfPx * 2);
+      }
+      for (const plan of roadPlans(t.id, !!t.capital)) {
+        ctx.strokeStyle = 'rgba(214,176,118,0.85)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(u(t.x + plan.dx * plan.startR), v(t.z + plan.dz * plan.startR));
+        ctx.lineTo(u(t.x + plan.dx * plan.endR), v(t.z + plan.dz * plan.endR)); ctx.stroke();
+      }
+    }
+    for (const hg of huntingGroundsForContinent(this.mapCont)) {
+      const x = u(hg.x), y = v(hg.z);
+      ctx.fillStyle = '#9cff8a'; ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(10,30,12,0.8)'; ctx.lineWidth = 1.5; ctx.stroke();
+      txt(x, y - 10, hg.name, '#c8ffb0', 11);
+    }
     for (const l of g.content.landmarks) if (l.continent === this.mapCont) { const x = u(l.x), y = v(l.z); ctx.fillStyle = '#7fe8ff'; ctx.beginPath(); ctx.moveTo(x, y - 7); ctx.lineTo(x + 7, y); ctx.lineTo(x, y + 7); ctx.lineTo(x - 7, y); ctx.closePath(); ctx.fill(); txt(x, y - 10, l.name, '#bff0ff', 11); }
     for (const p of g.content.dungeonsByContinent[this.mapCont]) { const x = u(p.pos.x), y = v(p.pos.z); const done = g.save.clearedDungeons.includes(p.id); ctx.fillStyle = done ? '#6adf9a' : '#c77aff'; ctx.beginPath(); ctx.moveTo(x, y - 6); ctx.lineTo(x + 6, y); ctx.lineTo(x, y + 6); ctx.lineTo(x - 6, y); ctx.closePath(); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5; ctx.stroke(); }
     for (const b of g.content.worldBossesByContinent[this.mapCont]) { const x = u(b.spawn.x), y = v(b.spawn.z); ctx.fillStyle = '#ff5a4a'; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill(); ctx.strokeStyle = '#ffe6a8'; ctx.lineWidth = 2; ctx.stroke(); txt(x, y - 11, b.name, '#ffc8b8', 11); }

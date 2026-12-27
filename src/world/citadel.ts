@@ -16,9 +16,11 @@ import { markPlain, useSurface } from '../core/worldTex';
 import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
-import { CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight } from '../../shared/world-data';
+import { CITADEL_FLOOR_Y, worldHeight } from '../../shared/world-data';
+import { CITADEL_SPEC, CITADEL_APRON_END } from '../../shared/citadelSpec';
+import { applyCamFade } from './camFade';
 import {
-  mergeCitadel, curtainRing, towerRound, towerSquare, gateBlock, keepTower, chapel, timberHouse, kasbahHouse,
+  mergeCitadel, towerRound, towerSquare, gateBlock, keepTower, chapel, timberHouse, kasbahHouse,
   marketStall, townWell, waystone, dome, windTower, minaret, pishtaq, crystalCluster, floatRing,
   gableRoof, merlonRun, chainSpan, type KitMats, type RoofKind
 } from './citadelKit';
@@ -62,13 +64,26 @@ function terrainSlab(parent: THREE.Object3D, mat: THREE.Material, t: TownDef, z0
 }
 
 /** Straight curtain/ wing wall along a line: battered base, body, string course and merlons. */
-function wallRun(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x0: number, z0: number, x1: number, z1: number, h: number, t: number, o: { baseH?: number; merlonH?: number; mat?: THREE.Material; y?: number } = {}): void {
+function wallRun(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x0: number, z0: number, x1: number, z1: number, h: number, t: number, o: { baseH?: number; merlonH?: number; mat?: THREE.Material; y?: number; merlonW?: number; merlonGap?: number } = {}): void {
   const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz), ang = Math.atan2(-dz, dx), mx = (x0 + x1) / 2, mz = (z0 + z1) / 2;
   const baseH = o.baseH ?? 1.3, mat = o.mat ?? M.stone, y = o.y ?? 0;
   H.box(parent, mat, len + 0.6, baseH + 1.2, t + 1.1, mx, y + (baseH - 1.2) / 2, mz, ang);
   H.box(parent, mat, len + 0.4, h - baseH, t, mx, y + baseH + (h - baseH) / 2, mz, ang);
   H.box(parent, mat, len + 0.5, 0.36, t + 0.36, mx, y + h - 0.1, mz, ang);
-  merlonRun(H, mat, parent, x0, z0, x1, z1, y + h, { h: o.merlonH ?? 0.9, w: 0.95, gap: 0.8, t: 0.5, base: 0.36 });
+  merlonRun(H, mat, parent, x0, z0, x1, z1, y + h, { h: o.merlonH ?? 0.9, w: o.merlonW ?? 0.95, gap: o.merlonGap ?? 0.8, t: 0.5, base: 0.36 });
+}
+
+/** Square 500 m curtain wall at +/- wallCenter with four gate gaps and large, cheap crenellations. */
+function squareCurtain(H: MonHelpers, M: KitMats, g: THREE.Group, o: { h: number; t: number; mat: THREE.Material; stone: THREE.Material; gap: number; corner: number; merlonW: number; merlonGap: number }): void {
+  const R = CITADEL_SPEC.wallCenter, edge = R - o.corner;
+  for (const s of [-1, 1]) {
+    // North and south walls (along X).
+    wallRun(H, M, g, s * o.gap, s * R, s * edge, s * R, o.h, o.t, { mat: o.mat, baseH: 1.6, merlonH: 1.05, merlonW: o.merlonW, merlonGap: o.merlonGap });
+    wallRun(H, M, g, s * o.gap, -s * R, s * edge, -s * R, o.h, o.t, { mat: o.mat, baseH: 1.6, merlonH: 1.05, merlonW: o.merlonW, merlonGap: o.merlonGap });
+    // East and west walls (along Z).
+    wallRun(H, M, g, s * R, s * o.gap, s * R, s * edge, o.h, o.t, { mat: o.mat, baseH: 1.6, merlonH: 1.05, merlonW: o.merlonW, merlonGap: o.merlonGap });
+    wallRun(H, M, g, -s * R, s * o.gap, -s * R, s * edge, o.h, o.t, { mat: o.mat, baseH: 1.6, merlonH: 1.05, merlonW: o.merlonW, merlonGap: o.merlonGap });
+  }
 }
 
 /** Low outer gate: two piers, a lintel with a decorative arch ring, battlements. Open under |x| < hw (local z). */
@@ -147,90 +162,92 @@ function bannerTextSprite(text: string, color: string): THREE.Sprite {
 
 /** The far-off landmark of each continent citadel (unique silhouette piece behind or above the keep). */
 function buildLandmark(H: MonHelpers, M: KitMats, g: THREE.Group, id: number, ctx: CitadelCtx, t: TownDef): void {
+  // North landmark plaza: anchor clear of the north avenue (|x| <= 12) and the north gate (z=-247).
+  const root = new THREE.Group(); root.position.set(CITADEL_SPEC.landmark.x, 0, CITADEL_SPEC.landmark.z + 63); g.add(root);
   switch (id) {
     case 0: {
       // Vardfjell: dragon-roofed stave spire behind the keep (stone base, stave tower, three stacked shingle roofs, crossed gable horns).
-      H.box(g, M.stone, 10.6, 7.4, 10.6, 0, 2.6, -63);
-      H.box(g, M.stone, 9.2, 0.7, 9.2, 0, 6.6, -63);
-      H.box(g, M.timber, 6.6, 17, 6.6, 0, 6.9 + 8.5, -63);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) H.box(g, M.timber, 0.72, 17, 0.72, sx * 3.25, 15.4, -63 + sz * 3.25);
-      for (const sz of [-1, 1]) for (const k of [-1.6, 0, 1.6]) H.box(g, M.timber, 0.4, 16, 0.34, k, 15.4, -63 + sz * 3.42, 0, 0, 0, false);
+      H.box(root, M.stone, 10.6, 7.4, 10.6, 0, 2.6, -63);
+      H.box(root, M.stone, 9.2, 0.7, 9.2, 0, 6.6, -63);
+      H.box(root, M.timber, 6.6, 17, 6.6, 0, 6.9 + 8.5, -63);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) H.box(root, M.timber, 0.72, 17, 0.72, sx * 3.25, 15.4, -63 + sz * 3.25);
+      for (const sz of [-1, 1]) for (const k of [-1.6, 0, 1.6]) H.box(root, M.timber, 0.4, 16, 0.34, k, 15.4, -63 + sz * 3.42, 0, 0, 0, false);
       for (const [r, h, y] of [[5.9, 6.6, 24.3], [4.3, 5.4, 29.1], [2.8, 6.0, 33.4]] as [number, number, number][]) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 4), M.roof); c.rotation.y = Math.PI / 4; c.position.set(0, y, -63); c.castShadow = true; c.receiveShadow = true; g.add(c);
+        const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 4), M.roof); c.rotation.y = Math.PI / 4; c.position.set(0, y, -63); c.castShadow = true; c.receiveShadow = true; root.add(c);
       }
       // crossed dragon-head gable horns with gold eyes
       for (const sx of [-1, 1]) {
-        H.box(g, M.timber, 2.8, 0.44, 0.44, sx * 4.7, 24.9, -63 + sx * 2.7, sx * 0.5, 0, sx * 0.32, false);
-        H.box(g, M.timber, 2.6, 0.42, 0.42, sx * 4.7, 27.9, -63 - sx * 2.7, -sx * 0.5, 0, sx * 0.32, false);
-        H.sphere(g, M.trim, 0.3, sx * 5.5, 25.4, -63 + sx * 3.1, 1, 0.8, 1, false);
-        H.sphere(g, M.trim, 0.28, sx * 5.5, 28.4, -63 - sx * 3.1, 1, 0.8, 1, false);
+        H.box(root, M.timber, 2.8, 0.44, 0.44, sx * 4.7, 24.9, -63 + sx * 2.7, sx * 0.5, 0, sx * 0.32, false);
+        H.box(root, M.timber, 2.6, 0.42, 0.42, sx * 4.7, 27.9, -63 - sx * 2.7, -sx * 0.5, 0, sx * 0.32, false);
+        H.sphere(root, M.trim, 0.3, sx * 5.5, 25.4, -63 + sx * 3.1, 1, 0.8, 1, false);
+        H.sphere(root, M.trim, 0.28, sx * 5.5, 28.4, -63 - sx * 3.1, 1, 0.8, 1, false);
       }
-      H.cyl(g, M.iron, 0.06, 0.12, 2.4, 0, 37.2, -63, 6, 0, 0, 0, false);
+      H.cyl(root, M.iron, 0.06, 0.12, 2.4, 0, 37.2, -63, 6, 0, 0, 0, false);
       break;
     }
     case 1: {
       // Sylvanor: the Green Crown, a tall round tower flanked by two lesser round towers with conical green-slate roofs.
-      towerRound(H, M, g, 0, -63, { r: 5.2, h: 34, baseY: 0, roof: 'cone', roofH: 11.5, machicolation: true, slits: 8, bands: 4, seg: 12 });
-      for (const sx of [-1, 1]) towerRound(H, M, g, sx * 13, -59.5, { r: 3.5, h: 26, baseY: 0, roof: 'cone', roofH: 8.5, machicolation: true, slits: 4, bands: 3, seg: 10 });
+      towerRound(H, M, root, 0, -63, { r: 5.2, h: 34, baseY: 0, roof: 'cone', roofH: 11.5, machicolation: true, slits: 8, bands: 4, seg: 12 });
+      for (const sx of [-1, 1]) towerRound(H, M, root, sx * 13, -59.5, { r: 3.5, h: 26, baseY: 0, roof: 'cone', roofH: 8.5, machicolation: true, slits: 4, bands: 3, seg: 10 });
       // green timber hoarding gallery on the main tower
-      H.cyl(g, M.timber, 6.4, 5.4, 1.5, 0, 29.5, -63, 12);
-      H.cyl(g, M.roof, 7.6, 6.4, 0.9, 0, 30.7, -63, 12);
+      H.cyl(root, M.timber, 6.4, 5.4, 1.5, 0, 29.5, -63, 12);
+      H.cyl(root, M.roof, 7.6, 6.4, 0.9, 0, 30.7, -63, 12);
       break;
     }
     case 2: {
       // Mirefen: the Beacon Light on a harbour mole outside the east gate.
-      const bx = 23, bz = 67.5, by = worldHeight(t.x + bx, t.z + bz) - t.y - 1.4;
-      towerRound(H, M, g, bx, bz, { r: 3.3, h: 25, baseY: by, roof: 'battlement', machicolation: true, slits: 5, bands: 4, seg: 10 });
-      H.cyl(g, M.timber, 4.1, 3.5, 0.55, bx, by + 24.4, bz, 10);
-      addBrazier(g, H, bx, by + 25.3, bz, 3.0, 0xffd27a);
-      H.sphere(g, M.glow, 0.55, bx, by + 30.2, bz, 1, 1.3, 1, false);
+      const bx = 208, bz = 115, by = worldHeight(t.x + 272, t.z + 82) - t.y - 1.4;
+      towerRound(H, M, root, bx, bz, { r: 3.3, h: 25, baseY: by, roof: 'battlement', machicolation: true, slits: 5, bands: 4, seg: 10 });
+      H.cyl(root, M.timber, 4.1, 3.5, 0.55, bx, by + 24.4, bz, 10);
+      addBrazier(root, H, bx, by + 25.3, bz, 3.0, 0xffd27a);
+      H.sphere(root, M.glow, 0.55, bx, by + 30.2, bz, 1, 1.3, 1, false);
       break;
     }
     case 3: {
       // Solmara: the great wind tower (badgir) on a skyline of lesser wind towers.
-      windTower(H, M, g, 0, -63, { w: 9, h: 31, roofMat: M.roof, cap: 'flat' });
-      windTower(H, M, g, 10.5, -58, { w: 5.5, h: 19, roofMat: M.roof, cap: 'flat' });
-      windTower(H, M, g, -10.5, -58, { w: 5.5, h: 16, roofMat: M.roof, cap: 'flat' });
+      windTower(H, M, root, 0, -63, { w: 9, h: 31, roofMat: M.roof, cap: 'flat' });
+      windTower(H, M, root, 10.5, -58, { w: 5.5, h: 19, roofMat: M.roof, cap: 'flat' });
+      windTower(H, M, root, -10.5, -58, { w: 5.5, h: 16, roofMat: M.roof, cap: 'flat' });
       break;
     }
     case 4: {
       // Frostspine: the Frost Crown tower, crowned with blue ice crystals.
-      const ty = towerRound(H, M, g, 0, -63, { r: 4.6, h: 32, baseY: 0, roof: 'battlement', machicolation: true, slits: 6, bands: 4, seg: 12 });
-      crystalCluster(H, M, g, 0, ty - 0.5, -63, 13, 2.7, 5, 0.5);
-      H.cyl(g, M.snow, 5.4, 5.4, 0.5, 0, ty, -63, 12);
+      const ty = towerRound(H, M, root, 0, -63, { r: 4.6, h: 32, baseY: 0, roof: 'battlement', machicolation: true, slits: 6, bands: 4, seg: 12 });
+      crystalCluster(H, M, root, 0, ty - 0.5, -63, 13, 2.7, 5, 0.5);
+      H.cyl(root, M.snow, 5.4, 5.4, 0.5, 0, ty, -63, 12);
       break;
     }
     case 5: {
       // Emberreach: the Cinder Spire, a basalt forge chimney with iron rings, glowing vents and fire bowls.
-      H.cyl(g, M.stone, 5.8, 7.2, 3.2, 0, 1.2, -63, 8);
-      H.cyl(g, M.stone, 2.0, 4.4, 36, 0, 3.0 + 18, -63, 8);
-      for (const y of [12, 21, 30]) { const rr = 4.4 - (y - 3) / 36 * 2.4; H.cyl(g, M.iron, rr + 0.35, rr + 0.35, 0.62, 0, y, -63, 8); }
-      for (const y of [14, 17, 24, 27]) { const a = y * 1.3, rr = 4.4 - (y - 3) / 36 * 2.4 + 0.12; H.box(g, M.fire, 1.0, 2.4, 0.7, Math.cos(a) * rr, y, -63 + Math.sin(a) * rr, Math.PI / 2 - a, 0, 0, false); }
-      H.cyl(g, M.iron, 2.6, 2.1, 1.1, 0, 39.4, -63, 8);
-      H.cyl(g, M.fire, 2.1, 2.2, 0.9, 0, 40.3, -63, 8, 0, 0, 0, false);
-      for (const sx of [-1, 1]) { H.cyl(g, M.stone, 1.5, 2.5, 20, sx * 9.5, 9.6, -60, 8); H.cyl(g, M.iron, 1.9, 1.6, 0.6, sx * 9.5, 19.9, -60, 8); addBrazier(g, H, sx * 9.5, 20.2, -60, 2.4, 0xff8a3a); }
+      H.cyl(root, M.stone, 5.8, 7.2, 3.2, 0, 1.2, -63, 8);
+      H.cyl(root, M.stone, 2.0, 4.4, 36, 0, 3.0 + 18, -63, 8);
+      for (const y of [12, 21, 30]) { const rr = 4.4 - (y - 3) / 36 * 2.4; H.cyl(root, M.iron, rr + 0.35, rr + 0.35, 0.62, 0, y, -63, 8); }
+      for (const y of [14, 17, 24, 27]) { const a = y * 1.3, rr = 4.4 - (y - 3) / 36 * 2.4 + 0.12; H.box(root, M.fire, 1.0, 2.4, 0.7, Math.cos(a) * rr, y, -63 + Math.sin(a) * rr, Math.PI / 2 - a, 0, 0, false); }
+      H.cyl(root, M.iron, 2.6, 2.1, 1.1, 0, 39.4, -63, 8);
+      H.cyl(root, M.fire, 2.1, 2.2, 0.9, 0, 40.3, -63, 8, 0, 0, 0, false);
+      for (const sx of [-1, 1]) { H.cyl(root, M.stone, 1.5, 2.5, 20, sx * 9.5, 9.6, -60, 8); H.cyl(root, M.iron, 1.9, 1.6, 0.6, sx * 9.5, 19.9, -60, 8); addBrazier(root, H, sx * 9.5, 20.2, -60, 2.4, 0xff8a3a); }
       break;
     }
     case 6: {
       // Stormreach: the rock-crag plinth steps are built in the main builder; add the lantern posts of the abbey cloister wall.
-      for (const sx of [-1, 1]) { H.cyl(g, M.stone, 1.7, 2.3, 6.0, sx * 7.4, 8.0, -52.6, 8); addBrazier(g, H, sx * 7.4, 11.0, -52.6, 1.7, 0xbfe8ff); }
+      for (const sx of [-1, 1]) { H.cyl(root, M.stone, 1.7, 2.3, 6.0, sx * 7.4, 8.0, -52.6, 8); addBrazier(root, H, sx * 7.4, 11.0, -52.6, 1.7, 0xbfe8ff); }
       break;
     }
     case 7: {
       // Qasr Aman: palace minarets at the corners of the domed palace block.
-      for (const sx of [-1, 1]) minaret(H, M, g, sx * 10.2, -45.2, { w: 3.0, h: 24, roofMat: M.roof, base: false });
+      for (const sx of [-1, 1]) minaret(H, M, root, sx * 10.2, -45.2, { w: 3.0, h: 24, roofMat: M.roof, base: false });
       break;
     }
     case 8: {
       // Aetheris: the Astral Needle, a crystal spire between two slowly turning floating rings.
-      const ty = towerRound(H, M, g, 0, -63, { r: 4.4, h: 31, baseY: 0, roof: 'flat', machicolation: true, slits: 6, bands: 5, seg: 8 });
-      for (const y of [14, 22, 29]) H.cyl(g, M.crystal, 4.5, 4.5, 0.42, 0, y, -63, 8);
-      crystalCluster(H, M, g, 0, ty - 0.6, -63, 15, 3.0, 6, 0.4);
-      floatRing(M, g, 11, 0.5, 0, 34, -63, ctx.spin);
-      floatRing(M, g, 7.5, 0.4, 0, 41, -63, ctx.spin);
+      const ty = towerRound(H, M, root, 0, -63, { r: 4.4, h: 31, baseY: 0, roof: 'flat', machicolation: true, slits: 6, bands: 5, seg: 8 });
+      for (const y of [14, 22, 29]) H.cyl(root, M.crystal, 4.5, 4.5, 0.42, 0, y, -63, 8);
+      crystalCluster(H, M, root, 0, ty - 0.6, -63, 15, 3.0, 6, 0.4);
+      floatRing(M, root, 11, 0.5, 0, 34, -63, ctx.spin);
+      floatRing(M, root, 7.5, 0.4, 0, 41, -63, ctx.spin);
       for (let i = 0; i < 4; i++) {
         const a = i * 1.57 + 0.4; const sh = new THREE.Mesh(new THREE.OctahedronGeometry(0.9, 0), M.crystal);
-        sh.position.set(Math.cos(a) * 9, 30 + i * 3, -63 + Math.sin(a) * 9); sh.userData.spin = true; g.add(sh);
+        sh.position.set(Math.cos(a) * 9, 30 + i * 3, -63 + Math.sin(a) * 9); sh.userData.spin = true; root.add(sh);
         ctx.spin.push({ obj: sh, sx: 0.1, sy: 0.35, sz: 0.08, baseY: sh.position.y, bob: 1.2 });
       }
       break;
@@ -242,7 +259,7 @@ function buildLandmark(H: MonHelpers, M: KitMats, g: THREE.Group, id: number, ct
 function buildGate(H: MonHelpers, M: KitMats, gate: THREE.Group, g: THREE.Group, id: number, S: Style, t: TownDef): void {
   const wallH = S.wallH ?? 11.5, glow = S.glow;
   // Terrain height at a point outside the gate, relative to the citadel floor (gate-local y).
-  const gy = (lx: number, lz: number): number => worldHeight(t.x + lx, t.z + 50 + lz) - t.y - CITADEL_FLOOR_Y;
+  const gy = (lx: number, lz: number): number => worldHeight(t.x + lx, t.z + CITADEL_SPEC.wallCenter + lz) - t.y - CITADEL_FLOOR_Y;
   // short wing walls closing the corner between the curtain wall and the gate towers (on the landing)
   for (const sx of [-1, 1]) wallRun(H, M, gate, sx * 17.2, -2.8, sx * 12.4, -0.4, wallH - 0.6, 2.3, { mat: M.stone });
   // side wing walls of a barbican, running level along the hillside from the outer gate
@@ -320,21 +337,20 @@ function buildGate(H: MonHelpers, M: KitMats, gate: THREE.Group, g: THREE.Group,
       for (const sx of [-1, 1]) { H.box(gate, M.iron, 9.4, 0.5, 0.5, sx * 11.2, 6.5, 4.55); H.box(gate, M.iron, 9.4, 0.5, 0.5, sx * 11.2, 12.5, 4.55); }
       H.box(gate, M.iron, 14.6, 0.5, 0.36, 0, 9.2, 2.86);
       // basalt causeway over lava pools: the stone deck follows the terrain from the gate steps, with lantern piers and basalt pylons
-      const z0 = CITADEL_GATE.z1;
-      terrainSlab(g, M.stone, t, z0, z0 + 12, 5.6, CITADEL_FLOOR_Y - 0.35, 2, 4, 0.9);
+      const z0 = CITADEL_SPEC.wallThickness / 2 + CITADEL_SPEC.apronLength;
       for (const sx of [-1, 1]) {
         for (const k of [1.6, 5.6, 9.6]) {
-          const pz = z0 + k, py = worldHeight(t.x + sx * 5.2, t.z + pz) - t.y + 0.16;
+          const pz = z0 + k, py = worldHeight(t.x + sx * 5.2, t.z + CITADEL_SPEC.wallCenter + pz) - t.y + 0.16;
           H.box(g, M.stone, 1.1, 1.5, 1.1, sx * 5.2, py + 0.55, pz);
           H.box(g, M.stone, 1.35, 0.24, 1.35, sx * 5.2, py + 1.4, pz, 0, 0, 0, false);
           H.cyl(g, M.iron, 0.1, 0.14, 3.2, sx * 5.2, py + 3.0, pz, 6);
           addLantern(g, H, sx * 4.55, py + 4.9, pz, 1.15, glow);
           // lava pools and stone kerbs flanking the causeway
-          H.box(g, M.fire, 2.2, 0.34, 3.0, sx * 8.0, worldHeight(t.x + sx * 8.0, t.z + pz + 1.2) - t.y + 0.04, pz + 1.2, 0, 0, 0, false);
-          H.box(g, M.stone, 0.55, 1.1, 3.2, sx * 6.5, worldHeight(t.x + sx * 6.5, t.z + pz + 1.2) - t.y + 0.1, pz + 1.2);
+          H.box(g, M.fire, 2.2, 0.34, 3.0, sx * 8.0, worldHeight(t.x + sx * 8.0, t.z + CITADEL_SPEC.wallCenter + pz + 1.2) - t.y + 0.04, pz + 1.2, 0, 0, 0, false);
+          H.box(g, M.stone, 0.55, 1.1, 3.2, sx * 6.5, worldHeight(t.x + sx * 6.5, t.z + CITADEL_SPEC.wallCenter + pz + 1.2) - t.y + 0.1, pz + 1.2);
         }
         // basalt pylon with a fire bowl at the far end of the causeway
-        const pz = z0 + 12.6, py = worldHeight(t.x + sx * 7.2, t.z + pz) - t.y;
+        const pz = z0 + 12.6, py = worldHeight(t.x + sx * 7.2, t.z + CITADEL_SPEC.wallCenter + pz) - t.y;
         H.cyl(g, M.stone, 1.1, 1.7, 6.4, sx * 7.2, py + 2.4, pz, 6);
         addBrazier(g, H, sx * 7.2, py + 5.4, pz, 1.9, 0xff8a3a);
       }
@@ -410,73 +426,79 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const M: KitMats = { house, wall: house.wall, stone: house.stone, roof: house.roof, timber: timberM, door: doorM, glass: glassM, iron: house.iron, trim: trimM, glow: glowM, banner: bannerM, fire: fireM, dark: darkM, crystal: crystalM, snow: snowM, rock: rockM, tile: tileM, cloth: clothM };
   const wallH = S.wallH ?? 11.5, roofKind = S.roofKind;
 
-  // Floor materials: the plaza top is one 100 m disc, so it needs its own high repeat to show paving stones.
+  // Floor materials: the 500 m interior is one flat paved plane, so it needs its own high repeat.
   const plazaM = H.mat('cit_plaza_' + id, S.stone, 0.9, 0.06); useSurface(plazaM, 'wall', 24, 0.9);
   const inlayM = H.mat('cit_inlay_' + id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15); useSurface(inlayM, 'cliff', 9, 0.8);
+  // Near-camera fade (one shader test, no extra meshes/lights) on every solid citadel material: if the camera
+  // gets inside a wall or roof, the near surfaces fade so the hero stays visible.
+  for (const m of [house.wall, house.stone, house.roof, house.timber, house.door, house.iron, house.glass, trimM, darkM, rockM, snowM, tileM, crystalM, plazaM, inlayM]) applyCamFade(m);
   // Merged wooden props near the plaza edge: crates, barrels and fences (folded into the timber bucket).
-  const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y), timberM); props.rotation.y = Math.PI; props.castShadow = true; props.receiveShadow = true; g.add(props);
+  const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y, true), timberM); props.castShadow = true; props.receiveShadow = true; g.add(props);
 
-  // Raised stone base slab under the whole citadel: top is exactly CITADEL_FLOOR_Y. The avenues and octagonal
-  // grand court are laid 1 mm proud on top of it (see citadelLayout.ts) so the floor field reads one flat floor.
-  const plaza = new THREE.Mesh(new THREE.CylinderGeometry(CITADEL_GATE.radius, CITADEL_GATE.radius + 2, 0.8, 40), plazaM);
-  plaza.position.y = CITADEL_FLOOR_Y - 0.4; plaza.receiveShadow = true; g.add(plaza);
+  // One flat paved interior plane: 496 m square (under the wall line), top exactly at CITADEL_FLOOR_Y.
+  // No 500 x 500 m floor grid is sampled: the analytic citadel field (citadelField.ts) gives the height.
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(CITADEL_SPEC.wallCenter * 2, CITADEL_SPEC.floorSlabThickness, CITADEL_SPEC.wallCenter * 2), plazaM);
+  slab.position.y = CITADEL_FLOOR_Y - CITADEL_SPEC.floorSlabThickness / 2; slab.receiveShadow = true; g.add(slab);
 
-  // Rock plinth under the whole citadel (tall cliff-crag plinth for Stormreach).
-  const plinthH = id === 6 ? 5.2 : id === 4 || id === 8 ? 2.6 : 1.9, plinthOut = id === 6 ? 5.6 : id === 4 || id === 8 ? 3.8 : 3.0;
-  H.cyl(g, rockM, 53.2, 53.2 + plinthOut, plinthH + 1.4, 0, -plinthH / 2 - 0.3, 0, 22);
-  if (id === 6) {
-    // rocky outcrop blocks around the crag
-    for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2 + 0.3, rr = 56.5 + (k % 3); H.cyl(g, rockM, 4.2 + (k % 2), 6.4 + (k % 3), 5.5 + (k % 3) * 1.2, Math.cos(a) * rr, -2.4 - (k % 3) * 0.6, Math.sin(a) * rr, 7); }
-  }
+  // Rock base skirt under the citadel walls (tall cliff-crag skirt for Stormreach).
+  const plinthH = id === 6 ? 5.2 : id === 4 || id === 8 ? 2.6 : 1.9;
+  H.box(g, rockM, (CITADEL_SPEC.wallCenter + 2.6) * 2, plinthH, (CITADEL_SPEC.wallCenter + 2.6) * 2, 0, 0.1 - plinthH / 2, 0);
 
-  // Curtain wall ring (radius 50) with a gap at the south for the grand gate, and wall towers at the joints.
-  const R = 50;
-  // Four gate openings: south (pi/2), north (-pi/2), east (0) and west (pi).
-  curtainRing(H, M, g, { R, segs: 20, gapHalf: 0.36, gaps: [Math.PI / 2, -Math.PI / 2, 0, Math.PI], h: wallH, t: 2.5, baseH: 1.6, merlonH: 1.05, slits: true, buttress: id === 6 || id === 0 });
-  const TOW = [30, 60, 120, 150, 210, 240, 300, 330];
-  for (const deg of TOW) {
-    const a = deg * Math.PI / 180, x = Math.cos(a) * R, z = Math.sin(a) * R;
-    const th = (S.towerH ?? 18) + (deg % 72 === 0 ? 2.2 : 0);
-    const r = S.towerR ?? 4.1;
+  // Square 500 m curtain wall at +/- wallCenter (outer face at +/- 250 m): four gate gaps and large cheap crenels.
+  squareCurtain(H, M, g, { h: wallH, t: CITADEL_SPEC.wallThickness, mat: house.stone, stone: house.stone, gap: 6.6, corner: 2.8, merlonW: 5.5, merlonGap: 5.5 });
+  // Four square corner towers; each wall's gatehouse supplies the twin gate towers and the vertical accents.
+  const R = CITADEL_SPEC.wallCenter;
+  const towerPts: [number, number][] = [];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) towerPts.push([sx * R, sz * R]);
+  const seenTower = new Set<string>();
+  for (const [x, z] of towerPts) {
+    const key = `${x.toFixed(1)},${z.toFixed(1)}`; if (seenTower.has(key)) continue; seenTower.add(key);
+    const th = (S.towerH ?? 18) + 2.0, r = S.towerR ?? 4.1;
     if (S.tower === 'square') towerSquare(H, M, g, x, z, { w: r * 1.9, h: th, baseY: -0.6, roof: S.towerRoof ?? 'battlement', roofH: S.towerRoofH, machicolation: true, quoins: true, slits: true, bands: 3 });
     else towerRound(H, M, g, x, z, { r, h: th, baseY: -0.6, roof: S.towerRoof ?? 'cone', roofH: S.towerRoofH ?? r * 2.1, machicolation: true, slits: 5, bands: 3 });
-    addLantern(g, H, x + Math.cos(a) * (r * 1.0 + 0.35), th * 0.62, z + Math.sin(a) * (r * 1.0 + 0.35), 1.35, S.glow);
+    const out = Math.hypot(x, z) || 1;
+    addLantern(g, H, x + x / out * (r * 0.75 + 0.35), th * 0.62, z + z / out * (r * 0.75 + 0.35), 1.35, S.glow);
   }
 
-  // Grand gate on the south side, on the shared floor height.
+  // Four gates: the south gate uses the full continent gatehouse; north, east and west use the side gatehouse builder.
   const gate = new THREE.Group(); gate.position.set(0, CITADEL_FLOOR_Y, R); g.add(gate);
-  // Stone landing under the gate and three front steps down to the terrain (top surfaces follow worldHeight,
-  // the same heights townFloorAt/groundHeight return), so the player walks up onto the floor with no gap or sinking.
-  {
-    const G = CITADEL_GATE;
-    terrainSlab(g, house.stone, t, G.z0, G.z1, G.halfW, CITADEL_FLOOR_Y, 8, 4);
-    for (let k = 1; k <= G.steps; k++) terrainSlab(g, house.wall, t, G.z1 + (k - 1) * G.stepDepth, G.z1 + k * G.stepDepth, G.stepHalfW, CITADEL_FLOOR_Y - k * G.stepRise, 4, 1, 0.55);
-  }
+  // Threshold slab under the gate passage (top flush with the floor, no block across the opening).
+  H.box(gate, house.stone, (CITADEL_SPEC.gateOpeningHalf + 0.4) * 2, CITADEL_SPEC.floorSlabThickness, CITADEL_SPEC.gateDepth + 0.2, 0, -CITADEL_SPEC.floorSlabThickness / 2, 0);
   buildGate(H, M, gate, g, id, S, t);
+  // Flat aprons (10 m) and outer steps (4 x 0.15 m) at all four gates; the plateau is flat at every gate (r <= 264 < 360).
+  for (const dir of [{ dx: 0, dz: 1 }, { dx: 0, dz: -1 }, { dx: 1, dz: 0 }, { dx: -1, dz: 0 }]) {
+    const alongX = dir.dx !== 0;
+    H.box(g, house.stone, alongX ? CITADEL_SPEC.apronLength : 14, CITADEL_SPEC.floorSlabThickness, alongX ? 14 : CITADEL_SPEC.apronLength,
+      dir.dx * (CITADEL_SPEC.half + CITADEL_SPEC.apronLength / 2), CITADEL_FLOOR_Y - CITADEL_SPEC.floorSlabThickness / 2, dir.dz * (CITADEL_SPEC.half + CITADEL_SPEC.apronLength / 2));
+    for (let k = 1; k <= CITADEL_SPEC.stepCount; k++) {
+      const top = CITADEL_FLOOR_Y - k * CITADEL_SPEC.stepRise;
+      if (top <= 0.001) continue; // last step ends exactly at the terrain
+      const r = CITADEL_SPEC.half + CITADEL_SPEC.apronLength + (k - 0.5) * CITADEL_SPEC.stepRun;
+      H.box(g, house.stone, alongX ? CITADEL_SPEC.stepRun : 10, top, alongX ? 10 : CITADEL_SPEC.stepRun,
+        dir.dx * r, top / 2, dir.dz * r, 0, 0, 0, false);
+    }
+  }
 
-  // Central monument (unique per continent).
+  // Central monument (unique per continent) in the open grand court.
   const mon = new THREE.Group(); mon.position.y = 0.72; g.add(mon);
   buildMonument(mon, id, H, ctx.spin);
 
-  // Keep / donjon at the north gap of the inner ring.
-  // Keep beside the north avenue (north-west of it), clear of the avenue, the temple terraces and the curtain wall.
+  // Keep beside the north avenue (north-west of it), clear of the carriageway, terraces and landmark plaza.
   const keepW = S.keepW ?? 12, keepD = S.keepD ?? 10;
-  const keepX = -(8.8 + keepW / 2);
-  const keepZ = -(Math.sqrt(Math.max(100, 48.6 * 48.6 - Math.pow(8.8 + keepW, 2))) - keepD / 2);
-  keepTower(H, M, g, keepX, keepZ, {
+  keepTower(H, M, g, CITADEL_SPEC.keep.x, CITADEL_SPEC.keep.z, {
     shape: S.keep ?? 'square', w: keepW, d: keepD, h: S.keepH ?? 20, roof: S.keepRoof ?? 'battlement', roofH: S.keepRoofH,
     machicolation: true, cornerTurrets: id === 0, lanternColor: S.glow
   });
   buildLandmark(H, M, g, id, ctx, t);
 
-  // Chapel: a small buttressed chapel with a bell tower (the great Lantern Bell Tower for Stormreach).
+  // Chapel beside the west avenue, clear of the carriageway and role buildings.
   if (id === 6) {
-    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 8, d: 12, h: 8, tower: 'belfry', towerH: 30, spireH: 15.5, lanternColor: S.glow });
+    chapel(H, M, g, CITADEL_SPEC.chapel.x, CITADEL_SPEC.chapel.z, Math.PI / 2, { w: 8, d: 12, h: 8, tower: 'belfry', towerH: 30, spireH: 15.5, lanternColor: S.glow });
   } else if (id === 7) {
-    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.2, roofMat: M.roof, tower: 'none', lanternColor: 0xffd58a });
-    minaret(H, M, g, -21.2, 27.2, { w: 2.6, h: 16, roofMat: M.roof, base: false });
+    chapel(H, M, g, CITADEL_SPEC.chapel.x, CITADEL_SPEC.chapel.z, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.2, roofMat: M.roof, tower: 'none', lanternColor: 0xffd58a });
+    minaret(H, M, g, CITADEL_SPEC.chapel.x + 5.8, CITADEL_SPEC.chapel.z - 3.8, { w: 2.6, h: 16, roofMat: M.roof, base: false });
   } else {
-    chapel(H, M, g, -27, 31, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.4, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, tower: 'spire', towerH: 8.6, spireH: 4.8, lanternColor: S.glow });
+    chapel(H, M, g, CITADEL_SPEC.chapel.x, CITADEL_SPEC.chapel.z, Math.PI / 2, { w: 6.6, d: 9.5, h: 6.4, roofMat: M.roof, snowMat: S.snow ? snowM : undefined, tower: 'spire', towerH: 8.6, spireH: 4.8, lanternColor: S.glow });
   }
 
   // New layout: four avenues and gates, octagonal grand court (stalls, well and waystone inside), terraces with
@@ -490,7 +512,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {
-    const gh = new THREE.Group(); gh.position.set(-30, CITADEL_FLOOR_Y - 0.2, 14); gh.rotation.y = 0.7; g.add(gh);
+    const gh = new THREE.Group(); gh.position.set(-38, CITADEL_FLOOR_Y - 0.2, 150); gh.rotation.y = 0.7; g.add(gh);
     H.box(gh, house.wall, 11, 6, 8, 0, 3.2, 0); H.box(gh, house.roof, 12, 2.2, 9, 0, 7.2, 0); H.box(gh, darkM, 2.2, 3.4, 0.3, 0, 1.9, 4.05); H.box(gh, trimM, 11.4, 0.5, 8.4, 0, 6.25, 0);
     for (const sx of [-1, 1]) addLantern(gh, H, sx * 2.4, 3.4, 4.45, 1.1, S.glow);
   }
@@ -542,7 +564,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Owning guild: banner and name shown on the citadel (title only; the guild gets no other city control).
   if (ctx.owner) {
-    const og = new THREE.Group(); og.position.set(-14, 0.8, -30); og.userData.decor = true; g.add(og);
+    const og = new THREE.Group(); og.position.set(-21, 0.8, -30); og.userData.decor = true; g.add(og);
     const gm = H.mat('cit_owner_banner_' + S.banner, S.banner, 0.7, 0.1, S.banner, 0.3);
     for (const sx of [-1, 1]) {
       H.cyl(og, trimM, 0.18, 0.24, 11, sx * 4.2, 5.5, 0, 6);
@@ -561,8 +583,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   if (ctx.event) {
     const pal = ctx.event.palette?.length ? ctx.event.palette : [0xff5a7a, 0x8fd8ff, 0xffd27a];
     const eg = new THREE.Group(); eg.userData.decor = true; g.add(eg);
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2; const r = 35;
+    for (let i = 0; i < 8; i++) {
+      // Eight diagonal posts at 42 m: every post has both |x| and |z| > 12, so no avenue lane is blocked.
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8; const r = 42;
       const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
       // Festival lanterns are real lantern posts: stone footing, slim iron post, bracket arm and the shared iron lantern
       // (framed lamp with a small warm core and a 1.9 m soft glow) hanging from the arm.
@@ -574,7 +597,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       addLantern(eg, H, lx, 0.78 + 2.9 - 0.62, lz + 0.56, 1.0, 0xffc878);
     }
     // Event-specific topiary / centrepiece just north of the monument.
-    const ex = 0, ez = 18.6, c1 = pal[0], c2 = pal[pal.length - 1];
+    const ex = 26, ez = -26, c1 = pal[0], c2 = pal[pal.length - 1];
     const matA = H.mat('hol_a_' + c1, c1, 0.5, 0.2, c1, 0.7), matB = H.mat('hol_b_' + c2, c2, 0.5, 0.2, c2, 0.7);
     if (ctx.event.id === 'winter' || ctx.event.id === 'newyear') {
       // The festival tree is the same real conifer as the world forest (bark trunk, four-tier needle crown with the
@@ -621,5 +644,9 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
 
   // Speed rule: fold every static piece into one mesh per material (lamps into two shared buckets).
   const stats = mergeCitadel(g, ctx.spin);
+  // Every merged solid mesh (including monument materials) carries the near-camera fade shader.
+  g.traverse((o: any) => {
+    if (o.isMesh && o.userData.merged && o.material && o.material.isMeshStandardMaterial) applyCamFade(o.material);
+  });
   g.userData.citadel = { id, name: CITADEL_DESIGNS[id].citadel, landmark: CITADEL_DESIGNS[id].landmark, sourceMeshes: stats.source, drawBuckets: stats.buckets, tris: stats.tris };
 }

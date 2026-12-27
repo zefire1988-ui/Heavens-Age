@@ -4,6 +4,7 @@ import { SAVE_VERSION, DEFAULT_SETTINGS, EMPTY_ATTRS, QUALITY_PRESETS, TRIAL_DAY
 import { PETS } from '../../shared/pets';
 import { FASHION_SETS } from '../../shared/fashion';
 import { TOWN_PLACES, continentCenter } from '../../shared/constants';
+import { CITADEL_SPEC } from '../../shared/citadelSpec';
 import { makeUid } from '../../shared/rng';
 import { loadContent } from '../data';
 
@@ -55,9 +56,9 @@ export function newSave(name: string): PlayerSave {
     xp: 0,
     lineId: null,
     tier: 0,
-    // Clear south gate avenue: in all nine citadels the central monument stays behind the camera, never between
-    // camera and hero, and the floor is flat and free of walls (see src/world/townClear.ts).
-    pos: { x: c.x + TOWN_PLACES[0].ox, y: TOWN_PLACES[0].y, z: c.z + TOWN_PLACES[0].oz + 34, yaw: 0 },
+    // Clear south gate avenue: yaw 0 faces south (+z), straight down the avenue to the open south gate and road. The
+    // camera sits behind the hero to the north, with the central monument behind the camera (see src/world/townClear.ts).
+    pos: { x: c.x + TOWN_PLACES[0].ox, y: TOWN_PLACES[0].y, z: c.z + TOWN_PLACES[0].oz + CITADEL_SPEC.spawnLocalZ, yaw: 0 },
     hp: 260, mp: 110,
     inventory: inv.slice(0, 2),
     equipment: { weapon: sword, chest: armor },

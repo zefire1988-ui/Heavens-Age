@@ -26,14 +26,16 @@ import * as THREE from 'three';
 import { buildCitadel } from '../src/world/citadel';
 import { makeTownConifer } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
-import { buildFloorField, NPC_MODEL_FEET_Y, seatNpcsOnFloor } from '../src/world/floorField';
+import { NPC_MODEL_FEET_Y, seatNpcsOnFloor } from '../src/world/floorField';
+import { buildCitadelField } from '../src/world/citadelField';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
 import { collectCamBlockers, pickTownArrival, cameraBoomClear } from '../src/world/townClear';
 import { anyBlockerContains } from '../shared/cameraBlock';
 import { CONTINENTS, TOWN_PLACES, townWorld, continentCenter } from '../shared/constants';
 import { newSave } from '../src/systems/save';
 
 interface BuiltCitadel {
-  t: any; root: THREE.Group; field: ReturnType<typeof buildFloorField>;
+  t: any; root: THREE.Group; field: ReturnType<typeof buildCitadelField>;
   blockers: ReturnType<typeof collectCamBlockers>; ctx: any;
 }
 
@@ -50,33 +52,37 @@ function buildCapital(id: number): BuiltCitadel {
   };
   buildCitadel(root, t, CONTINENTS[id], ctx);
   root.updateMatrixWorld(true);
-  const field = buildFloorField(root, t.x, t.z, 62, t.y);
+  const field = buildCitadelField({ x: t.x, z: t.z, y: t.y });
   const blockers = collectCamBlockers(root);
   return { t, root, field, blockers, ctx };
 }
 
 const built = Array.from({ length: 9 }, (_, id) => buildCapital(id));
 
-test('new hero spawn: clear south gate avenue in all nine citadels, camera boom clear and monument behind the camera', () => {
+test('new hero spawn: hero faces south down the avenue to the open gate, camera boom clear and monument behind camera', () => {
   const save = newSave('NewHero');
   const c0 = continentCenter(0);
   assert.equal(save.pos.x, c0.x + TOWN_PLACES[0].ox);
-  assert.equal(save.pos.z, c0.z + TOWN_PLACES[0].oz + 34);
+  assert.equal(save.pos.z, c0.z + TOWN_PLACES[0].oz + CITADEL_SPEC.spawnLocalZ);
   assert.equal(save.pos.yaw, 0);
   for (const { t, field, blockers, root } of built) {
-    const x = t.x, z = t.z + 34;
+    const x = t.x, z = t.z + CITADEL_SPEC.spawnLocalZ;
     const s = field.sample(x, z);
     assert.equal(s.standable, true, `${t.id}: spawn cell is standable`);
     const y = s.height;
     assert.ok(!anyBlockerContains(blockers, x, y + 0.5, z) && !anyBlockerContains(blockers, x, y + 1.4, z), `${t.id}: hero spawn is not inside a wall`);
     const spot = { x, y, z };
+    // Facing south (yaw 0): hero forward is (sin yaw, cos yaw) = +z, straight down the avenue to the south gate at local z 247 and the road.
+    const fwd = { x: Math.sin(save.pos.yaw), z: Math.cos(save.pos.yaw) };
+    assert.ok(fwd.z > 0.99 && Math.abs(fwd.x) < 1e-6, `${t.id}: hero faces the south gate`);
     assert.ok(cameraBoomClear(spot, blockers, 0, 0.32, 10.5), `${t.id}: camera boom from spawn is clear`);
     const cp = Math.cos(0.32), sp = Math.sin(0.32);
     const camX = x, camZ = z - cp * 10.5, camY = y + 2.05 + sp * 10.5;
     assert.ok(!anyBlockerContains(blockers, camX, camY, camZ), `${t.id}: camera sits in the open`);
-    // The central monument is at local (0, 0). Camera and hero are both south of it (z > centre) and the hero is
-    // further south than the camera, so the monument is never between them.
-    assert.ok(camZ > t.z + 1 && z > camZ, `${t.id}: camera is between the monument and the hero (cam z ${(camZ - t.z).toFixed(1)}, hero z 34)`);
+    // The central monument is at local (0, 0), far behind the spawn (z = 200); the camera is north of the hero and
+    // the open south gate (z = 247) lies straight ahead.
+    assert.ok(camZ > t.z + 150 && z > camZ, `${t.id}: camera sits north of the hero on the south avenue (cam z ${(camZ - t.z).toFixed(1)})`);
+    assert.ok(z < t.z + CITADEL_SPEC.half, `${t.id}: hero spawns inside the walls`);
     void root;
   }
 });
@@ -90,10 +96,10 @@ test('respawn and fast-travel arrival point is on the drawn floor and not inside
     assert.ok(Math.abs(spot!.y - s.height) < 1e-6, `${t.id}: arrival y is the drawn floor height`);
     assert.ok(!anyBlockerContains(blockers, spot!.x, spot!.y + 0.5, spot!.z) && !anyBlockerContains(blockers, spot!.x, spot!.y + 1.4, spot!.z), `${t.id}: arrival is not inside a wall`);
   }
-  // Regression: the old fixed offset (8, 12) was inside blocked geometry at Sunspire.
+  // Solid wall geometry is still registered as a camera blocker (a point inside the 500 m curtain wall is blocked).
   const sun = built[3];
-  const s = sun.field.sample(sun.t.x + 8, sun.t.z + 12);
-  assert.ok(anyBlockerContains(sun.blockers, sun.t.x + 8, s.height + 0.9, sun.t.z + 12), 'old Sunspire respawn point was blocked');
+  const s = sun.field.sample(sun.t.x + 60, sun.t.z + 247);
+  assert.ok(anyBlockerContains(sun.blockers, sun.t.x + 60, s.height + 0.9, sun.t.z + 247), 'curtain wall blocks the camera');
 });
 
 test('service NPC feet sit on the drawn floor in all nine citadels', () => {
