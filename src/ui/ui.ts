@@ -858,7 +858,7 @@ export class UI implements GameUi {
 
   // ============================================================ MINIMAP
   private drawMinimap(): void {
-    const g = this.game; const ctx = this.elMinimapCtx; const W = 186, H = 150; const cx = W / 2, cy = H / 2; const R = 70; const range = 190; const k = R / range;
+    const g = this.game; const ctx = this.elMinimapCtx; const W = 186, H = 150; const cx = W / 2, cy = H / 2; const R = 70; const range = 560; const k = R / range;
     ctx.save();
     ctx.clearRect(0, 0, W, H);
     const cont = CONTINENTS[Math.max(0, Math.min(8, g.continentId))];
@@ -892,6 +892,12 @@ export class UI implements GameUi {
         const tx = cx + (t.x - px) * k, ty = cy + (t.z - pz) * k, rr = safeZoneRadius(t) * k;
         ctx.strokeStyle = 'rgba(255,230,176,0.55)'; ctx.lineWidth = 1.2;
         ctx.beginPath(); ctx.arc(tx, ty, rr, 0, Math.PI * 2); ctx.stroke();
+        if (t.capital) {
+          // 500 m square citadel wall (outer face at +/- 250 m).
+          const halfPx = 250 * k;
+          ctx.strokeStyle = 'rgba(255,236,190,0.8)'; ctx.lineWidth = 1.2;
+          ctx.strokeRect(tx - halfPx, ty - halfPx, halfPx * 2, halfPx * 2);
+        }
         for (const plan of roadPlans(t.id, t.capital)) {
           ctx.strokeStyle = 'rgba(214,176,118,0.75)'; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(cx + (t.x + plan.dx * plan.startR - px) * k, cy + (t.z + plan.dz * plan.startR - pz) * k);

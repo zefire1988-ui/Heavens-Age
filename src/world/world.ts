@@ -18,6 +18,7 @@ import { buildHouse, addLantern, makeBuildingMats, auditBuildingMaterials, audit
 import { joinTitleName } from '../../shared/npcPrompt';
 import { addNpcFigure, NpcRig } from '../entities/npcRig';
 import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
+import { buildCitadelField } from './citadelField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
 import { safeZoneRadius } from '../core/spawnRules';
 import { applyGateOpenings, fieldHalfForTown } from './townGates';
@@ -1540,7 +1541,11 @@ export class World {
     for (let i = 0; i < this.townGroup.children.length && i < this.townInfos.length; i++) {
       const root = this.townGroup.children[i];
       const info = this.townInfos[i];
-      const field = buildFloorField(root, info.x, info.z, fieldHalfForTown(info.capital), info.y);
+      // Capitals use the analytic 500 m field (one flat plane + closed-form steps/terraces/rooms); small towns
+      // keep the sampled field. No 500 x 500 m 0.5 m grid is ever built.
+      const field: FloorField = info.capital
+        ? buildCitadelField({ x: info.x, z: info.z, y: info.y })
+        : buildFloorField(root, info.x, info.z, fieldHalfForTown(false), info.y);
       applyGateOpenings(field, info.x, info.z, info.capital);
       this.floorFields.push(field);
     }

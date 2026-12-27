@@ -637,6 +637,12 @@ export class Panels {
       const tx = u(t.x), ty = v(t.z);
       ctx.strokeStyle = 'rgba(255,230,176,0.55)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(tx, ty, safeZoneRadius(t) * mapScale, 0, Math.PI * 2); ctx.stroke();
+      if (t.capital) {
+        // 500 m square citadel wall (outer face at +/- 250 m).
+        const halfPx = 250 * mapScale;
+        ctx.strokeStyle = 'rgba(255,236,190,0.85)'; ctx.lineWidth = 1.5;
+        ctx.strokeRect(tx - halfPx, ty - halfPx, halfPx * 2, halfPx * 2);
+      }
       for (const plan of roadPlans(t.id, !!t.capital)) {
         ctx.strokeStyle = 'rgba(214,176,118,0.85)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(u(t.x + plan.dx * plan.startR), v(t.z + plan.dz * plan.startR));

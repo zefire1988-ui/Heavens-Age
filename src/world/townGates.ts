@@ -6,6 +6,7 @@
 // one step per grid row), so the hero can walk out through the gate passage, down the apron and onto the open
 // terrain, and back in, with no wall, no fall and no height jump.
 import { CITADEL_FLOOR_Y, TOWN_FLOOR_Y, groundHeight } from '../../shared/world-data';
+import { CITADEL_FIELD_HALF, CITADEL_ROAD_START, GATE_PASSAGE_HALF as SPEC_PASSAGE_HALF, CITADEL_SPEC } from '../../shared/citadelSpec';
 import { STEP_LIMIT, type FloorField, type FloorSample } from './floorField';
 
 /** The four cardinal exits in map order (south is +z, north is -z, east is +x, west is -x). */
@@ -19,21 +20,21 @@ export const EXIT_DIRECTIONS = [
 export type ExitDirId = (typeof EXIT_DIRECTIONS)[number]['id'];
 
 /** Half-width of the open corridor on every exit: the clear width inside the narrowest gate arch is 4.2 m. */
-export const GATE_PASSAGE_HALF = 4.0;
+export const GATE_PASSAGE_HALF = SPEC_PASSAGE_HALF;
 
-/** Radius where the guaranteed corridor starts: inside the gate passage (capital) or inside the plaza (town). */
+/** Radius where the guaranteed corridor starts: inside the gate passage (capital, 244 m) or inside the plaza (town, 34 m). */
 export function gateCorridorStart(capital: boolean): number {
-  return capital ? 44 : 34;
+  return capital ? CITADEL_SPEC.innerHalf : 34;
 }
 
-/** Half-size of the square floor field sampled for a town: covers the gate corridor up to open terrain. */
+/** Half-size of the square field area: capital analytic field reaches 270 m; small town sampled field 48 m. */
 export function fieldHalfForTown(capital: boolean): number {
-  return capital ? 62 : 48;
+  return capital ? CITADEL_FIELD_HALF : 48;
 }
 
-/** Radius where the gate apron/floor ends and the dirt road starts (metres from the town centre). */
+/** Radius where the gate apron/steps end and the dirt road starts (metres from the town centre). */
 export function roadStartRadius(capital: boolean): number {
-  return capital ? 58 : 44.5;
+  return capital ? CITADEL_ROAD_START : 44.5;
 }
 
 /** Mean height of a town's floor: the fallback height for the innermost corridor row. */
@@ -48,6 +49,8 @@ function floorLevel(capital: boolean): number {
  * onto the open terrain. Deterministic and cheap: one pass per exit over the corridor cells only.
  */
 export function applyGateOpenings(field: FloorField, cx: number, cz: number, capital: boolean): void {
+  // The capital analytic field already carries its four gate passages and outer steps (citadelField.ts).
+  if (capital && (field as any).analytic) return;
   const halfWidth = GATE_PASSAGE_HALF;
   const startR = gateCorridorStart(capital);
   const maxR = fieldHalfForTown(capital);

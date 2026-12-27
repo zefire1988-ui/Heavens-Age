@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { TOWN_PLACES, continentCenter } from '../shared/constants';
 import { worldHeight, groundHeight, sampleTerrainCell } from '../shared/world-data';
 import { newSave } from '../src/systems/save';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
 
 const ctx2d: any = new Proxy({}, {
   get: (_t, k) => {
@@ -69,7 +70,7 @@ function lowestOf(mesh: THREE.Mesh, v: THREE.Vector3): number {
 test('both shoe soles stand flat on the ground plane at the default spawn and in idle: never below, never hovering', () => {
   const spawn = newSave('Tester').pos;
   const c0 = continentCenter(0);
-  const spawnX = c0.x + TOWN_PLACES[0].ox, spawnZ = c0.z + TOWN_PLACES[0].oz + 34;
+  const spawnX = c0.x + TOWN_PLACES[0].ox, spawnZ = c0.z + TOWN_PLACES[0].oz + CITADEL_SPEC.spawnLocalZ;
   assert.ok(Math.abs(spawn.x - spawnX) < 1e-6 && Math.abs(spawn.z - spawnZ) < 1e-6, 'default spawn is Hearthvale south gate avenue');
   const ground = groundHeight(spawnX, spawnZ);
   const v = new THREE.Vector3();

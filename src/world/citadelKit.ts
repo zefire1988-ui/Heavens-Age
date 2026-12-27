@@ -285,10 +285,11 @@ export interface GateOpts {
 export function gateBlock(H: MonHelpers, M: KitMats, parent: THREE.Object3D, o: GateOpts): { topY: number; towers: number[] } {
   const wall = o.wallMat ?? M.wall, stone = o.stoneMat ?? M.stone, arch = o.archMat ?? stone, roofMat = o.roofMat ?? M.roof;
   const D = o.depth ?? 5.6, hb = o.halfBlock, bh = o.blockH, OW = o.ow ?? 4.2, ah = o.ah ?? 8.2;
-  // foundation course
-  H.box(parent, stone, hb * 2 + 1.2, 2.2, D + 1.2, 0, -0.3, 0);
-  // side piers
+  // Foundation course under the two side piers only: the passage |x| < OW stays completely open and flush
+  // with the floor (a full-width course used to fill the archway with a stone block).
   const pw = hb - OW;
+  for (const sx of [-1, 1]) H.box(parent, stone, pw + 0.6, 2.2, D + 1.2, sx * (OW + (pw + 0.6) / 2), -0.3, 0);
+  // side piers
   for (const sx of [-1, 1]) H.box(parent, wall, pw, bh - 0.8, D, sx * (OW + pw / 2), 0.8 + (bh - 0.8) / 2, 0);
   // quoin stacks on the outer corners of the gate block
   for (const sx of [-1, 1]) for (let k = 0; k < 4; k++) H.box(parent, stone, k % 2 ? 0.95 : 0.6, 0.8, 0.34, sx * (hb - (k % 2 ? 0.48 : 0.3)), 1.8 + k * 1.9, D / 2 + 0.03, 0, 0, 0, false);
@@ -716,7 +717,9 @@ export function pishtaq(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: n
   const g = new THREE.Group(); g.position.set(cx, o.y ?? 0, cz); g.rotation.y = ry; parent.add(g);
   const w = o.w, h = o.h, D = o.depth ?? 3.0, OW = o.ow ?? w * 0.29, spring = o.ah ?? h * 0.46, rise = h - 1.6 - spring, band = o.bandMat ?? M.tile;
   const pw = w * 0.17;
-  H.box(g, M.stone, w + 1.4, 2.2, D + 1.2, 0, 0.4, 0);
+  // Foundation under the side piers only: the open passage |x| < OW stays clear for walking through.
+  const fw = w / 2 - OW + 0.7;
+  for (const sx of [-1, 1]) H.box(g, M.stone, fw, 2.2, D + 1.2, sx * (OW + fw / 2), 0.4, 0);
   for (const sx of [-1, 1]) {
     H.box(g, M.wall, pw, h - 0.6, D, sx * (w / 2 - pw / 2), 0.6 + (h - 0.6) / 2, 0);
     // corner pilasters (stone) and a tile band

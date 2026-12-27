@@ -1,20 +1,25 @@
 // Open-world monster rules shared by the game and its tests: town spawning, the town safe zone and the
 // boundary of that safe zone. All functions are pure distance checks and allocate nothing.
 import { TOWN_FLATS } from '../../shared/world-data';
+import { CITADEL_EDGE_RADIUS as SPEC_CITADEL_EDGE } from '../../shared/citadelSpec';
 
 /** One foot in metres. 75 feet is the no-attack / no-kill ring width promised to the player: 22.86 m. */
 export const FEET_TO_METRE = 0.3048;
 export const SAFE_ZONE_WIDTH_FT = 75;
 export const SAFE_ZONE_WIDTH = SAFE_ZONE_WIDTH_FT * FEET_TO_METRE;
 
-/** Built-up edge radius of a capital citadel (outer face of the curtain wall) and of a small town. */
-export const CITADEL_EDGE_RADIUS = 50;
+/** Built-up edge radius of a capital citadel (outer face of the 500 m square curtain wall) and of a small town. */
+export const CITADEL_EDGE_RADIUS = SPEC_CITADEL_EDGE;
 /** Small towns: raised stone floor radius 42 m, outer field radius 48 m. The safe zone starts at the field edge. */
 export const TOWN_FLOOR_RADIUS = 42;
 export const TOWN_FIELD_RADIUS = 48;
 
-/** Normal open-world monsters never spawn, and are removed on load and travel, within this radius of a town. */
+/** Normal open-world monsters never spawn, and are removed on load and travel, within 150 m of a town's built-up edge. */
 export const TOWN_CLEAR_RADIUS = 150;
+/** Outer radius of the monster clear area around a town: built-up edge + 150 m. */
+export function townClearRadius(town: TownCentre): number {
+  return townEdgeRadius(town) + TOWN_CLEAR_RADIUS;
+}
 
 /** Minimal town description needed by the rules (a TownFlat or a TownDef both satisfy it). */
 export interface TownCentre {
@@ -33,12 +38,12 @@ export function safeZoneRadius(town: TownCentre): number {
   return townEdgeRadius(town) + SAFE_ZONE_WIDTH;
 }
 
-/** True when (x, z) lies inside the no-spawn clear area (150 m) around any town centre. */
+/** True when (x, z) lies inside the no-spawn clear area (150 m from the built-up edge) around any town. */
 export function inTownSpawnExclusion(x: number, z: number, towns: readonly TownCentre[] = TOWN_FLATS): boolean {
-  const r2 = TOWN_CLEAR_RADIUS * TOWN_CLEAR_RADIUS;
   for (let i = 0; i < towns.length; i++) {
     const dx = x - towns[i].x, dz = z - towns[i].z;
-    if (dx * dx + dz * dz < r2) return true;
+    const r = townClearRadius(towns[i]);
+    if (dx * dx + dz * dz < r * r) return true;
   }
   return false;
 }

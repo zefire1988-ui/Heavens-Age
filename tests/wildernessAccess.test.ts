@@ -28,7 +28,9 @@ import { buildCitadel } from '../src/world/citadel';
 import { World, makeTownConifer } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { buildTownWilds } from '../src/world/wildsBuild';
-import { buildFloorField, stepOnFloor, applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, type FloorMoveResult, type FallState, type FloorSample } from '../src/world/floorField';
+import { buildFloorField, stepOnFloor, applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, type FloorField, type FloorMoveResult, type FallState, type FloorSample } from '../src/world/floorField';
+import { buildCitadelField } from '../src/world/citadelField';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
 import { applyGateOpenings, EXIT_DIRECTIONS, fieldHalfForTown, gateCorridorStart, GATE_PASSAGE_HALF } from '../src/world/townGates';
 import { CONTINENTS, TOWN_PLACES, townWorld, continentCenter } from '../shared/constants';
 import { groundHeight, TOWN_FLATS } from '../shared/world-data';
@@ -37,9 +39,9 @@ import {
   HUNTING_GROUNDS, huntingGroundForTown, huntingGroundsForContinent, inHuntingGroundReserve, starterTownAt,
   starterLevelBand, roadPlans, signEntriesFor, MIN_ROAD_LENGTH, STARTER_ZONE_RADIUS
 } from '../src/core/wilds';
-import { inTownSpawnExclusion } from '../src/core/spawnRules';
+import { inTownSpawnExclusion, townEdgeRadius } from '../src/core/spawnRules';
 
-interface BuiltTown { t: any; root: THREE.Group; field: ReturnType<typeof buildFloorField>; }
+interface BuiltTown { t: any; root: THREE.Group; field: FloorField; }
 
 function buildOne(place: typeof TOWN_PLACES[number], content: any): BuiltTown {
   const pos = townWorld(place.ox, place.oz, place.continent);
@@ -60,7 +62,9 @@ function buildOne(place: typeof TOWN_PLACES[number], content: any): BuiltTown {
     root = fake.townGroup.children[0];
   }
   root.updateMatrixWorld(true);
-  const field = buildFloorField(root, t.x, t.z, fieldHalfForTown(t.capital), t.y);
+  const field: FloorField = t.capital
+    ? buildCitadelField({ x: t.x, z: t.z, y: t.y })
+    : buildFloorField(root, t.x, t.z, fieldHalfForTown(false), t.y);
   applyGateOpenings(field, t.x, t.z, t.capital);
   return { t, root, field };
 }
@@ -112,7 +116,7 @@ test('one shared exit rule: four cardinal gates, corridor starts inside the plaz
   for (const capital of [true, false]) {
     const start = gateCorridorStart(capital), half = fieldHalfForTown(capital);
     assert.ok(GATE_PASSAGE_HALF >= 3.5 && GATE_PASSAGE_HALF <= 5, 'gate passage wide enough for the hero');
-    assert.ok(start < 48, 'corridor begins inside the citadel or town square');
+    assert.ok(start <= CITADEL_SPEC.innerHalf + 1, 'corridor begins inside the citadel gate passage or inside the small town plaza');
     assert.ok(half - start >= 14, 'corridor spans gatehouse, apron and the start of the wilds');
   }
 });
@@ -178,12 +182,13 @@ test('every gate has a merged dirt road at least 80 m past the apron and a signp
   void hv;
 });
 
-test('hunting grounds: 18 named grounds outside the 150 m clear ring, packs at 155-200 m, size 2-3, spaced, levels 1-3 in band', () => {
+test('hunting grounds: 18 named grounds outside the 150 m clear ring, packs at 155-200 m beyond the built-up edge, size 2-3, spaced, levels 1-3 in band', () => {
   assert.equal(HUNTING_GROUNDS.length, 18);
   const names = new Set<string>();
   for (const g of HUNTING_GROUNDS) {
     const place = TOWN_PLACES.find((p) => p.id === g.townId)!;
     const town = townWorld(place.ox, place.oz, place.continent);
+    const edge = townEdgeRadius({ x: town.x, z: town.z, capital: place.capital });
     const band = CONTINENTS[place.continent].levels;
     assert.ok(g.name.length > 3, `${g.id}: has a name`);
     assert.ok(!names.has(g.name), `${g.id}: name is unique`); names.add(g.name);
@@ -192,8 +197,8 @@ test('hunting grounds: 18 named grounds outside the 150 m clear ring, packs at 1
     for (const pack of g.packs) {
       assert.ok(pack.members.length >= 2 && pack.members.length <= 3, `${g.id}: pack size 2-3`);
       for (const m of pack.members) {
-        const d = Math.hypot(m.x - town.x, m.z - town.z);
-        assert.ok(d >= 155 && d <= 205, `${g.id}: member distance ${d.toFixed(1)} m is 155-200 m + spread`);
+        const d = Math.hypot(m.x - town.x, m.z - town.z) - edge;
+        assert.ok(d >= 155 && d <= 205, `${g.id}: member distance ${d.toFixed(1)} m beyond the edge is 155-200 m + spread`);
         assert.ok(!inTownSpawnExclusion(m.x, m.z, TOWN_FLATS), `${g.id}: outside the 150 m clear area`);
         assert.ok(m.level >= band[0] && m.level <= g.levelMax, `${g.id}: level ${m.level} in band`);
       }
@@ -203,7 +208,7 @@ test('hunting grounds: 18 named grounds outside the 150 m clear ring, packs at 1
       assert.ok(d >= 10, `${g.id}: packs are spaced (${d.toFixed(1)} m)`);
     }
     // Reserve is outside the town clear ring so the clear rule never deletes a hunting pack.
-    assert.ok(g.distance - g.radius >= 150, `${g.id}: ground reserve sits outside the 150 m clear ring`);
+    assert.ok(g.distance - g.radius >= edge + 150, `${g.id}: ground reserve sits outside the 150 m clear ring from the built-up edge`);
   }
 });
 
@@ -214,7 +219,8 @@ test('starter ground outside Vardfjell: Frostpine Glade, level 1-3, south of tow
   assert.equal(g.dir, 'south');
   const c0 = continentCenter(0);
   const townX = c0.x + TOWN_PLACES[0].ox, townZ = c0.z + TOWN_PLACES[0].oz;
-  assert.ok(g.z > townZ + 155 && g.z < townZ + 200, 'starter ground centre is 155-200 m south of town centre');
+  assert.ok(g.z > townZ + 400 && g.z < townZ + 455, 'starter ground centre is 177 m beyond the 250 m wall');
+  assert.equal(g.distance, 250 + 177, 'starter ground centre distance = wall 250 m + 177 m');
   assert.ok(Math.abs(g.x - townX) < 1e-6);
   for (const p of g.packs) for (const m of p.members) {
     assert.ok(m.level >= 1 && m.level <= 3, 'starter packs are level 1-3');
@@ -255,20 +261,20 @@ test('continent 0: every town has four open gates, road out and a reachable hunt
 test('first view at spawn faces south down the avenue to the open gate and road; camera sits behind the hero', () => {
   const save = newSave('WildsProbe');
   const c0 = continentCenter(0);
-  const heroX = c0.x + TOWN_PLACES[0].ox, heroZ = c0.z + TOWN_PLACES[0].oz + 34;
+  const heroX = c0.x + TOWN_PLACES[0].ox, heroZ = c0.z + TOWN_PLACES[0].oz + CITADEL_SPEC.spawnLocalZ;
   assert.ok(Math.abs(save.pos.x - heroX) < 1e-6 && Math.abs(save.pos.z - heroZ) < 1e-6);
   assert.equal(save.pos.yaw, 0);
   // Hero forward is (sin yaw, cos yaw): yaw 0 faces +z, south.
   const fwdX = Math.sin(save.pos.yaw), fwdZ = Math.cos(save.pos.yaw);
   assert.ok(fwdZ > 0.999 && Math.abs(fwdX) < 1e-6, 'hero faces south (+z), straight at the south gate');
   const ground = huntingGroundForTown('hearthvale')!;
-  const toGate = { x: c0.x + TOWN_PLACES[0].ox - heroX, z: c0.z + TOWN_PLACES[0].oz + 48 - heroZ };
+  const toGate = { x: c0.x + TOWN_PLACES[0].ox - heroX, z: c0.z + TOWN_PLACES[0].oz + CITADEL_SPEC.wallCenter - heroZ };
   assert.ok(toGate.z > 0 && Math.abs(toGate.x) < 1e-6, 'south gate is straight ahead');
   assert.ok(ground.z > heroZ, 'the starter road and hunting ground lie ahead in the same direction');
   // Camera boom (pitch 0.32, distance 10.5) sits north of the hero and looks south over the hero.
   const camZ = heroZ - Math.cos(0.32) * 10.5;
   assert.ok(camZ < heroZ, 'camera is north of the hero, looking south down the avenue');
-  assert.ok(camZ > c0.z + TOWN_PLACES[0].oz + 1, 'camera stays outside the central monument');
+  assert.ok(camZ > c0.z + TOWN_PLACES[0].oz + 150, 'camera stays far north of the central monument and inside the walls');
 });
 
 test('map and minimap draw roads, hunting ground icon + name and the safe ring', () => {

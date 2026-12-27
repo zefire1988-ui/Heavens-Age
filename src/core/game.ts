@@ -2541,19 +2541,28 @@ export class Game {
       return py < groundAt(px, pz) + 0.65 || this.world.cameraBlocked(px, py, pz);
     };
     let maxFrac = 1;
-    if (blockedAt(1)) {
+    {
+      // Scan the whole boom (not only its end) so a roof or wall crossed on the way can never be passed through.
       // Coarse scan, then a short bisection so the camera stops right in front of the wall, not a step short.
       let lo = 0;
-      const steps = 10;
-      for (let i = 1; i <= steps; i++) { const f = i / steps; if (blockedAt(f)) break; lo = f; }
-      let hi = Math.min(1, lo + 1 / steps);
-      for (let k = 0; k < 5; k++) { const mid = (lo + hi) * 0.5; if (blockedAt(mid)) hi = mid; else lo = mid; }
-      maxFrac = Math.max(0.06, lo);
+      const steps = 14;
+      let hit = false;
+      for (let i = 1; i <= steps; i++) {
+        const f = i / steps;
+        if (blockedAt(f)) { hit = true; break; }
+        lo = f;
+      }
+      if (hit) {
+        let hi = Math.min(1, lo + 1 / steps);
+        for (let k = 0; k < 5; k++) { const mid = (lo + hi) * 0.5; if (blockedAt(mid)) hi = mid; else lo = mid; }
+        maxFrac = Math.max(0.06, lo);
+      }
     }
-    // Never let a wall, slope or building squeeze the boom into the hero's back: keep a minimum boom and lift the
-    // camera over the blocker instead. The player can still zoom closer on purpose (the default boom is 10.5 m).
+    // Never let a wall, slope or building squeeze the boom right into the hero's back. If the boom is very short
+    // lift the camera over the blocker; when there is still a clear 2.2 m (or more) of boom (for example inside a
+    // walk-in room whose roof blocks the boom), keep the short boom inside instead of climbing over the roof.
     let lift = 0;
-    const minBoom = showcase ? boom : Math.min(boom, 5.2);
+    const minBoom = showcase ? boom : Math.min(boom, 2.2);
     const minFrac = Math.min(1, minBoom / boom);
     if (minFrac > maxFrac) {
       const px = lookX + dirX * boom * minFrac, pz = lookZ + dirZ * boom * minFrac;
@@ -2573,7 +2582,7 @@ export class Game {
     const lookY = baseLookY - squeeze * 0.95;
     const dist = boom * maxFrac;
     const tx = lookX + dirXe * dist, tz = lookZ + dirZe * dist;
-    let ty = lookY + spE * dist + squeeze * 2.2 + lift;
+    let ty = lookY + spE * dist + lift;
     if (this.dungeon) ty = Math.min(ty, 13.5);
     const g = groundAt(tx, tz);
     if (ty < g + 0.6) ty = g + 0.6;

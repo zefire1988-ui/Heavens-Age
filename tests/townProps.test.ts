@@ -81,7 +81,7 @@ test('festival lanterns are iron posts with a small warm lamp, not plain navy cy
     const ev = g.children.find((o: any) => o.userData.decor && o.position.length() < 0.01) as THREE.Group;
     assert.ok(ev, `continent ${id}: festival group missing`);
     const lanterns = ev.children.filter((o: any) => o.userData.lantern && o.position.y < 5) as THREE.Group[];
-    assert.equal(lanterns.length, 12, `continent ${id}: expected 12 lantern posts, got ${lanterns.length}`);
+    assert.equal(lanterns.length, 8, `continent ${id}: expected 8 evenly spaced lantern posts, got ${lanterns.length}`);
     for (const l of lanterns) {
       const core = l.children.find((c: any) => c.userData.lampPart === 'core') as THREE.Mesh;
       const frame = l.children.filter((c: any) => c.userData.lampPart === 'frame') as THREE.Mesh[];

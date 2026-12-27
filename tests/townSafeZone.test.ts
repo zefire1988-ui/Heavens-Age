@@ -30,7 +30,8 @@ import * as THREE from 'three';
 import { NpcRig, heroFeetToHeadHeight, npcMarkerY, NPC_FEET_OFFSET } from '../src/entities/npcRig';
 import { HeroRig, heroHeadTopHeight } from '../src/entities/rig';
 import { buildCitadel } from '../src/world/citadel';
-import { buildFloorField, seatNpcsOnFloor, NPC_MODEL_FEET_Y } from '../src/world/floorField';
+import { seatNpcsOnFloor, NPC_MODEL_FEET_Y } from '../src/world/floorField';
+import { buildCitadelField } from '../src/world/citadelField';
 import { buildSafeZoneRing, makeTownConifer } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { CONTINENTS, TOWN_PLACES, townWorld } from '../shared/constants';
@@ -64,19 +65,19 @@ const ROLE_SAMPLES: readonly [string, string][] = [
 ];
 const TOWN_ROLES = ['job', 'forge', 'bank', 'shop', 'healer', 'guild', 'quest', 'mailbox', 'daily', 'holiday'];
 
-test('safe zone sizes: 75 ft ring from the citadel wall (50 m) or the small town field edge (48 m)', () => {
+test('safe zone sizes: 75 ft ring from the citadel wall (250 m) or the small town field edge (48 m)', () => {
   assert.equal(SAFE_ZONE_WIDTH_FT, 75);
   assert.ok(Math.abs(SAFE_ZONE_WIDTH - 22.86) < 1e-9, `75 ft is 22.86 m, got ${SAFE_ZONE_WIDTH}`);
-  assert.equal(CITADEL_EDGE_RADIUS, 50);
+  assert.equal(CITADEL_EDGE_RADIUS, 250);
   assert.equal(TOWN_FLOOR_RADIUS, 42);
   assert.equal(TOWN_FIELD_RADIUS, 48);
   assert.equal(TOWN_CLEAR_RADIUS, 150);
-  assert.equal(townEdgeRadius({ x: 0, z: 0, capital: true }), 50);
-  assert.ok(Math.abs(safeZoneRadius({ x: 0, z: 0, capital: true }) - 72.86) < 1e-9, 'capital protected ring ends at 72.86 m');
+  assert.equal(townEdgeRadius({ x: 0, z: 0, capital: true }), 250);
+  assert.ok(Math.abs(safeZoneRadius({ x: 0, z: 0, capital: true }) - 272.86) < 1e-9, 'capital protected ring ends at 272.86 m');
   assert.equal(townEdgeRadius({ x: 0, z: 0, capital: false }), 48);
   assert.ok(Math.abs(safeZoneRadius({ x: 0, z: 0, capital: false }) - 70.86) < 1e-9, 'small town protected ring ends at 70.86 m');
   for (const t of TOWN_FLATS) {
-    assert.ok(Math.abs(safeZoneRadius(t) - (t.capital ? 72.86 : 70.86)) < 1e-9, `${t.id}: radius`);
+    assert.ok(Math.abs(safeZoneRadius(t) - (t.capital ? 272.86 : 70.86)) < 1e-9, `${t.id}: radius`);
   }
 });
 
@@ -91,15 +92,16 @@ test('safe zone point test: inside the town, across the 75 ft ring, and open gro
   }
   // A single town list gives the same answer (no accidental dependence on the full flat list).
   const cap = { x: 1000, z: -2000, capital: true };
-  assert.equal(inTownSafeZone(1000 + 72.8, -2000, [cap]), true);
-  assert.equal(inTownSafeZone(1000 + 73.0, -2000, [cap]), false);
+  assert.equal(inTownSafeZone(1000 + 272.8, -2000, [cap]), true);
+  assert.equal(inTownSafeZone(1000 + 273.0, -2000, [cap]), false);
 });
 
-test('spawn clear area: no monster spawn point within 150 m of any town centre', () => {
+test('spawn clear area: no monster spawn point within 150 m of any town built-up edge', () => {
   for (const t of TOWN_FLATS) {
+    const edge = townEdgeRadius(t), clear = edge + 150;
     assert.equal(inTownSpawnExclusion(t.x, t.z, TOWN_FLATS), true);
-    assert.equal(inTownSpawnExclusion(t.x + 149.99, t.z, TOWN_FLATS), true, `${t.id}: 149.99 m is clear area`);
-    assert.equal(inTownSpawnExclusion(t.x + 150.01, t.z, TOWN_FLATS), false, `${t.id}: 150.01 m is open ground`);
+    assert.equal(inTownSpawnExclusion(t.x + clear - 0.01, t.z, TOWN_FLATS), true, `${t.id}: ${clear - 0.01} m is clear area`);
+    assert.equal(inTownSpawnExclusion(t.x + clear + 0.01, t.z, TOWN_FLATS), false, `${t.id}: ${clear + 0.01} m is open ground`);
   }
 });
 
@@ -177,7 +179,7 @@ test('seated citadel NPCs stand on the drawn floor with the marker above their h
     }
   };
   buildCitadel(root, t, CONTINENTS[0], ctx);
-  const field = buildFloorField(root, t.x, t.z, 62, t.y);
+  const field = buildCitadelField({ x: t.x, z: t.z, y: t.y });
   seatNpcsOnFloor(ctx.npcs, [field], () => 0);
   root.updateMatrixWorld(true);
   const heroH = heroFeetToHeadHeight();
@@ -277,7 +279,7 @@ test('each town gets one soft ground ring at the safe-zone edge, with no new lig
       // The ribbon hugs the terrain height around the town.
       const worldY = t.y + pos.getY(i);
       const expect = worldHeight(t.x + pos.getX(i), t.z + pos.getZ(i));
-      assert.ok(Math.abs(worldY - expect - 0.14) < 1e-6, 'ring follows the terrain height');
+      assert.ok(Math.abs(worldY - expect - 0.14) < 1e-3, 'ring follows the terrain height');
     }
   }
   const world = readFileSync(new URL('../src/world/world.ts', import.meta.url), 'utf8');

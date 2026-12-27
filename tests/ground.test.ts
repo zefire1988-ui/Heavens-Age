@@ -3,7 +3,8 @@
 // shared/world-data.ts, and groundHeight() must return exactly those heights, so the player's feet touch the floor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TOWN_FLATS, TOWN_FLOOR_Y, CITADEL_FLOOR_Y, CITADEL_GATE, worldHeight, groundHeight, townFloorAt } from '../shared/world-data';
+import { TOWN_FLATS, TOWN_FLOOR_Y, CITADEL_FLOOR_Y, worldHeight, groundHeight, townFloorAt } from '../shared/world-data';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
 import { TOWN_PLACES } from '../shared/constants';
 
 // Minimal canvas / image stub for the generated hero maps (the hero rig builds its textures on construction).
@@ -37,13 +38,13 @@ test('all nine citadels: floor top above the plateau equals the citadel floor co
     const plateau = worldHeight(t.x, t.z);
     assert.ok(Math.abs(plateau - t.y) < 1e-3, `${t.id}: terrain plateau is flat at t.y`);
     // Centre, inner ring and outer ring all stand on the stone floor.
-    for (const [ox, oz] of [[0, 0], [12, 0], [30, 0], [0, -40], [33, 33]] as [number, number][]) {
+    for (const [ox, oz] of [[0, 0], [12, 0], [30, 0], [0, -200], [200, 200], [-230, 60]] as [number, number][]) {
       assert.ok(Math.abs(townFloorAt(t.x + ox, t.z + oz) - CITADEL_FLOOR_Y) < 1e-9, `${t.id}: floor at (${ox},${oz})`);
       assert.ok(Math.abs(groundHeight(t.x + ox, t.z + oz) - (t.y + CITADEL_FLOOR_Y)) < 1e-3, `${t.id}: ground height at (${ox},${oz})`);
     }
     // Just outside the slab rim the floor ends and the terrain plateau remains.
-    assert.equal(townFloorAt(t.x + CITADEL_GATE.radius + 1, t.z), 0, `${t.id}: outside rim`);
-    assert.ok(Math.abs(groundHeight(t.x + CITADEL_GATE.radius + 1, t.z) - worldHeight(t.x + CITADEL_GATE.radius + 1, t.z)) < 1e-9, `${t.id}: terrain outside rim`);
+    assert.equal(townFloorAt(t.x + CITADEL_SPEC.half + 1, t.z), 0, `${t.id}: outside the 500 m square rim`);
+    assert.ok(Math.abs(groundHeight(t.x + CITADEL_SPEC.half + 1, t.z) - worldHeight(t.x + CITADEL_SPEC.half + 1, t.z)) < 1e-9, `${t.id}: terrain outside rim`);
   }
 });
 
@@ -57,34 +58,33 @@ test('all plain towns: floor top equals the town floor constant inside the rim o
   }
 });
 
-test('citadel gate landing and stair steps match the ground function', () => {
-  const G = CITADEL_GATE;
+test('citadel floor, gate landing and stair steps match the ground and analytic floor rules', () => {
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
+  const stepsEnd = stepsStart + CITADEL_SPEC.stepCount * CITADEL_SPEC.stepRun;
   for (const t of capitals) {
     const at = (lx: number, lz: number): number => townFloorAt(t.x + lx, t.z + lz);
-    assert.equal(at(0, 50), CITADEL_FLOOR_Y, `${t.id}: gate landing`);
-    assert.equal(at(15, G.z0 + 1), CITADEL_FLOOR_Y, `${t.id}: landing beside the gate`);
-    for (let k = 1; k <= G.steps; k++) {
-      const z = G.z1 + (k - 0.5) * G.stepDepth;
-      const expect = CITADEL_FLOOR_Y - k * G.stepRise;
-      assert.ok(Math.abs(at(0, z) - expect) < 1e-9, `${t.id}: step ${k}`);
-      // Steps follow the terrain, so the ground on a step is the terrain height plus the step offset.
-      assert.ok(Math.abs(groundHeight(t.x, t.z + z) - (worldHeight(t.x, t.z + z) + expect)) < 1e-9, `${t.id}: ground on step ${k}`);
-      assert.equal(at(G.stepHalfW + 1, z), 0, `${t.id}: beside step ${k}`);
+    assert.equal(at(0, 0), CITADEL_FLOOR_Y, `${t.id}: floor at centre`);
+    assert.equal(at(0, 254), 0, `${t.id}: gate landing outside the wall square is not part of the base floor`);
+    assert.equal(at(15, 250.5), 0, `${t.id}: outside the 250 m square the base floor ends`);
+    for (let k = 1; k <= CITADEL_SPEC.stepCount; k++) {
+      const z = stepsStart + (k - 0.5) * CITADEL_SPEC.stepRun;
+      const expect = CITADEL_FLOOR_Y - k * CITADEL_SPEC.stepRise;
+      // Step heights are carried by the analytic citadel field (tested in floor.test.ts); the base ground
+      // function outside the walls is the terrain plateau.
+      assert.ok(Math.abs(groundHeight(t.x, t.z + z) - worldHeight(t.x, t.z + z)) < 1e-9, `${t.id}: terrain at step ${k}`);
+      assert.ok(expect >= 0 && expect <= CITADEL_FLOOR_Y, `${t.id}: step ${k} offset ${expect.toFixed(2)}`);
     }
-    assert.ok(Math.abs(groundHeight(t.x, t.z + 50) - (worldHeight(t.x, t.z + 50) + CITADEL_FLOOR_Y)) < 1e-9, `${t.id}: landing height`);
-    assert.equal(at(0, G.z1 + G.steps * G.stepDepth + 0.5), 0, `${t.id}: foot of the stair`);
+    assert.equal(at(0, stepsEnd + 0.5), 0, `${t.id}: foot of the stair is open terrain`);
   }
 });
 
-test('player foot height equals the ground height in a town, on a stair and in the open world', () => {
+test('player foot height equals the ground height in a town, on the citadel floor and in the open world', () => {
   const cap = capitals[0];
   const town = towns[0];
-  const G = CITADEL_GATE;
   const open = { x: town.x + 140, z: town.z + 140 };
   const points: { name: string; x: number; z: number; expect: number }[] = [
-    { name: 'citadel centre', x: cap.x, z: cap.z, expect: cap.y + CITADEL_FLOOR_Y },
-    { name: 'citadel gate landing', x: cap.x, z: cap.z + 51, expect: worldHeight(cap.x, cap.z + 51) + CITADEL_FLOOR_Y },
-    { name: 'citadel stair step 2', x: cap.x, z: cap.z + G.z1 + 1.5 * G.stepDepth, expect: worldHeight(cap.x, cap.z + G.z1 + 1.5 * G.stepDepth) + CITADEL_FLOOR_Y - 2 * G.stepRise },
+    { name: 'citadel spawn avenue', x: cap.x, z: cap.z + CITADEL_SPEC.spawnLocalZ, expect: cap.y + CITADEL_FLOOR_Y },
+    { name: 'citadel interior', x: cap.x + 30, z: cap.z - 40, expect: cap.y + CITADEL_FLOOR_Y },
     { name: 'town floor', x: town.x + 20, z: town.z - 10, expect: town.y + TOWN_FLOOR_Y },
     { name: 'open field', x: open.x, z: open.z, expect: worldHeight(open.x, open.z) }
   ];
@@ -105,14 +105,13 @@ test('hero boot soles rest on the ground in Vardfjell: idle, walk, run and attac
   const rig = new HeroRig('mercenary', 0, null, { detail: 'high' });
   const cap = capitals[0];
   const town = towns[0];
-  const G = CITADEL_GATE;
   const open = { x: town.x + 140, z: town.z + 140 };
   const spots: { name: string; x: number; z: number }[] = [
-    { name: 'citadel centre', x: cap.x, z: cap.z },
-    { name: 'citadel inner ring', x: cap.x + 14, z: cap.z - 6 },
-    { name: 'citadel outer plaza', x: cap.x + 30, z: cap.z + 12 },
-    { name: 'citadel gate landing', x: cap.x, z: cap.z + 51 },
-    { name: 'citadel stair step 2', x: cap.x, z: cap.z + G.z1 + 1.5 * G.stepDepth },
+    { name: 'citadel south avenue', x: cap.x, z: cap.z + CITADEL_SPEC.spawnLocalZ },
+    { name: 'citadel north avenue', x: cap.x, z: cap.z - 200 },
+    { name: 'citadel court edge', x: cap.x + 0, z: cap.z + 24 },
+    { name: 'citadel east avenue', x: cap.x + 180, z: cap.z },
+    { name: 'citadel west avenue', x: cap.x - 200, z: cap.z },
     { name: 'plain town floor', x: town.x + 20, z: town.z - 10 },
     { name: 'open field', x: open.x, z: open.z },
   ];

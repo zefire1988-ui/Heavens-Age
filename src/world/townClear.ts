@@ -4,14 +4,19 @@
 import * as THREE from 'three';
 import { makeBlocker, anyBlockerContains, type CamBlocker } from '../../shared/cameraBlock';
 import { pickFloorField, type FloorField, type FloorSample } from './floorField';
+import { CITADEL_SPEC } from '../../shared/citadelSpec';
 
 export interface TownArrival { x: number; y: number; z: number }
 
-/** Local offsets tried in order. The south gate avenue (0, 34) is clear in all nine citadels and all small towns. */
+/** Local offsets tried in order. The south gate avenue spot is clear in all nine citadels and all small towns. */
+const CAP_SPAWN_Z = CITADEL_SPEC.spawnLocalZ;
 export const TOWN_ARRIVAL_OFFSETS: readonly [number, number][] = [
+  [0, CAP_SPAWN_Z], [0, CAP_SPAWN_Z - 4], [0, CAP_SPAWN_Z + 4], [0, CAP_SPAWN_Z - 10], [0, CAP_SPAWN_Z + 10],
+  [3, CAP_SPAWN_Z], [-3, CAP_SPAWN_Z], [6, CAP_SPAWN_Z], [-6, CAP_SPAWN_Z],
   [0, 34], [0, 30], [0, 38], [0, 26], [0, 42], [0, 22], [0, 44],
   [3, 34], [-3, 34], [6, 34], [-6, 34], [10, 30], [-10, 30], [14, 34], [-14, 34],
-  [20, 30], [-20, 30], [16, 20], [-16, 20], [0, 52], [0, 56], [0, 18]
+  [20, 30], [-20, 30], [16, 20], [-16, 20], [0, 52], [0, 56], [0, 18],
+  [0, CAP_SPAWN_Z - 20], [0, CAP_SPAWN_Z + 20], [8, CAP_SPAWN_Z], [-8, CAP_SPAWN_Z]
 ];
 
 /** Collects tight boxes around the solid town and citadel buildings so the camera never sits inside a wall. */
@@ -20,6 +25,15 @@ export function collectCamBlockers(root: THREE.Object3D): CamBlocker[] {
   root.updateMatrixWorld(true);
   const wp = new THREE.Vector3();
   root.traverse((o) => {
+    // Solid roof volumes (walk-in buildings): keep the camera out of roof slabs and ceilings.
+    const vol = (o.userData as any).camRoof as { w: number; d: number; y0: number; y1: number } | undefined;
+    if (vol) {
+      const e = o.matrixWorld.elements;
+      const yaw = Math.atan2(e[8], e[0]);
+      o.getWorldPosition(wp);
+      const hy = (vol.y1 - vol.y0) / 2, ly = (vol.y1 + vol.y0) / 2;
+      out.push(makeBlocker(wp.x, wp.y, wp.z, yaw, vol.w / 2, hy, vol.d / 2, 0, ly, 0));
+    }
     const mesh = o as THREE.Mesh;
     if (!(mesh as any).isMesh) return;
     // Merged citadel meshes carry the blocker boxes of every piece that was folded into them.

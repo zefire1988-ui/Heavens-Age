@@ -4,6 +4,7 @@
 import { CONTINENTS, TOWN_PLACES, townWorld } from '../../shared/constants';
 import { TOWN_FLATS } from '../../shared/world-data';
 import { EXIT_DIRECTIONS, roadStartRadius, type ExitDirId } from '../world/townGates';
+import { townEdgeRadius } from './spawnRules';
 
 export interface WildPackMember { dx: number; dz: number; level: number; }
 export interface WildPack {
@@ -15,7 +16,7 @@ export interface HuntingGround {
   id: string; townId: string; townName: string; name: string;
   dir: ExitDirId; dx: number; dz: number;
   /** Distance of the ground centre from the town centre (metres); packs sit 18 m before and after it. */
-  distance: number; radius: number;
+  distance: number; /** Distance of the ground centre beyond the town's built-up edge (metres). */ edgeDistance: number; radius: number;
   levelMin: number; levelMax: number;
   x: number; z: number;
   packs: WildPack[];
@@ -28,8 +29,10 @@ export const PACK_SPACING = 18;
 export const PACK_SIZES: readonly number[] = [2, 3, 2];
 const PACK_LATERAL: readonly number[] = [-4, 4, 0];
 const MEMBER_OFFSETS: readonly [number, number][] = [[-1.6, 0.2], [1.6, 0.2], [0, -1.8]];
-/** Every hunting ground centre sits at this distance from its town centre: packs land at 159-195 m (outside 150 m). */
-export const HUNTING_GROUND_DISTANCE = 177;
+/** Every hunting ground centre sits this far beyond the built-up edge: packs land 159-195 m beyond it (outside the 150 m clear ring). */
+export const HUNTING_GROUND_EDGE_DISTANCE = 177;
+/** Kept as the old name for the edge distance (it is no longer measured from the town centre). */
+export const HUNTING_GROUND_DISTANCE = HUNTING_GROUND_EDGE_DISTANCE;
 /** Radius reserved for a hunting ground: random spawns never appear inside it. */
 export const HUNTING_GROUND_RADIUS = 24;
 /** Normal monsters within this distance of any town are starter monsters only: no elites or champions. */
@@ -54,10 +57,12 @@ function makeHuntingGround(index: number): HuntingGround {
   const c = CONTINENTS[place.continent];
   const levelMin = c.levels[0], levelMax = Math.min(c.levels[0] + 2, c.levels[1]);
   const dir = EXIT_DIRECTIONS[0]; // south road
-  const gx = pos.x + dir.dx * HUNTING_GROUND_DISTANCE, gz = pos.z + dir.dz * HUNTING_GROUND_DISTANCE;
+  const edge = townEdgeRadius({ x: pos.x, z: pos.z, capital: place.capital });
+  const centreDistance = edge + HUNTING_GROUND_EDGE_DISTANCE;
+  const gx = pos.x + dir.dx * centreDistance, gz = pos.z + dir.dz * centreDistance;
   const packs: WildPack[] = [];
   for (let p = 0; p < PACK_SIZES.length; p++) {
-    const along = HUNTING_GROUND_DISTANCE + (p - 1) * PACK_SPACING;
+    const along = centreDistance + (p - 1) * PACK_SPACING;
     const lateral = PACK_LATERAL[p];
     const px = pos.x + dir.dx * along + (-dir.dz) * lateral;
     const pz = pos.z + dir.dz * along + dir.dx * lateral;
@@ -73,7 +78,7 @@ function makeHuntingGround(index: number): HuntingGround {
   return {
     id: `hg_${place.id}`, townId: place.id, townName: place.name, name: GROUND_NAMES[index] ?? `${place.name} Hunting Ground`,
     dir: dir.id, dx: dir.dx, dz: dir.dz,
-    distance: HUNTING_GROUND_DISTANCE, radius: HUNTING_GROUND_RADIUS,
+    distance: centreDistance, edgeDistance: HUNTING_GROUND_EDGE_DISTANCE, radius: HUNTING_GROUND_RADIUS,
     levelMin, levelMax, x: gx, z: gz, packs
   };
 }
@@ -110,12 +115,17 @@ export function inHuntingGroundReserve(x: number, z: number, margin = 0): boolea
   return false;
 }
 
-/** Town whose 250 m starter zone contains (x, z), else null. */
+/** Radius of the starter-monster zone around a town: built-up edge + 250 m (covers the edge+159..195 m hunting packs). */
+export function starterZoneRadius(town: { x: number; z: number; capital?: boolean }): number {
+  return townEdgeRadius(town) + STARTER_ZONE_RADIUS;
+}
+
+/** Town whose starter zone contains (x, z), else null. */
 export function starterTownAt(x: number, z: number) {
-  const r2 = STARTER_ZONE_RADIUS * STARTER_ZONE_RADIUS;
   for (const t of TOWN_FLATS) {
+    const r = starterZoneRadius(t);
     const dx = x - t.x, dz = z - t.z;
-    if (dx * dx + dz * dz <= r2) return t;
+    if (dx * dx + dz * dz <= r * r) return t;
   }
   return null;
 }

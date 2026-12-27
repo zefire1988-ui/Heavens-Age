@@ -36,7 +36,9 @@ import { buildCitadel } from '../src/world/citadel';
 import { addTownFloor, makeTownConifer } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { CONTINENTS, TOWN_PLACES, townWorld } from '../shared/constants';
-import { CITADEL_FLOOR_Y, CITADEL_GATE, TOWN_FLOOR_Y, worldHeight } from '../shared/world-data';
+import { CITADEL_FLOOR_Y, TOWN_FLOOR_Y, worldHeight } from '../shared/world-data';
+import { CITADEL_SPEC } from '../shared/citadelSpec';
+import { buildCitadelField } from '../src/world/citadelField';
 import {
   applyFloorSurface, buildFloorField, canStep, pickFloorField, stepOnFloor, walkableHeight,
   CLIMB_LIMIT, FLOOR_MAX_RISE, FLOOR_MIN_AREA, FLOOR_MIN_NY, STEP_LIMIT,
@@ -148,74 +150,68 @@ function walk(field: FloorField, start: { x: number; z: number }, dir: { x: numb
   return { x, z, y, grounded: fall.grounded, reads, minStep, maxStep, frames: ran };
 }
 
-// ------------------------------------------------------------------ Vardfjell citadel (Hearthvale) floor field
+// ------------------------------------------------------------------ Vardfjell citadel (Hearthvale) analytic floor
 
 const capRoot = buildCitadelRoot(0, cap);
-const capField = buildFloorField(capRoot, cap.x, cap.z, 62, cap.y);
+const capField = buildCitadelField({ x: cap.x, z: cap.z, y: cap.y });
+const F = cap.y + CITADEL_FLOOR_Y;
 
-test('Vardfjell citadel: the floor field is built from the real drawn meshes on a 0.5 m grid', () => {
-  assert.equal(capField.cell, 0.5);
-  assert.ok(capField.triangles > 1000, `only ${capField.triangles} upward triangles sampled from the citadel`);
+test('Vardfjell citadel: analytic floor field, no 500 m sampled grid', () => {
+  assert.equal(capField.analytic, true);
+  assert.equal(capField.cols, 0); assert.equal(capField.rows, 0);
+  assert.equal(capField.cell, 0.5, 'cell size kept for the shared floor interface');
+  assert.equal(capField.height.length, 0, 'no sampled height grid storage');
+  assert.equal(capField.standable.length, 0, 'no sampled standable grid storage');
+  assert.equal(capField.triangles, 0, 'no mesh triangles sampled');
   assert.equal(capField.meshLookups, 0, 'building the field never uses per-frame mesh lookups');
-  assert.ok(capField.height instanceof Float32Array && capField.standable instanceof Uint8Array);
 });
 
-test('Vardfjell citadel: field height equals the drawn surface top on plaza, inlay, landing, gate stairs, plinth and shelf', () => {
-  const G = CITADEL_GATE;
-  // [name, local x, local z, expected offset above the plateau t.y]
-  const spots: [string, number, number, number | null][] = [
-    ['monument plinth top (centre)', 0, 0, 0.72 + 2.0],
-    ['inner inlay', 18, 0, CITADEL_FLOOR_Y + 0.001],
-    ['outer plaza', 30, 12, CITADEL_FLOOR_Y],
-    ['gate landing south of the plinth', 0, 54.25, null], // top follows the terrain, checked against the raycast and worldHeight
-    ['gate step 1', 0, G.z1 + 0.5 * G.stepDepth, null],
-    ['gate step 2', 0, G.z1 + 1.5 * G.stepDepth, null],
-    ['gate step 3', 0, G.z1 + 2.5 * G.stepDepth, null],
-    ['monument plinth step 1', 13.25, -0.25, 0.72 + 0.6],
-    ['monument plinth step 2', 12.75, -0.25, 0.72 + 1.3],
-    ['monument plinth step 3', 12.25, -0.25, 0.72 + 2.0],
+test('Vardfjell citadel: analytic field height equals the drawn surface top on plaza, avenue, landing, gate steps, terrace and role room', () => {
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
+  const spots: [string, number, number, number][] = [
+    ['plaza', 30, 12, CITADEL_FLOOR_Y],
+    ['avenue', 0, 200, CITADEL_FLOOR_Y],
+    ['gate landing', 0, 254.25, CITADEL_FLOOR_Y],
+    ['gate step 1', 0, stepsStart + 0.5 * CITADEL_SPEC.stepRun, CITADEL_FLOOR_Y - CITADEL_SPEC.stepRise],
+    ['gate step 2', 0, stepsStart + 1.5 * CITADEL_SPEC.stepRun, CITADEL_FLOOR_Y - 2 * CITADEL_SPEC.stepRise],
+    ['gate step 3', 0, stepsStart + 2.5 * CITADEL_SPEC.stepRun, CITADEL_FLOOR_Y - 3 * CITADEL_SPEC.stepRise],
+    ['role-room interior', -19.2, -90, CITADEL_FLOOR_Y + 0.05],
+    ['guild terrace top', 110, -140, 1.8]
   ];
   for (const [name, ox, oz, expect] of spots) {
-    const c = cellNear(capField, cap.x, cap.z, ox, oz);
-    const drawn = drawnTop(capRoot, c.x, c.z, worldHeight(c.x, c.z));
-    assert.ok(drawn !== null, `${name}: drawn surface found at cell (${(c.x - cap.x).toFixed(2)}, ${(c.z - cap.z).toFixed(2)})`);
-    assert.ok(Math.abs(c.sample.height - drawn!) < 0.002, `${name}: field ${c.sample.height.toFixed(3)} vs drawn ${drawn!.toFixed(3)}`);
-    assert.equal(c.sample.standable, true, `${name}: standable`);
-    if (expect !== null) {
-      assert.ok(Math.abs(c.sample.height - (cap.y + expect)) < 0.005, `${name}: height ${(c.sample.height - cap.y).toFixed(3)} above plateau, expected ${expect}`);
-    } else {
-      // Slabs on the gate and stairs follow the terrain plus the documented step offset.
-      const localZ = c.z - cap.z;
-      const k = localZ > G.z1 ? Math.ceil((localZ - G.z1) / G.stepDepth) : 0;
-      const offset = CITADEL_FLOOR_Y - k * G.stepRise;
-      assert.ok(Math.abs(c.sample.height - (worldHeight(c.x, c.z) + offset)) < 0.15, `${name}: terrain-following slab height near the documented offset`);
-    }
+    const x = cap.x + ox, z = cap.z + oz;
+    const s = capField.sample(x, z);
+    const drawn = drawnTop(capRoot, x, z, worldHeight(x, z));
+    assert.ok(drawn !== null, `${name}: drawn surface found at (${ox}, ${oz})`);
+    assert.ok(Math.abs(s.height - drawn!) < 0.002, `${name}: field ${(s.height - cap.y).toFixed(3)} vs drawn ${(drawn! - cap.y).toFixed(3)}`);
+    assert.equal(s.standable, true, `${name}: standable`);
+    assert.ok(Math.abs(s.height - (cap.y + expect)) < 0.005, `${name}: height ${(s.height - cap.y).toFixed(3)} above plateau, expected ${expect}`);
   }
-  // Outside the built-up rim the field returns the base terrain/logical floor.
-  assert.equal(pickFloorField([capField], cap.x + 70, cap.z), null);
+  // Outside the 270 m analytic square the field is not used.
+  assert.equal(pickFloorField([capField], cap.x + 280, cap.z), null);
 });
 
-test('Vardfjell citadel: the hero root equals the drawn surface top and the boot soles sit on it', () => {
+test('Vardfjell citadel: the hero root equals the field surface and the boot soles sit on it', () => {
   const rig = new HeroRig('mercenary', 0, null, { detail: 'high' });
   const v = new THREE.Vector3();
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
   const spots: [string, number, number][] = [
     ['plaza', 30, 12],
-    ['plinth step 1', 13.25, -0.25],
-    ['plinth step 2', 12.75, -0.25],
-    ['gate landing', 0, 52],
-    ['gate step 2', 0, CITADEL_GATE.z1 + 1.5 * CITADEL_GATE.stepDepth],
-    ['gatehouse plinth', 0, 50],
+    ['avenue', 0, 200],
+    ['gate landing', 0, 252],
+    ['gate step 2', 0, stepsStart + 1.5 * CITADEL_SPEC.stepRun],
+    ['role-room interior', -19.2, -90],
+    ['guild terrace top', 110, -140]
   ];
   for (const [name, ox, oz] of spots) {
-    const c = cellNear(capField, cap.x, cap.z, ox, oz);
-    const drawn = drawnTop(capRoot, c.x, c.z, worldHeight(c.x, c.z));
+    const x = cap.x + ox, z = cap.z + oz;
+    const drawn = drawnTop(capRoot, x, z, worldHeight(x, z));
     assert.ok(drawn !== null, `${name}: drawn surface`);
-    // Spawn/teleport snap: root height is the field height (the drawn top), not the terrain or base floor.
-    const rootY = walkableHeight(capField, c.x, c.z);
+    const rootY = capField.sample(x, z).height;
     assert.ok(Math.abs(rootY - drawn!) < 0.002, `${name}: root height ${rootY.toFixed(3)} equals drawn top ${drawn!.toFixed(3)}`);
     let low = Infinity, high = -Infinity;
     for (let i = 0; i < 45; i++) {
-      rig.root.position.set(c.x, rootY, c.z);
+      rig.root.position.set(x, rootY, z);
       rig.root.rotation.set(0, 0.4, 0);
       rig.update(1 / 60, i / 60, { state: 'idle', move: 0, attack: -1, cast: -1 });
       rig.root.updateMatrixWorld(true);
@@ -268,102 +264,109 @@ test('Hearthvale plain-town plaza: field equals the drawn floor and the sloped r
   assert.equal(res.grounded, true);
 });
 
-test('Emberreach causeway ramp: field equals the drawn deck, and a 0.25 m rise is climbable', () => {
+test('Emberreach gate apron and steps: analytic field equals the drawn surface and each 0.15 m step is climbable', () => {
   const place = TOWN_PLACES.find((p) => p.id === 'cinderhold')!;
   const pos = townWorld(place.ox, place.oz, place.continent);
   const t = { id: place.id, name: place.name, continent: 5, capital: true, x: pos.x, y: place.y, z: pos.z, desc: '' } as any;
   const root = buildCitadelRoot(5, t);
-  const field = buildFloorField(root, t.x, t.z, 62, t.y);
-  const c = cellNear(field, t.x, t.z, 0, 60.25);
-  const drawn = drawnTop(root, c.x, c.z, worldHeight(c.x, c.z));
-  assert.ok(drawn !== null, 'causeway deck drawn');
-  assert.ok(Math.abs(c.sample.height - drawn!) < 0.01, `causeway field ${c.sample.height.toFixed(3)} vs drawn ${drawn!.toFixed(3)}`);
-  const terrainY = worldHeight(c.x, c.z);
-  assert.ok(c.sample.height > terrainY + 0.1 && c.sample.height < terrainY + 0.45, `causeway deck is a low ramp above the terrain (${(c.sample.height - terrainY).toFixed(2)} m)`);
-  assert.equal(canStep(c.sample, terrainY), true, 'causeway deck is a low step, not a wall');
+  const field = buildCitadelField({ x: t.x, z: t.z, y: t.y });
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
+  for (let k = 1; k <= CITADEL_SPEC.stepCount; k++) {
+    const oz = stepsStart + (k - 0.5) * CITADEL_SPEC.stepRun;
+    const x = t.x, z = t.z + oz;
+    const s = field.sample(x, z);
+    if (k === CITADEL_SPEC.stepCount) { assert.ok(Math.abs(s.height - t.y) < 1e-6, 'Emberreach last step meets the plateau'); }
+    else {
+    const drawn = drawnTop(root, x, z, worldHeight(x, z));
+    assert.ok(drawn !== null, `Emberreach step ${k}: drawn surface`);
+    assert.ok(Math.abs(s.height - drawn!) < 0.005, `Emberreach step ${k}: field ${(s.height - t.y).toFixed(3)} vs drawn ${(drawn! - t.y).toFixed(3)}`);
+    }
+    const below = field.sample(x, z - CITADEL_SPEC.stepRun).height;
+    assert.ok(below - s.height <= STEP_LIMIT + 1e-6, `Emberreach step ${k} rise is within the step limit`);
+    assert.equal(canStep(s, below), true, `Emberreach step ${k} is climbable`);
+  }
 });
 
 // ------------------------------------------------------------------ Blocking, sliding, climbing, falling
 
-test('a tall ledge blocks movement (house plinth, 1.35 m above the floor) and the hero slides along it', () => {
-  // A Vardfjell house plinth is drawn 1.35 m above the citadel floor: taller than the climb limit, so it is a wall.
-  const floor = cellNear(capField, cap.x, cap.z, 30.25, 16.25);
-  assert.ok(Math.abs(floor.sample.height - (cap.y + CITADEL_FLOOR_Y)) < 0.01, 'hero starts on the citadel floor');
-  const ledge = cellNear(capField, cap.x, cap.z, 32.25, 16.25);
-  const ledgeRise = ledge.sample.height - floor.sample.height;
-  assert.ok(ledgeRise > CLIMB_LIMIT, `house plinth is ${ledgeRise.toFixed(2)} m above the floor (taller than ${CLIMB_LIMIT} m)`);
-  assert.equal(canStep(ledge.sample, floor.sample.height), false, 'tall ledge is not a step');
-  // Push straight into the house: the hero stops at the plinth, never climbs or enters it.
-  const straight = walk(capField, { x: floor.x, z: floor.z }, { x: 1, z: 0 }, 120);
-  assert.ok(straight.x < cap.x + 32.0 + 1e-6, `blocked before the house plinth (x=${(straight.x - cap.x).toFixed(2)})`);
-  assert.ok(Math.abs(straight.y - floor.sample.height) < 1e-6, 'hero height stays on the floor while blocked');
-  // Push diagonally into the plinth from the cell just in front of it: x is blocked, z slides along the ledge.
-  const start = cellNear(capField, cap.x, cap.z, 31.75, 16.25);
-  const slide = walk(capField, { x: start.x, z: start.z }, { x: Math.SQRT1_2, z: Math.SQRT1_2 }, 8);
-  assert.ok(slide.x < cap.x + 32.0 + 1e-6, `no penetration into the ledge while sliding (x=${(slide.x - cap.x).toFixed(2)})`);
-  assert.ok(slide.z > start.z + 0.5, `hero slid along the ledge (dz=${(slide.z - start.z).toFixed(2)})`);
+test('a tall solid (chapel wall, 4 m above the floor) blocks movement and the hero slides along it', () => {
+  // The chapel is a solid building beside the west avenue: far taller than the climb limit, so it is a wall.
+  const floor = capField.sample(cap.x - 24, cap.z + 61.9);
+  assert.ok(Math.abs(floor.height - F) < 0.01 && floor.standable, 'hero starts on the citadel floor');
+  const ledge = capField.sample(cap.x - 24, cap.z + 61.4);
+  const ledgeRise = ledge.height - floor.height;
+  assert.ok(ledgeRise > CLIMB_LIMIT, `chapel wall is ${ledgeRise.toFixed(2)} m above the floor (taller than ${CLIMB_LIMIT} m)`);
+  assert.equal(ledge.standable, false, 'solid wall cell is not standable');
+  assert.equal(canStep(ledge, floor.height), false, 'tall ledge is not a step');
+  // Push straight into the chapel wall: the hero stops at the wall, never climbs or enters it.
+  const straight = walk(capField, { x: cap.x - 24, z: cap.z + 61.9 }, { x: 0, z: -1 }, 120);
+  assert.ok(straight.z > cap.z + 61.5 - 1e-6, `blocked before the chapel wall (z=${(straight.z - cap.z).toFixed(2)})`);
+  assert.ok(Math.abs(straight.y - floor.height) < 1e-6, 'hero height stays on the floor while blocked');
+  // Push diagonally into the wall: z is blocked, x slides along the wall.
+  const slide = walk(capField, { x: cap.x - 23.8, z: cap.z + 61.9 }, { x: Math.SQRT1_2, z: -Math.SQRT1_2 }, 8);
+  assert.ok(slide.z > cap.z + 61.5 - 1e-6, `no penetration into the wall while sliding (z=${(slide.z - cap.z).toFixed(2)})`);
+  assert.ok(slide.x > cap.x - 23.8 + 0.5, `hero slid along the wall (dx=${(slide.x - (cap.x - 23.8)).toFixed(2)})`);
 });
 
-test('monument plinth steps (0.72 m risers) and the citadel gate are climbable: the hero walks onto the plaza and back down', () => {
-  // The Vardfjell monument stands on the stepped stone plinth from Paul's screenshot. Each riser (0.72 m) is below
-  // the climb limit, so the hero steps up onto the drawn plinth steps and stands on their tops instead of sinking.
-  const footOfPlinth = cellNear(capField, cap.x, cap.z, 15.75, -0.25);
-  assert.ok(Math.abs(footOfPlinth.sample.height - (cap.y + CITADEL_FLOOR_Y + 0.01)) < 0.02, 'hero starts on the plaza in front of the plinth');
-  const upPlinth = walk(capField, { x: footOfPlinth.x, z: footOfPlinth.z }, { x: -1, z: 0 }, 20);
-  assert.ok(upPlinth.x < cap.x + 13.5, `hero stepped onto the plinth (x=${(upPlinth.x - cap.x).toFixed(2)})`);
-  assert.ok(upPlinth.y > cap.y + 1.3, `hero stands on the drawn plinth step top (y offset ${(upPlinth.y - cap.y).toFixed(2)})`);
-  assert.ok(Math.abs(upPlinth.y - capField.sample(upPlinth.x, upPlinth.z).height) < 1e-6, 'feet on the drawn plinth surface');
-
-  // Gate route: from the terrain south of the gate, down the three gate steps, onto the gatehouse plinth (1.4 m)
-  // and down onto the plaza floor; then back out the same way.
-  const G = CITADEL_GATE;
-  const foot = cellNear(capField, cap.x, cap.z, 0, G.z1 + G.steps * G.stepDepth + 2.0);
-  const startY = foot.sample.height;
-  assert.ok(startY > cap.y + 1, `starts on the rising terrain outside the gate (y offset ${(startY - cap.y).toFixed(2)})`);
-  const up = walk(capField, { x: foot.x, z: foot.z }, { x: 0, z: -1 }, 120);
-  assert.ok(up.z < cap.z + 46, `reached the plaza through the gate (local z=${(up.z - cap.z).toFixed(2)})`);
-  assert.ok(Math.abs(up.y - capField.sample(up.x, up.z).height) < 1e-6, 'feet on the drawn plaza surface');
-  assert.ok(up.y - cap.y > 0.58 && up.y - cap.y < 0.76, `standing on the plaza floor or its avenue (y offset ${(up.y - cap.y).toFixed(2)})`);
-  assert.equal(up.grounded, true, 'grounded on the plaza');
-  const down = walk(capField, { x: up.x, z: up.z }, { x: 0, z: 1 }, 115);
-  assert.ok(down.z > cap.z + G.z1 + G.steps * G.stepDepth, `walked back out to the foot of the gate stairs (local z=${(down.z - cap.z).toFixed(2)})`);
+test('citadel gate steps and passage are climbable: the hero walks from the terrain through the south gate onto the avenue and back out', () => {
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
+  const stepsEnd = stepsStart + CITADEL_SPEC.stepCount * CITADEL_SPEC.stepRun;
+  const footZ = cap.z + stepsEnd + 2.0;
+  const foot = capField.sample(cap.x, footZ);
+  assert.ok(Math.abs(foot.height - cap.y) < 0.02, `starts on the plateau outside the gate (y offset ${(foot.height - cap.y).toFixed(2)})`);
+  const up = walk(capField, { x: cap.x, z: footZ }, { x: 0, z: -1 }, 260);
+  assert.ok(up.z < cap.z + 230, `reached the south avenue through the gate (local z=${(up.z - cap.z).toFixed(2)})`);
+  assert.ok(Math.abs(up.y - capField.sample(up.x, up.z).height) < 1e-6, 'feet on the avenue surface');
+  assert.ok(Math.abs(up.y - F) < 0.02, `standing on the avenue floor (y offset ${(up.y - cap.y).toFixed(2)})`);
+  assert.equal(up.grounded, true, 'grounded on the avenue');
+  const down = walk(capField, { x: up.x, z: up.z }, { x: 0, z: 1 }, 340);
+  assert.ok(down.z > footZ - 0.5, `walked back out to the foot of the gate steps (local z=${(down.z - cap.z).toFixed(2)})`);
   assert.ok(Math.abs(down.y - capField.sample(down.x, down.z).height) < 1e-6, 'feet on the drawn stair/terrain surface after descending');
-  assert.ok(down.y > cap.y + 1.0, `descended the gate steps back to the terrain (y offset ${(down.y - cap.y).toFixed(2)})`);
+  assert.ok(Math.abs(down.y - cap.y) < 0.02, `descended the gate steps back to the plateau (y offset ${(down.y - cap.y).toFixed(2)})`);
 });
 
-test('citadel gate steps match the drawn surface and each stair rise is within the step limit', () => {
-  const G = CITADEL_GATE;
-  for (let k = 1; k <= G.steps; k++) {
-    const oz = G.z1 + (k - 0.5) * G.stepDepth;
-    const c = cellNear(capField, cap.x, cap.z, 0, oz);
-    const drawn = drawnTop(capRoot, c.x, c.z, worldHeight(c.x, c.z));
-    assert.ok(drawn !== null, `gate step ${k}: drawn surface`);
-    assert.ok(Math.abs(c.sample.height - drawn!) < 0.005, `gate step ${k}: field ${c.sample.height.toFixed(3)} vs drawn ${drawn!.toFixed(3)}`);
+test('citadel gate steps match the drawn surface, the passage threshold is flush and each stair rise is within the step limit', () => {
+  const stepsStart = CITADEL_SPEC.half + CITADEL_SPEC.apronLength;
+  for (let k = 1; k <= CITADEL_SPEC.stepCount; k++) {
+    const oz = stepsStart + (k - 0.5) * CITADEL_SPEC.stepRun;
+    const x = cap.x, z = cap.z + oz;
+    const s = capField.sample(x, z);
+    assert.ok(Math.abs(s.height - (F - k * CITADEL_SPEC.stepRise)) < 1e-6, `gate step ${k}: field height`);
+    if (k < CITADEL_SPEC.stepCount) {
+      const drawn = drawnTop(capRoot, x, z, worldHeight(x, z));
+      assert.ok(drawn !== null, `gate step ${k}: drawn surface`);
+      assert.ok(Math.abs(s.height - drawn!) < 0.005, `gate step ${k}: field ${(s.height - cap.y).toFixed(3)} vs drawn ${(drawn! - cap.y).toFixed(3)}`);
+    }
+    assert.ok(s.height <= cap.y + CITADEL_FLOOR_Y, 'step descends outward');
   }
-  // The gatehouse plinth is drawn 0.8 m above the landing: inside the climb limit so the gate stays passable.
-  const plinth = cellNear(capField, cap.x, cap.z, 0, 50);
-  const landing = cellNear(capField, cap.x, cap.z, 0, 54.25);
-  const rise = plinth.sample.height - landing.sample.height;
-  assert.ok(rise > STEP_LIMIT && rise <= CLIMB_LIMIT, `gatehouse plinth rise ${rise.toFixed(2)} m is climbable`);
-  assert.equal(canStep(plinth.sample, landing.sample.height), true, 'gatehouse plinth is climbable');
+  // The gate passage through the 5.6 m wall is flush with the avenue floor (no raised plinth or block).
+  for (const z of [CITADEL_SPEC.wallCenter - 1.5, CITADEL_SPEC.wallCenter, CITADEL_SPEC.wallCenter + 1.5]) {
+    const s = capField.sample(cap.x, cap.z + z);
+    const drawn = drawnTop(capRoot, cap.x, cap.z + z, worldHeight(cap.x, cap.z + z));
+    assert.ok(s.standable && Math.abs(s.height - F) < 1e-6, `gate passage at z=${z} is at floor height`);
+    assert.ok(drawn !== null && Math.abs(drawn - F) < 0.01, `gate passage threshold drawn flush at z=${z}`);
+  }
 });
 
 test('walking off a raised platform edge falls under gravity and lands exactly on the lower floor', () => {
-  const top = cellNear(capField, cap.x, cap.z, 13.25, -0.25); // monument plinth step 1 (0.72 m above the floor)
-  const lower = cellNear(capField, cap.x, cap.z, 13.75, -0.25);
-  const drop = top.sample.height - lower.sample.height;
-  assert.ok(drop > STEP_LIMIT, `edge drop is ${drop.toFixed(2)} m`);
+  // Guild terrace edge (1.2 m above the floor): hero walks off the south edge, away from the stair.
+  const tx = cap.x + 95, tz = cap.z - 129;
+  const top = capField.sample(tx, tz);
+  const lower = capField.sample(tx, cap.z - 127.9);
+  const drop = top.height - lower.height;
+  assert.ok(Math.abs(drop - 1.2) < 1e-6, `terrace edge drop is ${drop.toFixed(2)} m`);
+  assert.ok(drop > STEP_LIMIT, 'terrace edge is a real drop');
   const out: FloorMoveResult = { x: 0, z: 0, blocked: false, hasSample: false, height: 0, standable: true, reads: 0 };
   const fall: FallState = { vy: 0, grounded: true };
   const s: FloorSample = { height: 0, standable: true };
-  let x = top.x, z = top.z, y = top.sample.height;
+  let x = tx, z = cap.z - 128.4, y = top.height;
   // One step off the edge: horizontally allowed (lower ground), vertical starts falling.
-  stepOnFloor(capField, x, z, lower.x, z, y, out, CLIMB_LIMIT);
+  stepOnFloor(capField, x, z, x, cap.z - 127.6, y, out, CLIMB_LIMIT);
   assert.equal(out.blocked, false, 'stepping off a ledge is not blocked');
   x = out.x; z = out.z;
   s.height = out.height; s.standable = out.standable;
   const y1 = applyFloorSurface(s, y, 1 / 60, fall, STEP_LIMIT, CLIMB_LIMIT);
-  assert.ok(y1 < y && y1 > lower.sample.height, `falling starts gradually (${y1.toFixed(3)})`);
+  assert.ok(y1 < y && y1 > lower.height, `falling starts gradually (${y1.toFixed(3)})`);
   assert.equal(fall.grounded, false, 'airborne right after the edge');
   y = y1;
   let frames = 1;
@@ -371,11 +374,11 @@ test('walking off a raised platform edge falls under gravity and lands exactly o
     capField.sample(x, z, s);
     y = applyFloorSurface(s, y, 1 / 60, fall, STEP_LIMIT, CLIMB_LIMIT);
     frames++;
-    assert.ok(y >= lower.sample.height - 1e-6, 'never below the lower floor');
+    assert.ok(y >= lower.height - 1e-6, 'never below the lower floor');
   }
   assert.equal(fall.grounded, true, 'landed');
   assert.ok(frames > 3 && frames < 120, `fall lasted ${frames} frames (not an instant snap, not endless)`);
-  assert.ok(Math.abs(y - lower.sample.height) < 1e-6, 'landed exactly on the lower drawn floor');
+  assert.ok(Math.abs(y - lower.height) < 1e-6, 'landed exactly on the lower drawn floor');
   assert.equal(fall.vy, 0, 'vertical speed zeroed on landing');
 });
 
@@ -385,8 +388,7 @@ test('per-frame lookup is a single grid read on open ground and standing still, 
   const out: FloorMoveResult = { x: 0, z: 0, blocked: false, hasSample: false, height: 0, standable: true, reads: 0 };
   const fall: FallState = { vy: 0, grounded: true };
   const s: FloorSample = { height: 0, standable: true };
-  const start = cellNear(capField, cap.x, cap.z, -30, 0);
-  let x = start.x, z = start.z, y = start.sample.height;
+  let x = cap.x - 30, z = cap.z + 18, y = capField.sample(x, z).height;
   // Open ground: 120 frames moving across the plaza, one read each.
   const reads0 = capField.cellReads;
   const tris0 = capField.triangles;
@@ -408,9 +410,8 @@ test('per-frame lookup is a single grid read on open ground and standing still, 
   }
   assert.equal(capField.cellReads - reads1, 60, 'one grid read per standing frame');
   // Blocked move: a small bounded number of reads (direct, X slide, Z slide), never a raycast.
-  const front = cellNear(capField, cap.x, cap.z, 31.75, 16.25);
-  let bx = front.x, bz = front.z, by = front.sample.height;
-  stepOnFloor(capField, bx, bz, bx + 0.4, bz + 0.05, by, out, CLIMB_LIMIT);
+  let bx = cap.x - 24, bz = cap.z + 61.85, by = capField.sample(bx, bz).height;
+  stepOnFloor(capField, bx, bz, bx, bz - 0.4, by, out, CLIMB_LIMIT);
   assert.ok(out.reads >= 1 && out.reads <= 3, `blocked move cost ${out.reads} grid reads`);
   assert.equal(capField.meshLookups, 0);
   // Scratch output object is reused (no per-frame allocation in stepOnFloor): writing into `out` returns it.
