@@ -24,6 +24,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { HeroRig, handFrameFor, weaponMount, HAND_FRAME, type RigAnim } from '../src/entities/rig';
+import { HERO_SWORD } from '../src/entities/heroSword';
 
 const DT = 1 / 60;
 type Driver = { name: string; frames: number; anim: (i: number, t: number) => RigAnim };
@@ -68,8 +69,8 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
     const hf = handFrameFor('vow', 'R');
     const gripY = weaponMount('vow').gripY;
     const gripLocal = new THREE.Vector3(0, gripY, 0);
-    const guardLocal = new THREE.Vector3(0, 0.5225, 0);   // guard bar centre (top face at 0.550)
-    const pommelLocal = new THREE.Vector3(0, 0.080, 0);
+    const guardLocal = new THREE.Vector3(0, HERO_SWORD.guardCenterY, 0);   // guard shoulder centre
+    const pommelLocal = new THREE.Vector3(0, HERO_SWORD.pommelY, 0);       // pommel gem centre
     const up = new THREE.Vector3(0, 1, 0);
 
     for (const c of clips()) {
@@ -94,8 +95,8 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
         // 4. The crossguard sits above the fist along the handle and the pommel below it, touching the grip.
         const gd = guardLocal.clone().applyMatrix4(rig.weapon.matrixWorld).sub(gripW).dot(axisWeaponW);
         const pd = pommelLocal.clone().applyMatrix4(rig.weapon.matrixWorld).sub(gripW).dot(axisWeaponW);
-        assert.ok(gd > 0.30 && gd < 0.36, `${tag} ${c.name} frame ${i}: crossguard above the fist (${gd.toFixed(3)} m)`);
-        assert.ok(pd < -0.09 && pd > -0.13, `${tag} ${c.name} frame ${i}: pommel below the fist (${pd.toFixed(3)} m)`);
+        assert.ok(gd > 0.14 && gd < 0.24, `${tag} ${c.name} frame ${i}: crossguard above the fist (${gd.toFixed(3)} m)`);
+        assert.ok(pd < -0.09 && pd > -0.16, `${tag} ${c.name} frame ${i}: pommel below the fist (${pd.toFixed(3)} m)`);
       }
       // Check a few frames inside the clip, not only the start/end.
       void step;
@@ -141,7 +142,7 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
   }
 });
 
-test('greatsword blade rises from the top of the ring guard and the hand stays outside the grip', () => {
+test('greatsword blade rises from the guard, measures 1.3-1.5 m and the hand stays outside the grip', () => {
   for (const line of [null, 'adventurer', 'mercenary'] as (string | null)[]) {
     const rig = new HeroRig(line, 0, null, { detail: 'high' });
     const tag = line ?? 'null';
@@ -149,24 +150,28 @@ test('greatsword blade rises from the top of the ring guard and the hand stays o
     rig.root.updateMatrixWorld(true);
     const invW = rig.weapon.matrixWorld.clone().invert();
     const v = new THREE.Vector3();
-    // Weapon-local measurements: blade = blade/bladeCore meshes; guard = the other weapon meshes above the fist grip
-    // (ring guard, guard bar, boss, boss gem).
-    let bladeMin = Infinity, guardMin = Infinity, guardTop = -Infinity;
+    // 1. Whole sword bounds in weapon-local space (all five primitives: steel, edge, gold, grip, gem).
+    let minY = Infinity, maxY = -Infinity, aboveGuard = 0, wideLow = 0;
     rig.weapon.traverse((o: any) => {
       if (!o.isMesh || !o.geometry.attributes.position) return;
-      const blade = o.material === rig.mats.blade || o.material === rig.mats.bladeCore;
       const p = o.geometry.attributes.position;
       for (let i = 0; i < p.count; i++) {
         v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld).applyMatrix4(invW);
-        if (blade) { bladeMin = Math.min(bladeMin, v.y); continue; }
-        if (v.y > 0.26) { guardMin = Math.min(guardMin, v.y); guardTop = Math.max(guardTop, v.y); }
+        minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
+        if (v.y > HERO_SWORD.guardTopY) aboveGuard++;
+        // Anything between the grip/collar radius and the wing reach that dips into the fist band would cut the hand.
+        // The wings sweep down beside the guard, but they stay far outside the hand radius (well past 13 cm).
+        const rad = Math.hypot(v.x, v.z);
+        if (v.y < HERO_SWORD.guardBottomY - 0.01 && rad > 0.075 && rad < 0.13) wideLow++;
       }
     });
-    // 1. The blade's lowest point (its bevel edge) ends at the top of the guard; nothing of the blade sits below it.
-    assert.ok(Math.abs(bladeMin - guardTop) < 0.002, `${tag}: blade lowest point ${bladeMin.toFixed(4)} is not at the top of the guard ${guardTop.toFixed(4)}`);
-    assert.ok(bladeMin >= guardTop - 0.0005, `${tag}: blade hangs ${(guardTop - bladeMin).toFixed(4)} m below the top of the guard`);
-    // 2. Hand sits outside the grip: the handle (leather radius 0.030, binding rings 0.0335, hilt axis along weapon-local
-    // Y through x = z = 0) does not pass through the palm or fingers, and the fist clears the guard ring above it.
+    assert.ok(minY >= 0.035 && minY <= 0.06, `${tag}: pommel bottom ${minY.toFixed(3)} m (target 0.04..0.06)`);
+    assert.ok(maxY - minY >= 1.30 && maxY - minY <= 1.50, `${tag}: greatsword length ${(maxY - minY).toFixed(3)} m must read as a greatsword (1.3-1.5 m)`);
+    assert.ok(Math.abs(maxY - HERO_SWORD.tipY) < 0.02, `${tag}: blade tip ${maxY.toFixed(3)} m does not match the sword spec ${HERO_SWORD.tipY}`);
+    assert.ok(aboveGuard > 100, `${tag}: sword geometry rises along the blade above the guard (${aboveGuard} verts)`);
+    assert.equal(wideLow, 0, `${tag}: guard, wings or blade dip into the hand band below the guard (${wideLow} verts)`);
+    // 2. Hand sits outside the grip: the ribbed handle (radius about 0.029, hilt axis along weapon-local Y through
+    // x = z = 0) does not pass through the palm or fingers, and the fist clears the guard shoulder above it.
     const hf = handFrameFor('vow', 'R');
     const invM = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert();
     const poleL = hf.pole.clone().applyMatrix4(invM);
@@ -186,8 +191,8 @@ test('greatsword blade rises from the top of the ring guard and the hand stays o
       if (along > 0.105 && along < 0.305) { inSpan++; minRad = Math.min(minRad, radial); }
     }
     assert.ok(inSpan > 500, `${tag}: hand vertices in the grip span (${inSpan})`);
-    assert.ok(minRad > 0.031, `${tag}: hand sinks into the handle (closest hand vertex ${minRad.toFixed(4)} m from the hilt axis; leather radius 0.030, rings 0.0335)`);
-    assert.ok(handTop < guardMin - 0.005, `${tag}: hand reaches the guard ring (hand top ${handTop.toFixed(3)}, guard bottom ${guardMin.toFixed(3)})`);
+    assert.ok(minRad > 0.029, `${tag}: hand sinks into the handle (closest hand vertex ${minRad.toFixed(4)} m from the hilt axis; ribbed grip radius 0.0288)`);
+    assert.ok(handTop < HERO_SWORD.guardBottomY - 0.005, `${tag}: hand reaches the guard shoulder (hand top ${handTop.toFixed(3)}, guard bottom ${HERO_SWORD.guardBottomY})`);
     rig.dispose();
   }
 });

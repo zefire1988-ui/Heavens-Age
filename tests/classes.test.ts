@@ -281,7 +281,7 @@ test('every class wears the streetwear-as-armor kit: same tall skater body, clot
 // a loose spike) fails here, so the detached-head look cannot come back.
 test('every weapon piece is attached: weapon meshes are under the weapon root and every part touches the weapon body', () => {
   const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
-  const weaponMats = (rig: HeroRig): Set<any> => new Set([rig.mats.blade, rig.mats.bladeCore]);
+  const weaponMats = (rig: HeroRig): Set<any> => new Set([rig.mats.blade, rig.mats.bladeCore, ...Object.values(rig.swordMats ?? {})]);
   // Sample every triangle edge of a group at 2 cm spacing (group-local space) and cluster points within 6 cm.
   const clusters = (g: THREE.Group): number => {
     g.updateMatrixWorld(true);

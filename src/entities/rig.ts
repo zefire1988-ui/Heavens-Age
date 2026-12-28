@@ -14,6 +14,9 @@ import { FACE, FACE_UV, handUV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
 import { classLookFor, type ClassLook, type WeaponKind } from './classLook';
+import {
+  HERO_SWORD, buildFallbackSwordMeshes, getSwordFallbackMats, loadHeroSwordGLB, makeSwordMesh, type SwordMaterialSet
+} from './heroSword';
 import { poseBlendK, BLEND_OUT } from '../../shared/anim';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
@@ -1213,62 +1216,7 @@ function buildClassWeapon(kind: WeaponKind, wb: Bin, c: KitCtx, m: ArmorMats, ad
   const torArc = (r: number, t: number, seg: number, tube: number, arc: number, rz = 0): THREE.TorusGeometry => { const g = new THREE.TorusGeometry(r, t, tube, seg, arc); g.rotateZ(rz); return g; };
   switch (kind) {
     case 'vow': {
-      // Sunward Vow greatsword, rebuilt as one solid hilt on the grip axis (x = 0): a straight leather-wrapped grip
-      // from y 0.10 to 0.31 with the fist at y = 0.19, a gold ferrule and a low faceted bronze pommel cap on the grip bottom,
-      // and a crossguard bar seated across the blade base with the house ring guard flat around it and two matching
-      // quillons. The blade keeps its old size, outline, offset and ice-blue material; the fine detail (bevel facets,
-      // bright edge lines, raised fuller ridge, rune/frost marks) is extra geometry in the same two materials.
-      // Grip: straight leather cylinder, wrapped with five bronze binding rings, in the fist. Slimmer than before
-      // (leather radius 0.027-0.030, rings 0.0335) so the closed fingers lie round it and it rests on the palm.
-      if (trim) wb.add(cyl(0.027, 0.030, 0.21, 14), m.leather, 0, 0.205, 0); else wb.k(cyl(0.027, 0.030, 0.21, 14), 0, 0.205, 0);
-      for (let i = 0; i < 5; i++) wb.b(tor(0.0295, 0.004, 14, 5), 0, 0.115 + i * 0.043, 0, Math.PI / 2, 0, 0.18);
-      // Ferrule collar between grip and pommel, seated on the grip bottom.
-      wb.g(cyl(0.037, 0.039, 0.024, 14), 0, 0.098, 0);
-      wb.b(tor(0.037, 0.005, 14, 5), 0, 0.098, 0, Math.PI / 2, 0, 0);
-      // Pommel: a low faceted bronze cap that closes the grip bottom (about the grip width, no gap and no ball),
-      // with a slim gold collar at its widest point, a small gold end finial and a slim gem on the face.
-      wb.b(octGeo, 0, 0.080, 0, 0, 0, 0, 0.038, 0.024, 0.038);
-      wb.g(tor(0.033, 0.0055, 16, 6), 0, 0.080, 0, Math.PI / 2, 0, 0);
-      wb.g(octGeo, 0, 0.060, 0, 0, 0, 0, 0.015, 0.014, 0.015);
-      wb.add(octGeo, m.gem, 0, 0.080, 0.030, 0, 0, 0, 0.015, 0.015, 0.010);
-      if (trim) addGemGlow(wgroup, 0, 0.080, 0.040, 0.12);
-      // Guard: the golden ring guard hangs below the blade base, flat in the blade plane, with its top touching the
-      // blade's lowest point so the blade rises out of the top of the ring and nothing of the blade sits below or
-      // behind it. A gold crossguard bar caps the ring and carries the blade base on its top face; the ring's lower
-      // arc clears the top of the fist by about a centimetre.
-      const ringR = 0.115, ringT = 0.022, guardTop = 0.550, ringY = guardTop - (ringR + ringT);
-      wb.g(rbox(0.30, 0.055, 0.086, 0.022), 0.03, guardTop - 0.0275, 0);
-      wb.b(rbox(0.31, 0.014, 0.094, 0.006), 0.03, guardTop - 0.010, 0);
-      wb.b(rbox(0.31, 0.014, 0.094, 0.006), 0.03, guardTop - 0.045, 0);
-      for (const sx of [-1, 1]) {
-        wb.g(rbox(0.055, 0.075, 0.096, 0.02), 0.03 + sx * 0.145, guardTop - 0.040, 0);
-        // Swept quillon prong under each bar end, root seated against the bar and the ring side, tip turned down.
-        wb.g(rbox(0.042, 0.10, 0.06, 0.015), 0.03 + sx * 0.165, guardTop - 0.10, 0, 0, 0, sx * 0.45);
-      }
-      wb.g(tor(ringR, ringT, 24, 8), 0.03, ringY, 0);
-      // Gold oval boss with a faceted gem set proud of both faces at the ring centre, below the blade.
-      wb.g(sph(12, 8), 0.03, ringY, 0, 0, 0, 0, 0.042, 0.050, 0.032);
-      wb.add(octGeo, m.gem, 0.03, ringY, 0, 0, 0, 0, 0.030, 0.040, 0.052);
-      // Blade: same geometry, size and ice-blue material as before. Its origin sits 0.02 above the guard top because
-      // the bevel edge reaches 0.02 below the blade origin, so the blade's lowest point ends exactly at guardTop.
-      const by = guardTop + 0.02;
-      if (!bladeGeo) bladeGeo = makeBladeGeo();
-      wb.add(bladeGeo, m.blade, 0.03, by, 0);
-      // Fine blade detail (all in the existing blade / bladeCore materials, 1-3 mm proud of the two flat faces).
-      if (!bladeDetail) bladeDetail = makeBladeDetailGeos();
-      wb.add(bladeDetail.bevel, m.blade, 0.03, by, 0);
-      wb.add(bladeDetail.fuller, m.blade, 0.03, by, 0);
-      wb.add(bladeDetail.edge, m.bladeCore, 0.03, by, 0);
-      // Rune and frost marks down the fuller and along the lower belly, on both faces.
-      for (let i = 0; i < 5; i++) {
-        const y = by + 0.36 + i * 0.26;
-        for (const z of [-1, 1]) {
-          wb.add(octGeo, m.bladeCore, 0.05, y, z * 0.0545, 0, 0, 0, 0.014, 0.018, 0.003);
-          wb.add(octGeo, m.bladeCore, 0.05, y + 0.13, z * 0.0545, 0, 0, 0, 0.007, 0.013, 0.0025);
-          wb.add(rbox(0.003, 0.04, 0.0025, 0.001), m.bladeCore, 0.074, y - 0.02, z * 0.0545, 0, 0, 0.35);
-          wb.add(rbox(0.003, 0.028, 0.0025, 0.001), m.bladeCore, 0.066, y + 0.06, z * 0.0545, 0, 0, -0.4);
-        }
-      }
+      // Hero greatsword: the GLB asset (HeroSword.ts) is attached in the constructor, not built from the old blade bin.
       break;
     }
     case 'twin': {
@@ -1593,6 +1541,8 @@ export class HeroRig {
   weaponPlus = 0;
   celestial = false;
   weapon!: THREE.Group;
+  /** PBR materials of the right-hand greatsword ('vow' weapon); null for the other class weapons. */
+  swordMats: SwordMaterialSet | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
   /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
@@ -2614,6 +2564,29 @@ export class HeroRig {
     const wb = mk();
     buildClassWeapon(look.weapon, wb, kit, m, addGemGlow, wgroup);
     wb.build(wgroup);
+    if (look.weapon === 'vow') {
+      // Hero greatsword: real GLB asset (public/models/sword_hero.glb) loaded lazily with GLTFLoader. The identical
+      // in-memory fallback shows at once and stays if the load fails (or in headless tests with no fetch).
+      const fallback = buildFallbackSwordMeshes();
+      for (const part of fallback) wgroup.add(makeSwordMesh(part));
+      this.swordMats = getSwordFallbackMats();
+      if (trim) addGemGlow(wgroup, 0, HERO_SWORD.guardCenterY, 0.060, 0.26);
+      if (typeof window !== 'undefined') {
+        queueMicrotask(() => {
+          void loadHeroSwordGLB().then((parts) => {
+            if (!parts || parts.length === 0) return;
+            for (const old of [...wgroup.children]) if ((old as THREE.Mesh).isMesh && old.name.startsWith('sword_')) wgroup.remove(old);
+            const set = {} as SwordMaterialSet;
+            for (const part of parts) {
+              wgroup.add(makeSwordMesh(part));
+              const key = part.name.replace('sword_', '') as keyof SwordMaterialSet;
+              if (key === 'steel' || key === 'edge' || key === 'gold' || key === 'grip' || key === 'gem') set[key] = part.material as THREE.MeshStandardMaterial;
+            }
+            if (set.steel && set.edge && set.gold && set.grip && set.gem) this.swordMats = set;
+          });
+        });
+      }
+    }
     this.weapon = wgroup;
     handR.add(wgroup);
     // Off-hand blade: BladeMaster and Master Swordsman carry a second blade in the left fist (a shield fills that fist
@@ -2706,6 +2679,7 @@ export class HeroRig {
     this.weaponPlus = plus;
     this.celestial = celestial;
     this.mats.blade.emissiveIntensity = Math.min(2.4, this.baseBladeEmissive + plus * 0.14);
+    if (this.swordMats) this.swordMats.gem.emissiveIntensity = Math.min(2.4, 1.8 + plus * 0.14);
     this.aura.visible = celestial;
   }
 
