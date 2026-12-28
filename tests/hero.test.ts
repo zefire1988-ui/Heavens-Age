@@ -74,9 +74,10 @@ test('hero budget: triangles and draws per preset, with a lower-detail copy for 
 
 test('hero material set is complete and used on every preset', () => {
   const required = ['armor', 'gold', 'bronze', 'dark', 'cloth', 'leather', 'fur', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'cape', 'gemGlow', 'shadow', 'energy'] as const;
-  // Streetwear armor kit: every look wears cloth, armor trim, gem, hair and sneakers. Leather is the weapon grip wrap on
-  // medium/high; the low copy tints the grip with the dark plate colour (one draw less) so it skips leather.
-  const usedKeys = ['armor', 'cloth', 'leather', 'gem', 'blade', 'bladeCore', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'gemGlow', 'shadow'] as const;
+  // Streetwear armor kit: every look wears cloth, armor trim, gem, hair and sneakers. The Mercenary greatsword now
+  // carries its own five PBR materials (its grey grip is SwordGrip, not the old leather wrap), so leather is not
+  // forced onto the default hero rig.
+  const usedKeys = ['armor', 'cloth', 'gem', 'hair', 'hairCard', 'hairShell', 'brow', 'skin', 'face', 'hand', 'lip', 'eyeWhite', 'iris', 'cornea', 'gemGlow', 'shadow'] as const;
   for (const q of ['low', 'medium', 'high'] as const) {
     const rig = hero(heroDetailForQuality(q));
     const m = rig.mats as any;
@@ -108,16 +109,21 @@ test('hero material set is complete and used on every preset', () => {
     const used = new Set<any>();
     rig.root.traverse((o: any) => { if ((o.isMesh || o.isSprite) && o.material) used.add(o.material); });
     for (const k of usedKeys) {
-      if (k === 'leather' && heroDetailForQuality(q) === 'low') continue;
       const mat = k === 'gemGlow' ? rig.gemGlow[0]?.material : m[k];
       assert.ok(used.has(mat), `${q}: material ${k} is not used on any mesh`);
+    }
+    // The starter/Mercenary greatsword carries its own five PBR materials (steel, edge, gold, grip, gem), each used.
+    assert.ok(rig.swordMats, `${q}: greatsword materials present`);
+    for (const k of ['steel', 'edge', 'gold', 'grip', 'gem'] as const) {
+      assert.ok(used.has(rig.swordMats![k]), `${q}: greatsword material ${k} is not used on any mesh`);
     }
     // The plate mesh carries per-vertex colour tints (gold, bronze, dark steel all in one draw).
     let plateColors = 0;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === m.armor && o.geometry.attributes.color) plateColors++; });
     // Cloth-first kit: the tinted plate meshes are only the few small metal accents (chest emblem, cuff lines, weapon
     // fittings), not full plates; sneakers, belt and trims are matte rubber/cloth.
-    assert.ok(plateColors >= 4, `${q}: plate meshes with tint colours: ${plateColors}`);
+    // The greatsword now carries its own five PBR materials (not the shared plate bin), so 3 tinted plate meshes remain on low.
+    assert.ok(plateColors >= 3, `${q}: plate meshes with tint colours: ${plateColors}`);
     assert.ok(rig.gemGlow.length >= 1, `${q}: expected the chest gem glow (no shield by default)`);
   }
 });
@@ -591,6 +597,12 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
   const IDLE2 = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
   const v3 = (o: any): THREE.Vector3 => { const p = new THREE.Vector3(); o.getWorldPosition(p); return p; };
   const box = (root: any, mat: any): THREE.Box3 => { const b = new THREE.Box3(); root.traverse((o: any) => { if (o.isMesh && o.material === mat) b.union(new THREE.Box3().setFromObject(o)); }); return b; };
+  // Greatsword bounds: all five sword PBR materials (the GLB/fallback primitives).
+  const swordBox = (r: HeroRig): THREE.Box3 => {
+    const b = new THREE.Box3(); const mats = new Set<any>(Object.values(r.swordMats ?? {}));
+    r.weapon.traverse((o: any) => { if (o.isMesh && mats.has(o.material)) b.union(new THREE.Box3().setFromObject(o)); });
+    return b;
+  };
   const stats: Record<string, { tris: number; draws: number; armedTris: number; armedDraws: number }> = {};
   for (const d of HERO_DETAILS) {
     const rig = hero(d);
@@ -611,7 +623,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     const hcR = handR.getCenter(new THREE.Vector3());
     assert.ok(hcR.distanceTo(poleR) < 0.07, `${d}: right hand mesh wraps the fist centre (${hcR.distanceTo(poleR).toFixed(3)} m)`);
     const legBox = new THREE.Box3().setFromObject(rig.legL).union(new THREE.Box3().setFromObject(rig.legR));
-    const bladeBox = box(rig.weapon, m.blade);
+    const bladeBox = swordBox(rig);
     const bladeDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld);
     assert.ok(bladeDir.y > 0.95, `${d}: greatsword stands upright at rest (blade y ${bladeDir.y.toFixed(3)})`);
     // The idle blade stands at the outer side of the right hip and leans slightly out from the body.
@@ -667,7 +679,7 @@ test('no-shield default and hand placement: relaxed left hand, sword hand on the
     const norm = new THREE.Vector3(0, 0, 1).transformDirection(arm.shield!.matrixWorld);
     assert.ok(norm.x < -0.8 && norm.z > 0.1, `${d}: shield dome faces out to the left (${norm.x.toFixed(2)}, ${norm.z.toFixed(2)})`);
     const legB = new THREE.Box3().setFromObject(arm.legL).union(new THREE.Box3().setFromObject(arm.legR));
-    const bladeB = box(arm.weapon, arm.mats.blade);
+    const bladeB = swordBox(arm);
     let hits = 0, inner = 0; const vv = new THREE.Vector3();
     arm.shield!.traverse((o: any) => { if (!o.isMesh) return; const pos = o.geometry.attributes.position; for (let i = 0; i < pos.count; i++) { vv.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); if (bladeB.containsPoint(vv)) hits++; if (vv.x > legB.min.x + 0.06) inner++; } });
     assert.equal(hits, 0, `${d}: equipped shield does not touch the blade`);
