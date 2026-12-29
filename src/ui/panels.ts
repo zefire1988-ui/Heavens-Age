@@ -23,6 +23,8 @@ import { api } from '../net/account';
 import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
 import { safeZoneRadius } from '../core/spawnRules';
 import type { QuestDef } from '../../shared/types';
+import { COLLECTION_ENTRIES, collectionEntry, type CollectionEntry, type CollectionGroup } from '../../shared/collectionCatalog';
+import { CollectionStage } from '../core/collectionStage';
 
 // ------------------------------------------------------------------ Forge 3D preview (rendered with the main WebGL renderer into a render target)
 class ForgePreview {
@@ -226,6 +228,11 @@ export class Panels {
   private partyDungeonId: string | null = null;
   private partyInt = 0;
   private scrollTops = new Map<string, number>();
+  // Armory panel: one snapshot stage on demand, the picked entry and a sequence guard for stale renders.
+  private colStage: CollectionStage | null = null;
+  private colGroup: CollectionGroup = 'armor';
+  private colKey: string | null = null;
+  private colSeq = 0;
 
   constructor(private ui: UI, private game: Game) {
     this.backdrop = document.createElement('div');
@@ -240,6 +247,9 @@ export class Panels {
     this.arenaQueued = false; this.forgeBusy = false; this.forgeResult = null;
     if (this.preview) this.preview.stop();
     if (this.heroPreview) this.heroPreview.stop();
+    // Armory: cancel any loading snapshot and free the stage (render target and env map) on close.
+    this.colSeq++;
+    if (this.colStage) { this.colStage.stop(); this.colStage = null; }
     this.backdrop.classList.add('hidden');
     this.backdrop.innerHTML = '';
     this.kind = null; this.data = null; this.selectedShopId = null; this.confirmRebirth = false;
@@ -295,6 +305,7 @@ export class Panels {
     else if (k === 'menu') html = this.renderMenu();
     else if (k === 'holiday') html = this.renderHoliday();
     else if (k === 'party') html = this.renderParty();
+    else if (k === 'collection') html = this.renderCollection();
     else html = this.wrap({ title: 'Menu', body: '<p class="list-note">This menu is not available right now.</p>' });
     // Preserve scroll position of the scrolling body across re-renders.
     const prevBody = this.backdrop.querySelector('.panel-body') as HTMLElement | null;
@@ -307,6 +318,7 @@ export class Panels {
     if (k === 'map') this.paintBigMap();
     if (k === 'forge') this.setupForgePreview();
     if (k === 'character') this.setupHeroPreview(); else if (this.heroPreview) this.heroPreview.stop();
+    if (k === 'collection') this.setupCollection();
     // Party Finder: refresh each second while queued so the countdown ticks.
     window.clearInterval(this.partyInt);
     if (k === 'party' && this.game.partyQueue) this.partyInt = window.setInterval(() => { if (this.kind === 'party') { if (this.game.partyQueue) this.render(); else { window.clearInterval(this.partyInt); this.rerender(); } } }, 1000);
@@ -1182,6 +1194,84 @@ export class Panels {
     return this.wrap({ title: 'Settings & Menu', sub: `${escapeHtml(g.save.name)} · ${g.level} ${g.currentJobName}`, size: 'wide', body });
   }
 
+  // ============================================================ ARMORY (all armor sets and weapons on the hero)
+  /** Moves the Armory selection by one entry (PC arrow keys). */
+  collectionStep(dir: number): void {
+    if (this.kind !== 'collection') return;
+    const i = COLLECTION_ENTRIES.findIndex((e) => e.key === this.colKey);
+    const n = COLLECTION_ENTRIES.length;
+    const e = COLLECTION_ENTRIES[((i < 0 ? 0 : i) + dir + n) % n];
+    this.colKey = e.key; this.colGroup = e.group;
+    this.render();
+  }
+  private renderCollection(): string {
+    const entries = COLLECTION_ENTRIES;
+    let sel = this.colKey ? collectionEntry(this.colKey) : null;
+    if (!sel) sel = entries.find((e) => e.group === this.colGroup) ?? entries[0];
+    this.colKey = sel.key;
+    const idx = entries.indexOf(sel);
+    const armor = entries.filter((e) => e.group === 'armor');
+    const weapons = entries.filter((e) => e.group === 'weapon');
+    const list = (g: CollectionGroup, title: string, items: CollectionEntry[]): string => `<div class="col-group-title"><span>${title}</span><span>${items.length}</span></div>
+      <div class="col-list" data-group="${g}">${items.map((e) => `<button class="col-item ${e.key === sel!.key ? 'active' : ''}" data-a="colPick" data-key="${e.key}"><span class="nm rarity-${e.rarity}">${escapeHtml(e.name)}</span><span class="lv">Lv ${e.level}</span></button>`).join('')}</div>`;
+    const kicker = sel.group === 'armor' ? 'Armor set · full set worn' : sel.heroSword ? 'Weapon · hero greatsword' : 'Weapon · in hand';
+    const body = `<div class="col-layout">
+      <div class="col-view">
+        <div class="col-stage loading" id="col-stage">
+          <canvas class="col-canvas" id="col-canvas" width="600" height="750" aria-label="${escapeHtml(sel.name)}"></canvas>
+          <div class="col-loading" id="col-loading">Loading ${escapeHtml(sel.name)}…</div>
+        </div>
+        <div class="col-nav">
+          <button class="btn tiny secondary" data-a="colPrev" title="Previous (←)">‹ Prev</button>
+          <span class="col-count">${idx + 1} / ${entries.length}</span>
+          <button class="btn tiny secondary" data-a="colNext" title="Next (→)">Next ›</button>
+        </div>
+      </div>
+      <div class="col-side">
+        <div class="col-info">
+          <div class="col-kicker">${kicker}</div>
+          <h3 class="rarity-${sel.rarity}">${escapeHtml(sel.name)}</h3>
+          <div class="col-line">Level ${sel.level} · ${escapeHtml(sel.rarity)}</div>
+          <p class="col-desc">${escapeHtml(sel.desc)}</p>
+          <div class="col-meta" id="col-meta"></div>
+        </div>
+        <div class="col-groups">${list('armor', 'Armor', armor)}${list('weapon', 'Weapons', weapons)}</div>
+      </div>
+    </div>`;
+    return this.wrap({ title: 'Armory', sub: `${armor.length} armor sets and ${weapons.length} weapons · pick one to see it on the hero`, size: 'wide', body });
+  }
+  /** One snapshot for the selected entry: a placeholder shows while the model loads, then the hero frame. */
+  private setupCollection(): void {
+    const canvas = this.backdrop.querySelector('#col-canvas') as HTMLCanvasElement | null;
+    const wrapEl = this.backdrop.querySelector('#col-stage') as HTMLElement | null;
+    const loading = this.backdrop.querySelector('#col-loading') as HTMLElement | null;
+    const meta = this.backdrop.querySelector('#col-meta') as HTMLElement | null;
+    const sel = this.colKey ? collectionEntry(this.colKey) : null;
+    if (!canvas || !wrapEl || !loading || !meta || !sel) return;
+    // Keep the picked entry visible inside its own list only (never scroll the stage out of view).
+    const active = this.backdrop.querySelector('.col-item.active') as HTMLElement | null;
+    const listEl = active?.closest('.col-list') as HTMLElement | null;
+    if (active && listEl) {
+      const ar = active.getBoundingClientRect(), lr = listEl.getBoundingClientRect();
+      if (ar.top < lr.top) listEl.scrollTop -= lr.top - ar.top + 4;
+      else if (ar.bottom > lr.bottom) listEl.scrollTop += ar.bottom - lr.bottom + 4;
+    }
+    const seq = ++this.colSeq;
+    if (!this.colStage) this.colStage = new CollectionStage(this.game.renderer);
+    const stage = this.colStage;
+    const detail = window.innerWidth < 720 ? 'low' : 'high';
+    void stage.render(sel, canvas, detail, () => this.kind === 'collection' && this.colSeq === seq).then((res) => {
+      if (this.kind !== 'collection' || this.colSeq !== seq) return;
+      wrapEl.classList.remove('loading');
+      if (!res) {
+        loading.textContent = 'This preview is not available on this device.';
+        return;
+      }
+      loading.classList.add('hidden');
+      meta.textContent = `${res.tris.toLocaleString('en-US')} triangles · ${res.draws} draws · ${detail === 'low' ? 'phone' : 'PC'} detail`;
+    });
+  }
+
   // ============================================================ CLICK HANDLING
   private onClick(e: MouseEvent): void {
     const t = e.target as HTMLElement;
@@ -1217,6 +1307,21 @@ export class Panels {
         const r = g.rebirth(); this.confirmRebirth = false; if (!r.ok) this.ui.toast(r.reason ?? 'Cannot rebirth.', 'bad'); this.rerender(); return;
       }
       case 'rebirthCancel': this.confirmRebirth = false; this.rerender(); return;
+
+      // Armory
+      case 'colPick': {
+        const e = d.key ? collectionEntry(d.key) : null; if (!e) return;
+        this.colKey = e.key; this.colGroup = e.group; this.rerender(); return;
+      }
+      case 'colGroup': {
+        if (d.g !== 'armor' && d.g !== 'weapon') return;
+        this.colGroup = d.g;
+        const first = COLLECTION_ENTRIES.find((e) => e.group === this.colGroup);
+        if (first) this.colKey = first.key;
+        this.rerender(); return;
+      }
+      case 'colPrev': this.collectionStep(-1); return;
+      case 'colNext': this.collectionStep(1); return;
 
       // Forge
       case 'forgeSelect': this.selectedUid = d.uid ?? null; this.selectedStone = 1; this.forgeResult = null; this.rerender(); return;

@@ -218,6 +218,7 @@ export class UI implements GameUi {
             <button class="btn tiny" data-ui="panel" data-panel="premium">💎 Premium <kbd>P</kbd></button>
             <button class="btn tiny" data-ui="panel" data-panel="forge">🔨 Forge <kbd>F</kbd></button>
             <button class="btn tiny" data-ui="panel" data-panel="quests">📜 Quests <kbd>Q</kbd></button>
+            <button class="btn tiny" data-ui="panel" data-panel="collection">🖼 Armory <kbd>V</kbd></button>
             <button class="btn tiny" data-ui="panel" data-panel="menu">⚙ Settings</button>
             <button class="btn tiny" data-ui="chatFocus">💬 Chat <kbd>T</kbd></button>
             <button class="btn tiny" data-ui="mount">🐎 Mount</button>
@@ -666,7 +667,11 @@ export class UI implements GameUi {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
     if (e.code === 'Escape') { e.preventDefault(); if (!this.elMenuPop.classList.contains('hidden')) { this.elMenuPop.classList.add('hidden'); return; } if (this.trade) { this.closeTrade(true); return; } if (this.activePanel) { this.closePanel(); return; } return; }
     if (e.code === 'KeyT') { e.preventDefault(); this.elChatInput.focus(); return; }
-    const map: Record<string, string> = { KeyI: 'character', KeyC: 'character', KeyK: 'skills', KeyQ: 'quests', KeyM: 'map', KeyB: 'bank', KeyG: 'guild', KeyP: 'premium', KeyF: 'forge' };
+    // Armory: arrow keys step through the entries while the panel is open.
+    if (this.activePanel === 'collection' && (e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+      e.preventDefault(); this.panels?.collectionStep(e.code === 'ArrowLeft' ? -1 : 1); return;
+    }
+    const map: Record<string, string> = { KeyI: 'character', KeyC: 'character', KeyK: 'skills', KeyQ: 'quests', KeyM: 'map', KeyB: 'bank', KeyG: 'guild', KeyP: 'premium', KeyF: 'forge', KeyV: 'collection' };
     const kind = map[e.code];
     if (!kind) return;
     e.preventDefault();
