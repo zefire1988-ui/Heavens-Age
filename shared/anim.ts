@@ -34,10 +34,45 @@ export const ATTACK_BUFFER = 0.45;
 /** Hit-stop lengths in seconds. Hit-stop freezes the attack pose and the victim reaction, never input or timers. */
 export const HITSTOP = { light: 0.04, crit: 0.06, heavy: 0.1, finisher: 0.12 };
 
-/** Swing shapes: 0 diagonal cut, 1 overhead cleave, 2 rising backhand. Chained swings cycle through them. */
+/** Number of swing shapes: 0 diagonal cut, 1 overhead cleave, 2 rising backhand, 3 slash, 4 cross slash. */
+export const SWING_SHAPES = 5;
+
+/** Chained swings walk this order, so the first attacks show the slash and the cross slash, then the classic cuts. */
+const SWING_ROTATION = [3, 4, 0, 1, 2] as const;
+
+/** Swing shape for a chain count. Negative counts wrap safely. */
 export function swingVariant(chain: number): number {
-  const v = Math.trunc(chain) % 3;
-  return v < 0 ? v + 3 : v;
+  const i = ((Math.trunc(chain) % SWING_SHAPES) + SWING_SHAPES) % SWING_SHAPES;
+  return SWING_ROTATION[i];
+}
+
+/** One swing shape: clip length in seconds and its phase timestamps (progress 0..1). */
+export interface SwingClip { dur: number; phases: ClipPhases; }
+
+// Per-shape phase tables. Each shape has a slightly different length and tempo, so repeated swings never read as one
+// looped motion. Contact sits inside the active window; chain sits at or after the active window closes.
+const OVERHEAD_PHASES: ClipPhases = { windupEnd: 0.22, activeStart: 0.22, contact: 0.44, activeEnd: 0.66, chain: 0.66, end: 1 };
+const BACKHAND_PHASES: ClipPhases = { windupEnd: 0.18, activeStart: 0.18, contact: 0.40, activeEnd: 0.58, chain: 0.58, end: 1 };
+// Slash: one fast diagonal sweep from high on the right side down across the body to the lower left.
+export const SLASH_PHASES: ClipPhases = { windupEnd: 0.22, activeStart: 0.22, contact: 0.58, activeEnd: 0.76, chain: 0.76, end: 1 };
+// Cross slash: two sweeps in quick sequence that cross in front of the hero (upper left to lower right, then upper
+// right to lower left). Contact is the first sweep crossing the front of the hero; the second sweep follows inside
+// the same active window, so the blade trail draws both arcs.
+export const CROSS_PHASES: ClipPhases = { windupEnd: 0.14, activeStart: 0.14, contact: 0.34, activeEnd: 0.90, chain: 0.92, end: 1 };
+
+/** All swing shapes by variant id (index = swingVariant value). Module constant, read without allocation. */
+export const SWING_CLIPS: readonly SwingClip[] = [
+  { dur: ATTACK_DUR, phases: ATTACK_PHASES },
+  { dur: 0.46, phases: OVERHEAD_PHASES },
+  { dur: 0.42, phases: BACKHAND_PHASES },
+  { dur: 0.40, phases: SLASH_PHASES },
+  { dur: 0.58, phases: CROSS_PHASES }
+];
+
+/** Clip length and phase table for a swing variant. Out-of-range ids wrap safely. */
+export function swingClip(variant: number): SwingClip {
+  const i = ((Math.trunc(variant) % SWING_SHAPES) + SWING_SHAPES) % SWING_SHAPES;
+  return SWING_CLIPS[i];
 }
 
 /** True while progress p is inside the active window of a clip. */

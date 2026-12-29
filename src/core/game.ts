@@ -20,7 +20,7 @@ import {
 import { computeStats, playerDamage, monsterDamage, planUpgrade, formatCoins, xpRewardForLevel, isAccessorySlot, RARITY_COLORS, slotAccepts } from '../../shared/formulas';
 import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
-import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, inActive, mobSwingAngle, contactTime } from '../../shared/anim';
+import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
@@ -160,6 +160,9 @@ export class Game {
   private attackKind: 'none' | 'basic' | 'skill' = 'none';
   private attackMelee = true;
   private attackVariant = 0;
+  // Clip length and phase table of the current swing shape (read from shared/anim.ts; scalars, no allocation).
+  private attackPhases: ClipPhases = ATTACK_PHASES;
+  private attackDur = ATTACK_DUR;
   private comboCount = 0;
   private attackBuffer = 0;
   // Animation step: zero during hit-stop (holds the attack pose and the victim reaction; never touches input or
@@ -2089,6 +2092,10 @@ export class Game {
     const melee = basic.style === 'melee';
     this.attackMelee = melee;
     this.attackVariant = swingVariant(this.comboCount++);
+    // Each swing shape has its own clip length and phase table: the clock, contact frame, chain point, dodge cancel
+    // and blade trail all read the same timings the rig animates with.
+    if (melee) { const clip = swingClip(this.attackVariant); this.attackPhases = clip.phases; this.attackDur = clip.dur; }
+    else { this.attackPhases = RANGED_PHASES; this.attackDur = ATTACK_DUR; }
     this.trailColor = basic.color;
     if (this.duel) { this.attackAnim = 0; this.attackKind = 'none'; this.castAnim = -1; this.duelStrike(basic.pct, basic.range); return true; }
     this.castAnim = -1; this.castVfxPending = null;
@@ -2156,7 +2163,11 @@ export class Game {
     const isCast = s.kind === 'buff' || s.kind === 'heal' || s.kind === 'shield' || s.kind === 'summon' || s.kind === 'burst' || s.kind === 'aoe' || s.kind === 'ring';
     this.attackBuffer = 0;
     if (isCast) { this.attackAnim = -1; this.attackKind = 'none'; this.castAnim = 0; }
-    else { this.attackAnim = 0; this.attackKind = 'skill'; this.attackMelee = true; this.attackVariant = swingVariant(this.comboCount++); this.trailColor = s.color; }
+    else {
+      this.attackAnim = 0; this.attackKind = 'skill'; this.attackMelee = true;
+      this.attackVariant = swingVariant(this.comboCount++); this.trailColor = s.color;
+      const clip = swingClip(this.attackVariant); this.attackPhases = clip.phases; this.attackDur = clip.dur;
+    }
     this.lastCombatT = this.time;
     this.effects.addShake(s.shake ?? 0.12);
     this.audio.play(s.kind === 'heal' || s.kind === 'shield' ? 'heal' : s.kind === 'buff' ? 'shield' : 'cast');
@@ -2251,7 +2262,7 @@ export class Game {
   dodge(): boolean {
     if (this.paused || this.dodgeCd > 0 || this.arena?.over) return false;
     // Cancel window: a dodge can cancel the windup or the recovery of a swing, never the active frames.
-    if (this.attackAnim >= 0 && inActive(this.attackAnim, this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES)) return false;
+    if (this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases)) return false;
     this.cancelLock();
     let dx = 0, dz = 0;
     this.input.readMove(_move);
@@ -2451,9 +2462,9 @@ export class Game {
     // input, movement and AI timers keep running on dt).
     const adt = this.animDt;
     if (this.attackAnim >= 0) {
-      const ph = this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES;
+      const ph = this.attackPhases;
       const prev = this.attackAnim;
-      this.attackAnim += adt / ATTACK_DUR;
+      this.attackAnim += adt / this.attackDur;
       // Contact frame: damage and swing VFX land inside the active window, read from the same timestamps the rig uses.
       if (this.attackKind === 'basic' && prev < ph.contact && this.attackAnim >= ph.contact) this.resolveBasicStrike();
       if (this.attackAnim >= 1) { this.attackAnim = -1; this.attackKind = 'none'; }
@@ -2466,7 +2477,7 @@ export class Game {
     if (this.attackBuffer > 0) {
       this.attackBuffer = Math.max(0, this.attackBuffer - dt);
       if (this.atkCd <= 0 && this.attackAnim < 0) { this.attackBuffer = 0; this.startBasicSwing(BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer); }
-      else if (this.atkCd <= 0 && this.attackKind === 'basic' && this.attackAnim >= (this.attackMelee ? ATTACK_PHASES.chain : RANGED_PHASES.chain)) {
+      else if (this.atkCd <= 0 && this.attackKind === 'basic' && this.attackAnim >= this.attackPhases.chain) {
         this.attackBuffer = 0; this.startBasicSwing(BASIC_ATTACKS[this.jobId] ?? BASIC_ATTACKS.adventurer);
       }
     }
@@ -3220,7 +3231,7 @@ export class Game {
     const rig = this.rig;
     const kind = rig.weaponKind;
     const blade = kind === 'vow' || kind === 'twin' || kind === 'sunblade';
-    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackKind === 'basic' && !this.attackMelee ? RANGED_PHASES : ATTACK_PHASES);
+    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases);
     if (!swinging) { this.effects.bladeSwing(false, 0); return; }
     rig.weapon.updateWorldMatrix(true, false);
     const span = bladeTrailSpan(kind);
