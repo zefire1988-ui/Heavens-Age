@@ -115,8 +115,9 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
     assert.ok(low >= 0.04, `${tag}: pommel does not hang below the grip bottom (lowest hilt point y ${low.toFixed(3)})`);
     assert.ok(maxR <= 0.043, `${tag}: pommel fits the grip width (max radius ${maxR.toFixed(3)} m, grip 0.033)`);
 
-    // 6. Thumb over the fingers: in hand-local coords (grip pole at y 0.056, z -0.055) the thumb nail lies across the
-    // back of the fist above the knuckles, while the four finger nails sit on the palm side of the grip, outside it.
+    // 6. Thumb over the fingers: in hand-local coords (grip pole at y 0.056, z -0.055) the thumb comes round the
+    // thumb side and lies across the front of the index finger, so its nail sits on the forward face (negative z,
+    // high y) just outside the finger wrap circle, while the four finger nails sit on the palm side of the grip.
     let hand: any = null;
     rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand && o.parent === rig.foreR) hand = o; });
     assert.ok(hand, `${tag}: right hand mesh`);
@@ -129,16 +130,73 @@ test('greatsword grip sits inside the right hand for every animation clip (Adven
       if (!(hu.getX(i) >= 0.5 && hu.getY(i) <= 0.5)) continue;   // nail tile
       const x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
       const r = Math.hypot(y - 0.056, z + 0.055);
-      if (z > 0.005 && y > 0.095 && r > 0.075) thumbNail++;
+      if (z < -0.035 && y > 0.108 && r > 0.060) thumbNail++;
       else if (z < -0.06 && r > 0.040 && r < 0.065) {
         if (x > 0.022) fingers.index++; else if (x > 0.004) fingers.middle++; else if (x > -0.020) fingers.ring++; else fingers.little++;
       }
     }
     hg.dispose();
-    assert.ok(thumbNail > 5, `${tag}: thumb does not lie over the fingers across the grip (${thumbNail} thumb nail verts)`);
+    assert.ok(thumbNail > 5, `${tag}: thumb does not lie over the front of the index finger (${thumbNail} thumb nail verts)`);
     for (const [k, c] of Object.entries(fingers)) {
       assert.ok(c > 5, `${tag}: ${k} finger does not wrap round the outside of the grip (${c} nail verts)`);
     }
+  }
+});
+
+test('sword-hand thumb wraps over the index finger, tip rests on it and does not pass through the grip or fingers', () => {
+  for (const line of [null, 'adventurer', 'mercenary'] as (string | null)[]) {
+    const rig = new HeroRig(line, 0, null, { detail: 'high' });
+    const tag = line ?? 'null';
+    rig.update(1 / 60, 0.8, { state: 'idle', move: 0, attack: -1, cast: -1 });
+    rig.root.updateMatrixWorld(true);
+    const hf = handFrameFor('vow', 'R');
+    const invM = new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert();
+    let hand: any = null;
+    rig.root.traverse((o: any) => { if (o.isMesh && o.material === rig.mats.hand && o.parent === rig.foreR) hand = o; });
+    assert.ok(hand, `${tag}: right hand mesh`);
+    const hg = hand.geometry.clone();
+    hg.applyMatrix4(invM);
+    const hp = hg.attributes.position, hu = hg.attributes.uv;
+    // Physical hand-local coords (hand scale baked into the mesh): grip pole at (y 0.056, z -0.055), leather grip
+    // radius about 0.0335, finger wrap circle radius 0.0448. The index finger sits at x about 0.035 and wraps over the
+    // front of the handle (top of its arc reaches y about 0.111); the thumb tip lies on top of it at y > 0.114.
+    let tipN = 0, tipMinR = Infinity, tipMaxR = -Infinity, tipSumX = 0, tipSumY = 0, tipSumZ = 0;
+    let nailN = 0, nailSumR = 0, nailSumZ = 0;
+    let backNail = 0;
+    for (let i = 0; i < hp.count; i++) {
+      const x = hp.getX(i), y = hp.getY(i), z = hp.getZ(i);
+      const r = Math.hypot(y - 0.056, z + 0.055);
+      if (hu.getX(i) >= 0.5 && hu.getY(i) <= 0.5) {
+        if (z > 0.005 && y > 0.095 && r > 0.075) backNail++;                     // old back-of-fist thumb nail
+        if (z < -0.035 && y > 0.108 && r > 0.060) { nailN++; nailSumR += r; nailSumZ += z; }
+      }
+      if (y > 0.114) { tipN++; tipMinR = Math.min(tipMinR, r); tipMaxR = Math.max(tipMaxR, r); tipSumX += x; tipSumY += y; tipSumZ += z; }
+    }
+    hg.dispose();
+    // 1. The thumb is over the front of the index finger, not on the back of the fist.
+    assert.ok(nailN > 5, `${tag}: thumb nail sits on the front of the fist (${nailN} nail verts)`);
+    assert.equal(backNail, 0, `${tag}: thumb nail is not left on the back of the fist (${backNail} verts)`);
+    assert.ok(tipN > 20, `${tag}: thumb tip vertices found over the index finger (${tipN})`);
+    const meanX = tipSumX / tipN, meanY = tipSumY / tipN, meanZ = tipSumZ / tipN, meanNailR = nailSumR / nailN;
+    assert.ok(meanX > 0.028 && meanX < 0.050, `${tag}: thumb tip sits over the index finger (x ${meanX.toFixed(3)}, index at 0.035)`);
+    assert.ok(meanY > 0.112 && meanZ < -0.035, `${tag}: thumb tip lies on the forward face of the index finger (y ${meanY.toFixed(3)}, z ${meanZ.toFixed(3)})`);
+    // 2. The tip rests on the wrapped index finger: its inner surface stays outside the finger's outer wrap radius
+    // (grip wrap 0.0448 + finger radius ~0.009 = 0.054) and close to it, and its nail faces forward just outside.
+    assert.ok(tipMinR > 0.051, `${tag}: thumb tip passes through the index finger or grip (closest tip vertex ${tipMinR.toFixed(4)} m from the hilt axis)`);
+    assert.ok(tipMaxR < 0.085, `${tag}: thumb tip floats off the index finger (farthest tip vertex ${tipMaxR.toFixed(4)} m from the hilt axis)`);
+    assert.ok(meanNailR > 0.064 && meanNailR < 0.082, `${tag}: thumb nail rests on the index finger wrap (radius ${meanNailR.toFixed(4)} m from the hilt axis; finger wrap 0.0448)`);
+    assert.ok(nailSumZ / nailN < -0.040, `${tag}: thumb nail faces forward at the front of the fist (z ${(nailSumZ / nailN).toFixed(3)})`);
+    // 3. The whole hand stays outside the leather grip (ribbed grip radius 0.0288, binding rings 0.0335).
+    let handMinR = Infinity;
+    const hg2 = hand.geometry.clone(); hg2.applyMatrix4(invM);
+    const hp2 = hg2.attributes.position;
+    for (let i = 0; i < hp2.count; i++) {
+      const y = hp2.getY(i), z = hp2.getZ(i);
+      handMinR = Math.min(handMinR, Math.hypot(y - 0.056, z + 0.055));
+    }
+    hg2.dispose();
+    assert.ok(handMinR > 0.029, `${tag}: hand (thumb included) sinks into the sword handle (closest vertex ${handMinR.toFixed(4)} m from the hilt axis)`);
+    rig.dispose();
   }
 });
 
@@ -210,11 +268,11 @@ test('no free-hanging thin finger on either hand: the sword fist is closed and t
       g.applyMatrix4(new THREE.Matrix4().makeBasis(hf.ex, hf.ey, hf.ez).setPosition(hf.O).invert());
       g.computeBoundingBox(); const b = g.boundingBox!.clone(); g.dispose(); return b;
     };
-    // Right (sword) hand: all hand skin stays in the closed fist; the fingers wrap the grip and end before the
-    // knuckle line (hand-local y max about 0.127 at the 1.12 hand scale). A finger left hanging below the fist would
-    // push y well past this limit.
+    // Right (sword) hand: all hand skin stays in the closed fist; the fingers wrap the grip and the thumb lies over
+    // the front of the index finger (hand-local y max about 0.135 at the 1.12 hand scale). A finger left hanging below
+    // the fist would push y well past this limit.
     const br = bounds(hr, handFrameFor(rig.weaponKind, 'R'));
-    assert.ok(br.max.y < 0.135, `${line ?? 'null'}: a finger hangs below the sword fist (hand-local y max ${br.max.y.toFixed(3)})`);
+    assert.ok(br.max.y < 0.145, `${line ?? 'null'}: a finger hangs below the sword fist (hand-local y max ${br.max.y.toFixed(3)})`);
     // Left (open) hand: the fingers curl toward the palm (palm side is -Z; a flat straight hand only reaches z -0.03,
     // the relaxed half-curl reaches about -0.089) and the tips stop well above a straight dangling hand (a flat hand
     // reaches y 0.207, the half-curl about 0.159). A free-hanging straight thin finger would fail both limits.

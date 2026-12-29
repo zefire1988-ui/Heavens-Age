@@ -704,13 +704,14 @@ function handGeo(relaxed = false, grip: { cy: number; cz: number } = HAND_GRIP, 
         [new V(0.048, 0.056, -0.022), new V(0.044, 0.082, -0.020), 0.0110, 0.0094, true]
       ]
     : blade ? [
-        // Sword hold: the thumb comes round the thumb side, then lies over the index and middle fingers across the
-        // back of the fist, its pad on the fingers and the nail facing up and out.
-        [T0, new V(0.049, 0.038, 0.002), 0.0155, 0.0150, false],
-        [new V(0.049, 0.038, 0.002), new V(0.049, 0.062, 0.008), 0.0150, 0.0122, false],
-        [new V(0.049, 0.062, 0.008), new V(0.046, 0.082, 0.012), 0.0120, 0.0110, false],
-        [new V(0.046, 0.082, 0.012), new V(0.028, 0.090, 0.012), 0.0108, 0.0096, false],
-        [new V(0.028, 0.090, 0.012), new V(0.006, 0.092, 0.006), 0.0094, 0.0078, true]
+        // Sword hold: the thumb rises from the thenar up the thumb side beside the index knuckle, rounds the grip
+        // above the index finger, then turns over the front of the fist and lies across the index finger, its pad on
+        // the finger and the nail facing forward (+Y local, away from the palm). It never crosses the back of the hand.
+        [T0, new V(0.050, 0.040, 0.002), 0.0155, 0.0145, false],
+        [new V(0.050, 0.040, 0.002), new V(0.053, 0.066, 0.012), 0.0145, 0.0130, false],
+        [new V(0.053, 0.066, 0.012), new V(0.055, 0.0875, -0.0085), 0.0130, 0.0120, false],
+        [new V(0.055, 0.0875, -0.0085), new V(0.046, 0.1088, -0.0388), 0.0120, 0.0116, false],
+        [new V(0.046, 0.1088, -0.0388), new V(0.029, 0.1060, -0.0578), 0.0116, 0.0086, true]
       ] : [
         [T0, new V(0.030, 0.056, -0.020), 0.0155, 0.0150, false],
         [new V(0.030, 0.056, -0.020), new V(0.048, 0.070, 0.006), 0.0150, 0.0122, false],
