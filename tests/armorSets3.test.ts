@@ -24,7 +24,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import {
-  ARMOR_SETS, ARMOR_SETS_B2, ARMOR_SETS_B3, ALL_ARMOR_SETS, ARMOR_BY_ID, ARMOR_MODELS_DIR, ARMOR_BANDS, armorGlbPath,
+  ARMOR_SETS, ARMOR_SETS_B2, ARMOR_SETS_B3, ARMOR_SETS_B3B, ALL_ARMOR_SETS, ARMOR_BY_ID, ARMOR_MODELS_DIR, ARMOR_BANDS, armorGlbPath,
   armorBandForLevel, armorDefense, armorPrice, rarityForArmorLevel, monsterArmorChance, bossArmorChance,
   armorDropsForMonsterLevel, armorDropsForBossLevel
 } from '../shared/armorSets';
@@ -43,7 +43,8 @@ import { CONTINENTS, LEVEL_CAP } from '../shared/constants';
 const itemsRaw = JSON.parse(readFileSync('src/data/generated/items.json', 'utf8'));
 const monsters = JSON.parse(readFileSync('src/data/generated/monsters.json', 'utf8')).monsters;
 const world = JSON.parse(readFileSync('src/data/generated/world.json', 'utf8'));
-const B3_IDS = new Set(ARMOR_SETS_B3.map((a) => a.id));
+const B3_ALL = [...ARMOR_SETS_B3, ...ARMOR_SETS_B3B];
+const B3_IDS = new Set(B3_ALL.map((a) => a.id));
 const B2_HIGH = ARMOR_SETS_B2.filter((a) => a.level >= 155);
 const HIGH_IDS = new Set([...B3_IDS, ...B2_HIGH.map((a) => a.id)]);
 const LOW_IDS = new Set([...ARMOR_SETS, ...ARMOR_SETS_B2.filter((a) => a.level <= 150)].map((a) => a.id));
@@ -66,14 +67,15 @@ test('armor batch 3: sixteen unique sets, levels 230-350, five common, five unco
   assert.equal(ARMOR_SETS_B3.length, 16, 'sixteen armor sets in the first batch 3 message');
   assert.equal(ARMOR_SETS_B2.length, 15, 'batch 2 keeps its fifteen sets');
   assert.equal(ARMOR_SETS.length, 6, 'batch 1 keeps its six sets');
-  assert.equal(ALL_ARMOR_SETS.length, 37, '37 armor sets in total');
-  assert.equal(ARMOR_BY_ID.size, 37);
+  assert.equal(ARMOR_SETS_B3B.length, 2, 'two more armor sets in the second batch 3 message');
+  assert.equal(ALL_ARMOR_SETS.length, 39, '39 armor sets in total');
+  assert.equal(ARMOR_BY_ID.size, 39);
   assert.deepEqual(ARMOR_BANDS.map((b) => [b.batch, b.min, b.max]), [[1, 1, 100], [2, 130, 200], [3, 230, 350]]);
   assert.equal(new Set(ARMOR_SETS_B3.map((a) => a.id)).size, 16, 'unique ids');
   assert.equal(new Set(ARMOR_SETS_B3.map((a) => a.name)).size, 16, 'unique names');
   assert.equal(new Set(ARMOR_SETS_B3.map((a) => a.style)).size, 16, 'each set has its own style');
-  assert.equal(new Set(ALL_ARMOR_SETS.map((a) => a.id)).size, 37, 'no id collides with another batch');
-  assert.equal(new Set(ALL_ARMOR_SETS.map((a) => a.name)).size, 37, 'no name collides with another batch');
+  assert.equal(new Set(ALL_ARMOR_SETS.map((a) => a.id)).size, 39, 'no id collides with another batch');
+  assert.equal(new Set(ALL_ARMOR_SETS.map((a) => a.name)).size, 39, 'no name collides with another batch');
   for (const a of ARMOR_SETS_B3) {
     assert.ok(a.id.startsWith('arm_'), `${a.id} uses the arm_ item id`);
     assert.notEqual(a.rarity as string, 'legendary', `${a.id} must not be legendary`);
@@ -133,7 +135,7 @@ test('batch 3 armor items exist in items.json as real chest armor with level-sca
     assert.ok(it.icon && it.glow === a.glow, `${a.id}: has an icon and glow colour`);
     assert.ok(String(it.desc).includes('Item level') && String(it.desc).includes('Drops from monsters and bosses'), `${a.id}: desc mentions item level and drops`);
   }
-  assert.equal((itemsRaw.items as any[]).length, 492, 'items.json keeps 492 items (476 + 16 batch 3 armor sets)');
+  assert.equal((itemsRaw.items as any[]).length, 494, 'items.json keeps 494 items (476 + 16 batch 3a + 2 batch 3b armor sets)');
   for (const a of [...ARMOR_SETS, ...ARMOR_SETS_B2]) {
     const it: any = itemMap.get(a.id);
     assert.ok(it && it.stats.defense === armorDefense(a.level, a.rarity) && it.price === armorPrice(a.level, a.rarity), `${a.id}: earlier batch item unchanged`);
@@ -230,7 +232,7 @@ test('drops: every batch 3 set and every batch 2 set from 155 up drops from its 
   }
   for (const m of monsters) if (m.level >= 155 && armorBandForLevel(m.level)) assert.ok(m.drops.some((d: any) => HIGH_IDS.has(d.baseId)), `${m.id} level ${m.level}: every high-tier monster in an armor band drops an armor set of that band`);
   for (const m of monsters.filter((x: any) => x.level >= 201 && x.level <= 229)) assert.ok(m.drops.every((d: any) => !HIGH_IDS.has(d.baseId)), `${m.id} level ${m.level}: no armor drops between the batches (201-229)`);
-  for (const a of [...B2_HIGH, ...ARMOR_SETS_B3]) {
+  for (const a of [...B2_HIGH, ...B3_ALL]) {
     const lv = monsterDrops.get(a.id);
     assert.ok(lv && lv.length > 0, `${a.id} (level ${a.level}) has a monster drop entry`);
     // Every set drops from a monster of its band within the helper's six-level rule (a.level <= monster level + 6).
@@ -259,7 +261,7 @@ test('drops: every batch 3 set and every batch 2 set from 155 up drops from its 
   for (const b of world.worldBosses.filter((x: any) => x.level >= 201 && x.level <= 229)) {
     assert.ok(b.loot.every((l: any) => !String(l.baseId).startsWith('arm_')), `${b.id}: no armor outside the batch bands`);
   }
-  for (const a of [...B2_HIGH, ...ARMOR_SETS_B3]) {
+  for (const a of [...B2_HIGH, ...B3_ALL]) {
     const lv = bossDrops.get(a.id);
     assert.ok(lv && lv.length > 0, `${a.id} has a boss loot entry`);
     assert.ok(lv!.every((l) => l >= a.level && l <= a.level + 24), `${a.id} (level ${a.level}): boss source levels ${lv!.join(',')} are in its own band, close to its item level`);
@@ -278,7 +280,7 @@ test('drops: every batch 3 set and every batch 2 set from 155 up drops from its 
   for (const b of bandBosses) assert.ok(b.loot.some((l: any) => String(l.baseId).startsWith('arm_') && ARMOR_BY_ID.get(l.baseId)!.level >= 130), `${b.id} level ${b.level} drops an armor set`);
   // Every high-tier boss reaches at least one set at or under its own level, and every batch 2/3 set is covered.
   const covered = new Set([...bossDrops.keys()]);
-  for (const a of [...B2_HIGH, ...ARMOR_SETS_B3]) assert.ok(covered.has(a.id), `${a.id} is on a high-tier boss`);
+  for (const a of [...B2_HIGH, ...B3_ALL]) assert.ok(covered.has(a.id), `${a.id} is on a high-tier boss`);
   void itemMap;
 });
 
@@ -315,7 +317,7 @@ test('server-side armor roll helper covers levels 230-350 and never rolls outsid
 test('every batch 3 armor GLB is a valid glTF 2.0 binary within the phone budget, with the sole on the ground', () => {
   const matNames = Object.values(ARMOR_MAT_NAMES).sort();
   const trisAll: number[] = [];
-  for (const def of ARMOR_SETS_B3) {
+  for (const def of B3_ALL) {
     const rel = `public${armorGlbPath(def.id)}`;
     assert.ok(armorGlbPath(def.id).startsWith(`/${ARMOR_MODELS_DIR}/`), `${def.id}: path under public/models/armor/`);
     assert.ok(existsSync(rel), `${rel} is committed`);
@@ -406,7 +408,7 @@ test('every batch 3 armor GLB is a valid glTF 2.0 binary within the phone budget
     for (const piece of ARMOR_PIECES) primCount += Object.keys(geos[piece]).length;
     assert.equal(primCount, j.meshes.reduce((n: number, m: any) => n + m.primitives.length, 0), `${def.id}: GLB primitives match the in-memory fallback`);
   }
-  console.log(`armor batch 3 GLBs: ${ARMOR_SETS_B3.length} files, tris ${Math.min(...trisAll)}..${Math.max(...trisAll)}`);
+  console.log(`armor batch 3 GLBs: ${B3_ALL.length} files, tris ${Math.min(...trisAll)}..${Math.max(...trisAll)}`);
 });
 
 test('rig: every batch 3 set binds on the same body groups, hides the class outfit, keeps face, hands and sword and stands on the ground', async () => {
@@ -423,7 +425,7 @@ test('rig: every batch 3 set binds on the same body groups, hides the class outf
   const weaponChildren = [...rig.weapon.children];
   const groupFor: Record<string, THREE.Object3D> = { body: rig.body, torso: rig.torso, head: rig.head, arm_l: rig.armL, arm_r: rig.armR, fore_l: rig.foreL, fore_r: rig.foreR, leg_l: rig.legL, leg_r: rig.legR, shin_l: rig.shinL, shin_r: rig.shinR };
   const v = new THREE.Vector3();
-  for (const def of ARMOR_SETS_B3) {
+  for (const def of B3_ALL) {
     rig.setEquippedArmor(def.id);
     assert.equal(rig.equippedArmorId, def.id);
     assert.ok(rig.armorEquipped());

@@ -2693,6 +2693,261 @@ function buildArmorB3(def: ArmorDef): Buckets {
   return B;
 }
 
+export const ARMOR_B3B_STYLES: readonly ArmorStyle[] = ['emberplume', 'crimsonsigil'];
+
+// Batch 3b (levels 230-350): the last two pictures of the batch 3 message, two more heavy plate sets built on the
+// same body-space conventions and the same shared geometry helpers as buildArmorB3: torso-local y 0.06-0.725,
+// body-local belt 1.235-1.385 and skirt hem 0.42-0.85, arm-local shoulder cap y -0.03, fore-local y -0.395..0.09,
+// leg-local y -0.48..0.13, shin-local boot sole flat on ARMOR_SOLE_Y, head-local skull centre y 0.07.
+// Helms are open-faced so the kept face and hair stay visible. Glow and plumes are flat quads and small gems only.
+function buildArmorB3b(def: ArmorDef): Buckets {
+  const { B, add } = builder(def);
+  const st = def.style;
+  const torsoKnots: Knot[] = [
+    [0.06, 0.236, 0.168, 0.178], [0.14, 0.234, 0.164, 0.173], [0.26, 0.218, 0.153, 0.158],
+    [0.37, 0.22, 0.16, 0.156], [0.47, 0.246, 0.19, 0.164], [0.56, 0.278, 0.202, 0.176],
+    [0.63, 0.29, 0.186, 0.18], [0.685, 0.225, 0.15, 0.155], [0.725, 0.125, 0.108, 0.118]
+  ];
+  const SKIRT_K = (hem: number): Knot[] => [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [hem, 0.368, 0.248, 0.27]];
+  const BLADE: [number, number][] = [[-0.05, 0], [0.05, 0.01], [0.1, 0.16], [0.06, 0.34], [0.02, 0.2], [0, 0.42], [-0.03, 0.2], [-0.08, 0.3], [-0.09, 0.12]];
+  // Red skull sigil outline (flat quad fan in the gem/glow material): dome, cheeks and short jaw.
+  const SKULL: [number, number][] = [[-0.085, 0.02], [-0.082, 0.088], [-0.045, 0.132], [0, 0.145], [0.045, 0.132], [0.082, 0.088], [0.085, 0.02], [0.05, -0.012], [0.045, -0.078], [0.018, -0.09], [0, -0.112], [-0.018, -0.09], [-0.045, -0.078], [-0.05, -0.012]];
+  const openSkirt = (hem: number, key: ArmorMatKey, edge: boolean, tabKey: ArmorMatKey | null, tabHem = 0.46, tabTheta: [number, number] = [-0.5, 1.0], fold = 0.032): void => {
+    const k = SKIRT_K(hem);
+    add('body', key, loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: fold, n: 7, phase: 0.5, hemWave: 0.016 }));
+    if (edge) {
+      const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
+      add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
+      add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
+      add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+    }
+    if (tabKey) add('body', tabKey, loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [(1.02 + tabHem) / 2, 0.2, 0.238, 0.238], [tabHem, 0.235, 0.266, 0.266]], 10, 8, tabTheta[0], tabTheta[1] - tabTheta[0], { amp: 0.008, n: 4, phase: 0.3 }));
+  };
+  const shortSkirt = (hem: number, key: ArmorMatKey, fold = 0.03, wave = 0.035): void => {
+    add('body', key, loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.246, 0.166, 0.19], [(1.1 + hem) / 2, 0.27, 0.184, 0.206], [hem, 0.3, 0.2, 0.224]], 24, 8, 0.36, Math.PI * 2 - 0.72, { amp: fold, n: 8, phase: 0.4, hemWave: wave }));
+  };
+  const tabard = (key: ArmorMatKey, hem: number, th: [number, number] = [-0.46, 0.92], w = 1): void => {
+    add('body', key, loftY([[1.26, 0.13 * w, 0.168, 0.168], [1.02, 0.15 * w, 0.2, 0.2], [(1.02 + hem) / 2, 0.18 * w, 0.238, 0.238], [hem, 0.212 * w, 0.266, 0.266]], 10, 8, th[0], th[1] - th[0], { amp: 0.008, n: 4, phase: 0.3 }));
+  };
+  const tassets = (key: ArmorMatKey, trim: boolean, gem: boolean, len = 1): void => {
+    for (const sx of [-1, 1]) {
+      add('body', key, plateGeo(TASSET.map(([x, y]) => [x * sx, y] as [number, number]), 0.026, 0.006), sx * 0.185, 1.285, 0.155, -0.05, sx * -0.5, sx * -0.22, 1.02, 1.02 * len, 1);
+      if (trim) add('body', 'trim', plateGeo([[-0.07, -0.015], [0.07, -0.015], [0.06, -0.2], [0, -0.28], [-0.06, -0.2]], 0.016, 0.004), sx * 0.215, 1.262, 0.172, -0.05, sx * -0.5, sx * -0.22, 1, len, 1);
+      add('body', key, plateGeo(TASSET.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.105, 1.275, -0.215, 0.06, sx * 0.3, sx * 0.1, 0.82, 0.82, 1);
+      if (gem) add('body', 'gem', octaG(), sx * 0.2, 1.16, 0.205, 0, 0, 0, 0.022, 0.03, 0.012);
+    }
+  };
+  const beltGem = (sc = 1): void => {
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.192, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.208, 0, 0, 0, 0.03 * sc, 0.04 * sc, 0.016);
+  };
+  const feathers = (part: ArmorPiece, key: ArmorMatKey, pts: [number, number, number, number, number, number, number][]): void => {
+    for (const [x, y, z, rx, ry, rz, sc] of pts) add(part, key, flatGeo(FEATHER), x, y, z, rx, ry, rz, sc, sc, sc);
+  };
+
+  // ---- TORSO shell, gorget, collar trims, belt ring (shared base, same as batch 3a)
+  add('torso', 'metal', loftY(torsoKnots, 20, 9));
+  add('torso', 'metal', loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
+  add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
+  add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
+  add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
+  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+
+  if (st === 'emberplume') {
+    // ---- BODY: red trousers under a short red skirt, white tabard with gold hem, gold tassets and belt gem.
+    shortSkirt(0.8, 'cloth', 0.022, 0.026);
+    tabard('accent', 0.5, [-0.44, 0.88], 0.95);
+    add('body', 'trim', loftY([[0.5, 0.24, 0.27, 0.27], [0.545, 0.234, 0.264, 0.264]], 10, 1, -0.44, 0.88));
+    add('body', 'trim', loftY([[1.29, 0.255, 0.18, 0.2], [1.34, 0.262, 0.186, 0.206], [1.39, 0.25, 0.17, 0.19]], 22, 2));
+    add('body', 'accent', loftY([[1.265, 0.232, 0.156, 0.18], [1.12, 0.25, 0.17, 0.194], [0.94, 0.288, 0.194, 0.218]], 22, 6, 0.3, Math.PI * 2 - 0.6, { amp: 0.018, n: 6, phase: 0.4, hemWave: 0.024 }));
+    tassets('metal', true, true, 0.95);
+    beltGem(1.18);
+    for (const sx of [-1, 1]) {
+      add('body', 'glow', flatGeo(FLAME), sx * 0.24, 1.24, 0.1, 0.1, sx * 0.9, sx * 0.25, 0.55, 0.55, 0.55);
+      add('body', 'trim', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.022, 0.006), sx * 0.21, 1.32, 0.03, 0.05, sx * -0.4, sx * -0.5, 0.72, 0.72, 1);
+    }
+  } else {
+    // ---- BODY (crimsonsigil): long dark blue-grey skirt with silver edge trim, silver tassets and a glowing red skull buckle.
+    openSkirt(0.46, 'cloth', true, 'accent', 0.52, [-0.44, 0.88], 0.03);
+    tassets('metal', true, true, 1.0);
+    beltGem(1.12);
+    add('body', 'metal', plateGeo(TASSET.map(([x, y]) => [x, y] as [number, number]), 0.024, 0.006), 0, 1.3, 0.16, -0.05, 0, 0, 0.9, 0.9, 1);
+    add('body', 'gem', flatGeo(SKULL), 0, 1.185, 0.222, -0.04, 0, 0, 0.78, 0.78, 1);
+    for (const sx of [-1, 1]) {
+      add('body', 'trim', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.235, 0.98, 0.12, 0.06, sx * -0.9, sx * -0.35, 0.95, 1.05, 1);
+      add('body', 'glow', octaG(), sx * 0.225, 1.1, 0.18, 0, 0, 0, 0.02, 0.032, 0.012);
+    }
+  }
+
+  // ---- TORSO DRESSING
+  if (st === 'emberplume') {
+    // White cuirass plate over the gold breast with a red centre panel, gold wing crests and a red chest gem.
+    add('torso', 'accent', plateGeo([[-0.15, 0.2], [-0.07, 0.27], [0.07, 0.27], [0.15, 0.2], [0.18, 0.07], [0.125, -0.11], [0, -0.2], [-0.125, -0.11], [-0.18, 0.07]], 0.032, 0.008), 0, 0.42, 0.194, -0.06, 0, 0);
+    add('torso', 'cloth', plateGeo([[-0.075, 0.17], [0.075, 0.17], [0.085, 0.02], [0, -0.11], [-0.085, 0.02]], 0.022, 0.006), 0, 0.4, 0.212, -0.06, 0, 0);
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', plateGeo(HORN.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.175, 0.52, 0.13, 0.05, sx * -0.7, sx * -0.6, 0.85, 0.85, 0.85);
+      add('torso', 'trim', boxG(0.026, 0.3, 0.02, 0.008), sx * 0.12, 0.4, 0.202, 0, 0, sx * 0.26);
+      add('torso', 'trim', torusG(0.042, 0.014, 14, 5), sx * 0.17, 0.5, 0.15, 0, sx * 0.8, 0);
+      add('torso', 'glow', flatGeo(FLAME), sx * 0.205, 0.59, 0.04, 0.1, sx * 0.85, sx * 0.3, 0.7, 0.7, 0.7);
+    }
+    add('torso', 'gem', octaG(), 0, 0.48, 0.232, 0, 0, 0, 0.036, 0.05, 0.018);
+    add('torso', 'trim', torusG(0.056, 0.018, 16, 5), 0, 0.48, 0.214, 0, 0, 0);
+    add('torso', 'trim', loftY([[0.57, 0.286, 0.21, 0.182], [0.61, 0.29, 0.194, 0.182]], 18, 1));
+    add('torso', 'trim', loftY([[0.24, 0.226, 0.162, 0.165], [0.28, 0.224, 0.16, 0.162]], 18, 1));
+  } else {
+    // Silver-white layer plates over dark cloth, big silver chest diamond, shoulder spikes and a red glowing sigil.
+    add('torso', 'accent', plateGeo([[-0.16, 0.2], [-0.06, 0.27], [0.06, 0.27], [0.16, 0.2], [0.17, 0.02], [0.1, -0.14], [0, -0.21], [-0.1, -0.14], [-0.17, 0.02]], 0.02, 0.006), 0, 0.42, 0.192, -0.06, 0, 0);
+    add('torso', 'trim', plateGeo([[-0.105, 0.13], [0, 0.24], [0.105, 0.13], [0.085, -0.02], [0, -0.14], [-0.085, -0.02]], 0.026, 0.007), 0, 0.44, 0.2, -0.06, 0, 0);
+    add('torso', 'metal', plateGeo([[-0.06, 0.09], [0, 0.17], [0.06, 0.09], [0.045, 0.0], [0, -0.08], [-0.045, 0.0]], 0.02, 0.006), 0, 0.44, 0.214, -0.06, 0, 0);
+    for (const sx of [-1, 1]) {
+      add('torso', 'metal', plateGeo(SHARD.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.2, 0.44, 0.15, -0.05, sx * -0.6, sx * -0.45, 1.05, 1.05, 1);
+      add('torso', 'trim', plateGeo(SHARD.map(([x, y]) => [x * sx, y] as [number, number]), 0.022, 0.006), sx * 0.125, 0.48, 0.185, -0.05, sx * -0.2, sx * -0.15, 0.78, 0.78, 1);
+      add('torso', 'accent', boxG(0.024, 0.3, 0.02, 0.008), sx * 0.095, 0.36, 0.203, 0, 0, sx * 0.14);
+      add('torso', 'glow', octaG(), sx * 0.06, 0.54, 0.2, 0, 0, 0, 0.018, 0.028, 0.012);
+    }
+    add('torso', 'gem', octaG(), 0, 0.44, 0.236, 0, 0, 0, 0.038, 0.054, 0.02);
+    add('torso', 'trim', loftY([[0.57, 0.288, 0.21, 0.182], [0.61, 0.292, 0.194, 0.182]], 18, 1));
+    add('torso', 'trim', loftY([[0.24, 0.226, 0.162, 0.165], [0.28, 0.224, 0.16, 0.162]], 18, 1));
+  }
+
+  // ---- ARMS (arm-local space): sleeve, pauldron and the set's shoulder feature
+  for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
+    sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    const ring = (r: number, y: number, rz = sx * -0.16, t = 0.018): void => { add(part, 'trim', torusG(r, t, 16, 5), sx * 0.02, y, 0, Math.PI / 2, 0, rz, 1, 1, 0.95); };
+    const gemS = (x: number, y: number, z: number, sc = 1): void => { add(part, 'gem', octaG(), x, y, z, 0, 0, 0, 0.028 * sc, 0.038 * sc, 0.016 * sc); };
+    if (st === 'emberplume') {
+      // Big gold pauldron over a white under-plate with red plumes fanning out and a red shoulder gem.
+      add(part, 'metal', sphereG(), sx * 0.015, -0.03, 0, 0, 0, sx * -0.14, 0.165, 0.115, 0.16);
+      add(part, 'accent', sphereG(), sx * 0.04, -0.085, 0.01, 0, 0, sx * -0.24, 0.14, 0.07, 0.142);
+      add(part, 'trim', sphereG(), sx * 0.045, -0.065, 0, 0, 0, sx * -0.22, 0.148, 0.08, 0.15);
+      for (let i = 0; i < 2; i++) add(part, 'trim', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.028, 0.007), sx * (0.065 + i * 0.045), 0.02 + i * 0.01, -0.02 - i * 0.03, 0.08, sx * (-0.5 - i * 0.2), sx * (-0.45 - i * 0.3), 0.95 - i * 0.1, 0.95 - i * 0.1, 1);
+      feathers(part, 'cloth', [[sx * 0.09, 0.03, -0.06, 0.1, sx * 0.5, sx * -0.5, 1.2], [sx * 0.145, -0.02, -0.07, 0.1, sx * 0.85, sx * -0.8, 1.0], [sx * 0.04, 0.06, -0.04, 0.12, sx * 0.2, sx * -0.25, 1.15]]);
+      feathers(part, 'glow', [[sx * 0.12, 0.02, -0.02, 0.1, sx * 0.7, sx * -0.7, 0.78]]);
+      ring(0.132, -0.09, sx * -0.18, 0.02);
+      add(part, 'trim', boxG(0.14, 0.028, 0.018, 0.006), sx * 0.05, -0.17, 0.115, 0, 0, sx * -0.3);
+      gemS(sx * 0.04, -0.03, 0.158, 1.15);
+    } else {
+      // Big silver pauldron with blade fins and spikes, a glowing red skull sigil and red plumes.
+      add(part, 'metal', sphereG(), sx * 0.015, -0.03, 0, 0, 0, sx * -0.14, 0.17, 0.118, 0.165);
+      add(part, 'trim', sphereG(), sx * 0.05, -0.07, 0, 0, 0, sx * -0.24, 0.155, 0.08, 0.155);
+      for (let i = 0; i < 3; i++) add(part, i === 0 ? 'trim' : 'metal', coneG(0.032 - i * 0.004, 0.2 - i * 0.025, 6), sx * (0.06 + i * 0.045), 0.075 + i * 0.008, -0.03 - i * 0.028, 0.1, 0, sx * (-0.42 - i * 0.25));
+      add(part, 'metal', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.03, 0.008), sx * 0.115, -0.05, 0.02, 0.08, sx * -0.5, sx * -1.05, 1.08, 1.08, 1);
+      add(part, 'trim', plateGeo([[-0.06, 0.02], [0, 0.065], [0.06, 0.02], [0.045, -0.065], [0, -0.09], [-0.045, -0.065]], 0.022, 0.006), sx * 0.03, -0.035, 0.136, -0.15, 0, 0);
+      add(part, 'gem', flatGeo(SKULL), sx * 0.035, -0.035, 0.166, -0.12, 0, 0, 0.82, 0.82, 1);
+      feathers(part, 'glow', [[sx * 0.09, 0.03, -0.06, 0.1, sx * 0.5, sx * -0.5, 1.15], [sx * 0.145, -0.02, -0.07, 0.1, sx * 0.85, sx * -0.8, 0.95]]);
+      feathers(part, 'accent', [[sx * 0.045, 0.055, -0.05, 0.12, sx * 0.25, sx * -0.3, 1.05]]);
+      ring(0.135, -0.09, sx * -0.18, 0.02);
+      add(part, 'trim', boxG(0.14, 0.028, 0.018, 0.006), sx * 0.05, -0.17, 0.115, 0, 0, sx * -0.3);
+      gemS(sx * 0.03, -0.03, 0.152, 1.05);
+    }
+  }
+
+  // ---- FOREARMS
+  for (const [part, sx] of [['fore_l', -1], ['fore_r', 1]] as [ArmorPiece, number][]) {
+    const fadd = (key: ArmorMatKey | 'gem', geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx3 = 1, sy3 = sx3, sz3 = sx3): void =>
+      add(part, key, geo, x, y, z + 0.01, rx, ry, rz, sx3, sy3, sz3);
+    add(part, 'metal', loftY(FOREARM, 12, 6));
+    const band = (y: number, r: number, t = 0.013): void => { fadd('trim', torusG(r, t, 14, 5), 0, y, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.95); };
+    const vambGem = (x = 0.06, y = -0.15): void => { fadd('gem', octaG(), sx * x, y, 0.086, 0, 0, 0, 0.024, 0.032, 0.014); };
+    // Gold or silver bracer with a white front plate and trim bands.
+    fadd('metal', loftY([[-0.37, 0.062, 0.067, 0.06], [-0.32, 0.07, 0.076, 0.068], [-0.2, 0.085, 0.093, 0.082], [-0.06, 0.092, 0.099, 0.089], [-0.01, 0.087, 0.093, 0.085]], 14, 6));
+    band(-0.04, 0.076, 0.015); band(-0.325, 0.068, 0.013);
+    fadd('trim', plateGeo([[-0.04, 0.02], [0.04, 0.02], [0.032, -0.22], [0, -0.28], [-0.032, -0.22]], 0.02, 0.004), sx * 0.052, -0.14, 0.062, 0, sx * 0.9, 0);
+    fadd('accent', plateGeo([[-0.03, 0.0], [0.03, 0.0], [0.024, -0.17], [0, -0.22], [-0.024, -0.17]], 0.016, 0.004), sx * 0.056, -0.1, 0.07, 0, sx * 0.9, 0);
+    if (st === 'emberplume') {
+      vambGem(0.064, -0.15);
+      fadd('glow', flatGeo(FLAME), sx * 0.078, -0.3, 0.02, 0, sx * 0.9, 0, 0.42, 0.42, 0.42);
+    } else {
+      vambGem(0.064, -0.15);
+      fadd('gem', flatGeo(SKULL), sx * 0.062, -0.085, 0.078, -0.05, sx * 0.9, 0, 0.5, 0.5, 1);
+      fadd('trim', coneG(0.022, 0.13, 6), sx * 0.06, -0.3, 0.03, 0, 0, sx * -0.5);
+    }
+  }
+
+  // ---- LEGS (leg-local space)
+  for (const [part, sx] of [['leg_l', -1], ['leg_r', 1]] as [ArmorPiece, number][]) {
+    if (st === 'emberplume') {
+      // Red trousers with a gold thigh ring, a small white-and-gold knee plate and a red gem.
+      sleeve(add, part, 'cloth', THIGH, 14, 8);
+      add(part, 'trim', torusG(0.108, 0.018, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.98);
+      add(part, 'accent', plateGeo([[-0.05, 0.02], [0.05, 0.02], [0.04, -0.15], [0, -0.21], [-0.04, -0.15]], 0.02, 0.005), sx * 0.112, -0.1, 0.035, 0, sx * 0.2, 0);
+      add(part, 'trim', plateGeo([[-0.045, 0.012], [0.045, 0.012], [0.036, -0.13], [0, -0.18], [-0.036, -0.13]], 0.016, 0.004), sx * 0.125, -0.13, 0.04, 0, sx * 0.2, 0);
+      add(part, 'gem', octaG(), sx * 0.14, -0.255, 0.05, 0, 0, 0, 0.022, 0.032, 0.014);
+      add(part, 'trim', boxG(0.03, 0.2, 0.018, 0.006), sx * 0.135, -0.2, 0.03, 0, 0, sx * -0.16);
+    } else {
+      // Silver cuisse with a dark blue-grey wrap, silver side blade fin and a red gem.
+      sleeve(add, part, 'metal', THIGH, 14, 8);
+      add(part, 'metal', loftY([[-0.42, 0.086, 0.094, 0.084], [-0.34, 0.098, 0.104, 0.092], [-0.2, 0.116, 0.119, 0.104], [-0.06, 0.116, 0.114, 0.104], [0.02, 0.098, 0.102, 0.09]], 14, 6, -0.85, 1.7));
+      add(part, 'trim', plateGeo([[-0.05, 0.02], [0.05, 0.02], [0.045, -0.3], [0, -0.4], [-0.045, -0.3]], 0.022, 0.005), sx * 0.115, -0.06, 0.03, 0, sx * 0.2, 0);
+      add(part, 'accent', torusG(0.11, 0.022, 14, 6), 0, -0.36, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.98);
+      add(part, 'trim', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.14, -0.1, 0.03, 0.1, sx * 0.3, sx * 0.1, 0.7, 0.78, 1);
+      add(part, 'gem', octaG(), sx * 0.135, -0.24, 0.055, 0, 0, 0, 0.024, 0.034, 0.014);
+    }
+  }
+
+  // ---- SHINS + BOOTS (shin-local space; boot sole flat at ARMOR_SOLE_Y)
+  for (const [part, sx] of [['shin_l', -1], ['shin_r', 1]] as [ArmorPiece, number][]) {
+    sleeve(add, part, 'metal', SHIN, 14, 8);
+    add(part, 'metal', loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
+    add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
+    // Gold or silver knee crown with a red gem and the greave plate.
+    add(part, 'metal', sphereG(), 0, 0.04, 0.055, 0.3, 0, 0, 0.084, 0.08, 0.072);
+    add(part, 'trim', plateGeo([[-0.075, 0.04], [0, 0.105], [0.075, 0.04], [0.06, -0.04], [0, -0.1], [-0.06, -0.04]], 0.028, 0.006), 0, 0.04, 0.105, 0.22, 0, 0);
+    add(part, 'gem', octaG(), 0, 0.05, 0.128, 0, 0, 0, 0.028, 0.04, 0.017);
+    add(part, 'trim', torusG(0.073, 0.014, 14, 5), 0, -0.08, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+    add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
+    add(part, 'trim', plateGeo([[-0.046, 0.02], [0.046, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
+    add(part, 'accent', plateGeo([[-0.034, 0.0], [0.034, 0.0], [0.038, -0.2], [0, -0.26], [-0.038, -0.2]], 0.018, 0.005), 0, 0.0, 0.108, -0.04, 0, 0);
+    add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
+    if (st === 'emberplume') {
+      add(part, 'trim', coneG(0.024, 0.14, 6), sx * 0.07, 0.095, 0.02, 0, 0, sx * -0.62);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.42, 0.42, 0.42);
+    } else {
+      add(part, 'trim', coneG(0.026, 0.16, 6), sx * 0.075, 0.055, 0.03, 0.1, 0, sx * -0.8);
+      add(part, 'gem', flatGeo(SKULL), 0, -0.13, 0.122, -0.04, 0, 0, 0.62, 0.62, 1);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.27, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4);
+    }
+  }
+
+  // ---- HEAD (head-local space, skull centre y 0.07; open face so the kept face and hair stay visible)
+  const cap = (key: ArmorMatKey): void => { add('head', key, new THREE.SphereGeometry(1, 18, 11, Math.PI * 0.8, Math.PI * 1.4, 0, Math.PI * 0.64), 0, 0.1, -0.008, 0.05, 0, 0, 0.166, 0.19, 0.176); };
+  const browBand = (y = 0.18, r = 0.146, t = 0.018): void => { add('head', 'trim', torusG(r, t, 20, 6), 0, y, -0.004, Math.PI / 2, 0, 0, 1, 1, 1.02); };
+  const headGem = (y = 0.19, z = 0.145, sc = 1): void => { add('head', 'gem', octaG(), 0, y, z, 0, 0, 0, 0.03 * sc, 0.042 * sc, 0.018 * sc); };
+  if (st === 'emberplume') {
+    // Gold crown helm: gold cap, brow band, swept gold horns and side wings, a tall red plume and a red brow gem. Face stays open.
+    cap('metal'); browBand(0.178, 0.148, 0.02);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', plateGeo(HORN.map(([a, b]) => [a * sx, b] as [number, number]), 0.03, 0.008), sx * 0.1, 0.2, -0.02, 0.12, sx * -0.5, sx * -0.42, 1.15, 1.15, 1);
+      add('head', 'metal', plateGeo(BLADE.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.155, 0.14, -0.02, 0.1, sx * -0.9, sx * -0.75, 0.8, 0.8, 1);
+      add('head', 'trim', plateGeo([[-0.04, 0.09], [0.045, 0.085], [0.05, 0.0], [0.02, -0.08], [-0.03, -0.045]], 0.02, 0.005), sx * 0.138, 0.08, 0.02, 0, sx * 1.4, 0);
+      add('head', 'trim', coneG(0.022, 0.14, 6), sx * 0.13, 0.16, 0.0, 0.05, 0, sx * -0.95);
+    }
+    add('head', 'trim', coneG(0.036, 0.22, 6), 0, 0.33, 0.02, 0.08, 0, 0);
+    add('head', 'cloth', flatGeo(FEATHER), 0, 0.33, -0.03, 0.2, 0, 0, 1.3, 1.45, 1);
+    feathers('head', 'cloth', [[-0.05, 0.33, -0.04, 0.24, 0, 0.28, 1.05], [0.05, 0.33, -0.04, 0.24, 0, -0.28, 1.05]]);
+    add('head', 'glow', flatGeo(FLAME), 0, 0.285, 0.105, 0.12, 0, 0, 0.5, 0.5, 0.5);
+    headGem(0.2, 0.143, 1.05);
+  } else {
+    // Silver crown helm: silver cap, sharp crest and side horns, grey cheek guards, a red brow gem and a red plume on top. Face stays open.
+    cap('metal'); browBand(0.178, 0.148, 0.02);
+    add('head', 'trim', plateGeo(SHARD, 0.03, 0.008), 0, 0.24, 0.0, 0.1, 0, 0, 1.15, 1.15, 1);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', plateGeo(SHARD.map(([x, y]) => [x * sx, y] as [number, number]), 0.028, 0.007), sx * 0.1, 0.19, -0.02, 0.14, sx * -0.45, sx * -0.5, 1.1, 1.1, 1);
+      add('head', 'trim', plateGeo(SHARD.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.155, 0.15, -0.02, 0.1, sx * -0.9, sx * -0.9, 0.8, 0.8, 1);
+      add('head', 'accent', plateGeo([[-0.04, 0.09], [0.045, 0.085], [0.05, 0.0], [0.02, -0.08], [-0.03, -0.045]], 0.02, 0.005), sx * 0.138, 0.08, 0.02, 0, sx * 1.4, 0);
+      add('head', 'trim', coneG(0.022, 0.15, 6), sx * 0.13, 0.17, 0.0, 0.05, 0, sx * -0.9);
+    }
+    add('head', 'trim', coneG(0.03, 0.18, 6), 0, 0.32, 0.03, 0.1, 0, 0);
+    add('head', 'glow', flatGeo(FEATHER), 0, 0.34, -0.03, 0.2, 0, 0, 1.2, 1.35, 1);
+    feathers('head', 'glow', [[-0.045, 0.33, -0.04, 0.24, 0, 0.3, 0.95], [0.045, 0.33, -0.04, 0.24, 0, -0.3, 0.95]]);
+    headGem(0.2, 0.143, 1.05);
+  }
+
+  return B;
+}
+
 // ---------------------------------------------------------------- merged geometries + caches
 const geoCache = new Map<string, Record<ArmorPiece, Partial<Record<ArmorMatKey, THREE.BufferGeometry>>>>();
 
@@ -2702,7 +2957,7 @@ export type ArmorGeoMap = Record<ArmorPiece, Partial<Record<ArmorMatKey, THREE.B
 export function armorGeometries(def: ArmorDef): ArmorGeoMap {
   const hit = geoCache.get(def.id);
   if (hit) return hit;
-  const raw = (ARMOR_B2_STYLES as readonly string[]).includes(def.style) ? buildArmorB2(def) : (ARMOR_B3_STYLES as readonly string[]).includes(def.style) ? buildArmorB3(def) : buildArmor(def);
+  const raw = (ARMOR_B2_STYLES as readonly string[]).includes(def.style) ? buildArmorB2(def) : (ARMOR_B3_STYLES as readonly string[]).includes(def.style) ? buildArmorB3(def) : (ARMOR_B3B_STYLES as readonly string[]).includes(def.style) ? buildArmorB3b(def) : buildArmor(def);
   const out = {} as ArmorGeoMap;
   for (const part of ARMOR_PIECES) {
     const dst: Partial<Record<ArmorMatKey, THREE.BufferGeometry>> = {};
