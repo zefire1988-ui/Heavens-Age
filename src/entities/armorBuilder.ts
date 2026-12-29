@@ -7,7 +7,7 @@
 // No image textures: vertex colours carry soft shading, so files stay small for phones.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { ArmorDef, ArmorPiece } from '../../shared/armorSets';
+import type { ArmorDef, ArmorPiece, ArmorStyle } from '../../shared/armorSets';
 
 export type ArmorMatKey = 'cloth' | 'accent' | 'metal' | 'trim' | 'glow';
 export const ARMOR_MAT_KEYS: readonly ArmorMatKey[] = ['cloth', 'accent', 'metal', 'trim', 'glow'];
@@ -738,6 +738,1034 @@ function buildArmor(def: ArmorDef): Buckets {
   return B;
 }
 
+// ============================================================ BATCH 2 (levels 130-200): fifteen sets
+// Same builder route, materials, rig frames and budgets as batch 1. Each style shares the base (torso shell, gorget,
+// belt, sleeves, greaves, boots) and gets its own silhouette from set-specific plates, skirts, flames, wings and crowns.
+const FEATHER: [number, number][] = [[0, -0.02], [0.04, 0.05], [0.045, 0.15], [0.025, 0.26], [0, 0.33], [-0.025, 0.26], [-0.045, 0.15], [-0.04, 0.05]];
+const SHARD: [number, number][] = [[-0.045, 0], [0.045, 0], [0.035, 0.13], [0, 0.3], [-0.035, 0.13]];
+const HORN: [number, number][] = [[-0.04, 0], [0.045, 0.01], [0.075, 0.09], [0.06, 0.2], [0, 0.33], [-0.035, 0.32], [0.005, 0.19], [0.005, 0.09], [-0.035, 0.02]];
+export const ARMOR_B2_STYLES: readonly ArmorStyle[] = [
+  'elderbough', 'drake', 'reaper', 'seraph', 'bastion', 'crownwarden', 'nightabbot', 'vanguard',
+  'wyrm', 'oracle', 'frostwing', 'cinderfang', 'pyrechaplain', 'cinderguard', 'ashenveil'
+];
+
+function buildArmorB2(def: ArmorDef): Buckets {
+  const { B, add } = builder(def);
+  const st = def.style;
+
+  // ---- base material keys per style
+  let torsoKey: ArmorMatKey = 'metal', gorgetKey: ArmorMatKey = 'metal';
+  let thighKey: ArmorMatKey = 'metal', greaveKey: ArmorMatKey = 'metal', bootKey: ArmorMatKey = 'metal', foreKey: ArmorMatKey = 'metal';
+  if (st === 'elderbough') { thighKey = 'cloth'; }
+  else if (st === 'drake') { thighKey = 'cloth'; bootKey = 'accent'; }
+  else if (st === 'reaper' || st === 'frostwing' || st === 'cinderguard' || st === 'ashenveil') { thighKey = 'cloth'; }
+  else if (st === 'nightabbot') { torsoKey = 'cloth'; thighKey = 'cloth'; greaveKey = 'cloth'; foreKey = 'cloth'; }
+  else if (st === 'wyrm') { torsoKey = 'cloth'; thighKey = 'cloth'; greaveKey = 'cloth'; foreKey = 'cloth'; }
+  else if (st === 'oracle') { torsoKey = 'accent'; gorgetKey = 'accent'; thighKey = 'cloth'; greaveKey = 'cloth'; bootKey = 'accent'; foreKey = 'accent'; }
+  else if (st === 'pyrechaplain') { torsoKey = 'cloth'; gorgetKey = 'cloth'; thighKey = 'cloth'; greaveKey = 'cloth'; foreKey = 'cloth'; }
+
+  // ---- TORSO shell, gorget and collar trims (shared base)
+  const torsoKnots: Knot[] = [
+    [0.06, 0.236, 0.168, 0.178], [0.14, 0.234, 0.164, 0.173], [0.26, 0.218, 0.153, 0.158],
+    [0.37, 0.22, 0.16, 0.156], [0.47, 0.246, 0.19, 0.164], [0.56, 0.278, 0.202, 0.176],
+    [0.63, 0.29, 0.186, 0.18], [0.685, 0.225, 0.15, 0.155], [0.725, 0.125, 0.108, 0.118]
+  ];
+  if (torsoKey === 'metal') add('torso', 'metal', loftY(torsoKnots, 20, 9));
+  else add('torso', torsoKey, loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9));
+  add('torso', gorgetKey, loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
+  add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
+  add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
+  add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
+  // Belt ring over the torso hem and the skirt top (body-local).
+  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+
+  // ---- helpers: long open-front skirt, plate tassets, chain of links
+  const longSkirt = (hem: number, skirtKey: ArmorMatKey, edgeTrim: boolean, tabKey: ArmorMatKey | null, tabHem = 0.46, tabTheta: [number, number] = [-0.5, 1.0]): void => {
+    const k: Knot[] = [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [hem, 0.368, 0.248, 0.27]];
+    add('body', skirtKey, loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 }));
+    if (edgeTrim) {
+      const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
+      add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
+      add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
+      add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+    }
+    if (tabKey) add('body', tabKey, loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [(1.02 + tabHem) / 2, 0.2, 0.238, 0.238], [tabHem, 0.235, 0.266, 0.266]], 10, 8, tabTheta[0], tabTheta[1] - tabTheta[0], { amp: 0.008, n: 4, phase: 0.3 }));
+  };
+  const tassets = (key: ArmorMatKey, trim: boolean, gem: boolean, len = 1): void => {
+    for (const sx of [-1, 1]) {
+      add('body', key, plateGeo(TASSET.map(([x, y]) => [x * sx, y] as [number, number]), 0.026, 0.006), sx * 0.185, 1.285, 0.155, -0.05, sx * -0.5, sx * -0.22, 1.02, 1.02 * len, 1);
+      if (trim) add('body', 'trim', plateGeo([[-0.07, -0.015], [0.07, -0.015], [0.06, -0.2], [0, -0.28], [-0.06, -0.2]], 0.016, 0.004), sx * 0.215, 1.262, 0.172, -0.05, sx * -0.5, sx * -0.22, 1, len, 1);
+      add('body', key, plateGeo(TASSET.map(([x, y]) => [x * sx, y] as [number, number]), 0.024, 0.006), sx * 0.105, 1.275, -0.215, 0.06, sx * 0.3, sx * 0.1, 0.82, 0.82, 1);
+      if (gem) add('body', 'gem', octaG(), sx * 0.2, 1.16, 0.205, 0, 0, 0, 0.022, 0.03, 0.012);
+      if (trim) add('body', 'trim', boxG(0.028, 0.18, 0.02, 0.008), sx * 0.232, 1.12, 0.158, -0.05, sx * -0.5, sx * -0.22);
+    }
+  };
+  const chain = (part: ArmorPiece, pts: [number, number, number][], n: number, sc = 1): void => {
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0 : i / (n - 1);
+      const f = t * (pts.length - 1), k = Math.min(pts.length - 2, Math.floor(f)), u = f - k;
+      const x = pts[k][0] + (pts[k + 1][0] - pts[k][0]) * u, y = pts[k][1] + (pts[k + 1][1] - pts[k][1]) * u, z = pts[k][2] + (pts[k + 1][2] - pts[k][2]) * u;
+      add(part, 'trim', torusG(0.021, 0.006, 8, 4), x, y, z, 0, 0, (i % 2 ? 0.35 : -0.35), sc, sc * 1.25, sc);
+    }
+  };
+
+  // ---- BODY / SKIRT / TASSETS per style
+  if (st === 'elderbough') {
+    // Long deep-green robe skirt with bronze edging and a white sash tabard.
+    longSkirt(0.42, 'cloth', true, 'accent', 0.5);
+    // White waist sash band over the belt with two hanging ends.
+    add('body', 'accent', loftY([[1.245, 0.262, 0.186, 0.206], [1.3, 0.272, 0.194, 0.214], [1.36, 0.27, 0.19, 0.21], [1.4, 0.256, 0.176, 0.196]], 22, 3, 0, Math.PI * 2, { amp: 0.012, n: 9, phase: 0.4 }));
+    add('body', 'accent', plateGeo([[-0.035, 0], [0.035, 0], [0.03, -0.3], [0, -0.36], [-0.03, -0.3]], 0.014, 0.004), -0.075, 1.27, 0.2, -0.1, -0.2, 0.08);
+    add('body', 'accent', plateGeo([[-0.035, 0], [0.035, 0], [0.03, -0.26], [0, -0.32], [-0.03, -0.26]], 0.014, 0.004), 0.08, 1.27, 0.2, -0.1, 0.2, -0.08);
+    add('body', 'trim', boxG(0.13, 0.075, 0.02, 0.012), 0, 1.32, 0.2, 0, 0, Math.PI / 4);
+  } else if (st === 'drake') {
+    // Short red scale skirt under a long icy tabard, gold-rimmed tassets.
+    add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.08, 0.246, 0.166, 0.19], [0.84, 0.262, 0.18, 0.204]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 7, phase: 0.4, hemWave: 0.03 }));
+    add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.246, 0.272, 0.272]], 10, 8, -0.55, 1.1, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.02 }));
+    add('body', 'trim', loftY([[0.47, 0.25, 0.276, 0.276], [0.44, 0.254, 0.28, 0.28]], 10, 1, -0.55, 1.1));
+    add('body', 'accent', loftY([[1.26, 0.13, 0.17, 0.17], [1.0, 0.15, 0.2, 0.2], [0.72, 0.18, 0.23, 0.23], [0.5, 0.21, 0.256, 0.256]], 10, 7, Math.PI - 0.5, 1.0, { amp: 0.012, n: 5, phase: 0.8, hemWave: 0.02 }));
+    add('body', 'trim', boxG(0.115, 0.08, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
+    tassets('metal', true, true, 0.9);
+  } else if (st === 'reaper') {
+    // Tattered dark cloth skirt with ragged hem, dark tassets, hanging belt chains.
+    add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.25, 0.17, 0.194], [0.8, 0.29, 0.196, 0.218], [0.5, 0.336, 0.224, 0.248]], 24, 10, 0.3, Math.PI * 2 - 0.6, { amp: 0.05, n: 9, phase: 0.5, hemWave: 0.075 }));
+    add('body', 'cloth', loftY([[1.26, 0.12, 0.17, 0.17], [1.0, 0.14, 0.205, 0.205], [0.66, 0.18, 0.25, 0.25], [0.42, 0.21, 0.278, 0.278]], 10, 8, -0.42, 0.84, { amp: 0.02, n: 4, phase: 0.2, hemWave: 0.06 }));
+    tassets('metal', false, true, 1.12);
+    add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.04, 0.018);
+    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    chain('body', [[-0.06, 1.3, 0.2], [-0.075, 1.02, 0.215], [-0.06, 0.8, 0.23]], 8, 1.05);
+    chain('body', [[0.06, 1.3, 0.2], [0.075, 1.02, 0.215], [0.06, 0.82, 0.23]], 7, 1.05);
+    chain('body', [[0.2, 1.3, 0.15], [0.235, 1.05, 0.17], [0.225, 0.86, 0.18]], 6, 0.95);
+  } else if (st === 'seraph' || st === 'crownwarden' || st === 'bastion' || st === 'vanguard') {
+    if (st === 'seraph') {
+      // Dark under-skirt, cream tabard with gold hem, white-gold tassets.
+      add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.248, 0.168, 0.19], [0.82, 0.28, 0.19, 0.212], [0.56, 0.32, 0.214, 0.236]], 22, 8, 0.36, Math.PI * 2 - 0.72, { amp: 0.025, n: 7, phase: 0.5, hemWave: 0.016 }));
+      add('body', 'accent', loftY([[1.26, 0.155, 0.18, 0.18], [1.0, 0.178, 0.214, 0.214], [0.68, 0.212, 0.246, 0.246], [0.38, 0.252, 0.278, 0.278]], 10, 9, -0.52, 1.04, { amp: 0.01, n: 4, phase: 0.3 }));
+      add('body', 'trim', loftY([[0.41, 0.256, 0.282, 0.282], [0.375, 0.26, 0.286, 0.286]], 10, 1, -0.52, 1.04));
+      add('body', 'trim', loftY([[1.0, 0.182, 0.218, 0.218], [0.975, 0.186, 0.222, 0.222]], 10, 1, -0.52, 1.04));
+      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.038, 0.016);
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      tassets('metal', true, true, 0.9);
+    } else if (st === 'bastion') {
+      // Heavy steel-blue tassets with gold bosses over a dark cloth wrap.
+      add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.246, 0.166, 0.19], [0.88, 0.262, 0.18, 0.2]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.02, n: 6, phase: 0.4 }));
+      add('body', 'metal', loftY([[1.26, 0.13, 0.176, 0.176], [1.0, 0.152, 0.21, 0.21], [0.72, 0.18, 0.24, 0.24], [0.52, 0.206, 0.264, 0.264]], 10, 7, -0.48, 0.96, { amp: 0.01, n: 4, phase: 0.3 }));
+      add('body', 'trim', loftY([[0.555, 0.21, 0.268, 0.268], [0.525, 0.214, 0.272, 0.272]], 10, 1, -0.48, 0.96));
+      add('body', 'trim', loftY([[1.0, 0.156, 0.214, 0.214], [0.975, 0.16, 0.218, 0.218]], 10, 1, -0.48, 0.96));
+      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.04, 0.016);
+      add('body', 'trim', boxG(0.12, 0.09, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      tassets('metal', true, true, 1.0);
+    } else if (st === 'crownwarden') {
+      // Purple cloth skirt with gold edge trim and a white-gold tabard.
+      longSkirt(0.58, 'cloth', true, 'accent', 0.5);
+      add('body', 'trim', loftY([[1.0, 0.184, 0.219, 0.219], [0.975, 0.188, 0.223, 0.223]], 10, 1, -0.5, 1.0));
+      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.042, 0.018);
+      add('body', 'trim', boxG(0.12, 0.085, 0.02, 0.014), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      tassets('metal', true, true, 0.82);
+    } else {
+      // Vanguard: slim dark skirt panel, narrow accent tabard with gold bar, slim tassets.
+      add('body', 'cloth', loftY([[1.27, 0.228, 0.154, 0.178], [1.08, 0.24, 0.162, 0.186], [0.82, 0.258, 0.178, 0.2]], 22, 6, 0.4, Math.PI * 2 - 0.8, { amp: 0.018, n: 6, phase: 0.4, hemWave: 0.02 }));
+      add('body', 'accent', loftY([[1.26, 0.125, 0.17, 0.17], [1.0, 0.146, 0.204, 0.204], [0.74, 0.176, 0.236, 0.236], [0.56, 0.2, 0.258, 0.258]], 10, 7, -0.42, 0.84, { amp: 0.008, n: 4, phase: 0.3 }));
+      add('body', 'trim', loftY([[1.0, 0.15, 0.208, 0.208], [0.975, 0.154, 0.212, 0.212]], 10, 1, -0.42, 0.84));
+      add('body', 'trim', loftY([[0.6, 0.204, 0.262, 0.262], [0.565, 0.208, 0.266, 0.266]], 10, 1, -0.42, 0.84));
+      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.026, 0.034, 0.014);
+      add('body', 'trim', boxG(0.1, 0.075, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      tassets('metal', true, true, 0.86);
+    }
+  } else if (st === 'nightabbot') {
+    // Long black robe with gold edges, white fur tassels hanging from the waist, gold tabard strip.
+    longSkirt(0.42, 'cloth', true, 'cloth', 0.47);
+    add('body', 'trim', loftY([[1.0, 0.166, 0.205, 0.205], [0.975, 0.17, 0.21, 0.21]], 10, 1, -0.5, 1.0));
+    add('body', 'trim', loftY([[0.53, 0.222, 0.258, 0.258], [0.5, 0.226, 0.262, 0.262]], 10, 1, -0.5, 1.0));
+    add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.038, 0.016);
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    for (const sx of [-1, 1]) {
+      // White fur tassels at both hips.
+      add('body', 'accent', loftY([[1.25, 0.05, 0.05, 0.05], [1.16, 0.062, 0.062, 0.062], [1.06, 0.072, 0.072, 0.072], [0.96, 0.05, 0.05, 0.05]], 10, 4, 0, Math.PI * 2, { amp: 0.18, n: 6, phase: sx }), sx * 0.215, 0, 0.13, 0, 0, sx * -0.12, 1, 1, 0.8);
+      add('body', 'trim', torusG(0.05, 0.012, 12, 4), sx * 0.2, 1.26, 0.13, Math.PI / 2, 0, 0, 1, 1, 1);
+    }
+  } else if (st === 'wyrm' || st === 'oracle' || st === 'frostwing') {
+    if (st === 'wyrm') {
+      // Brown leather wrap with a cream tabard and crystal tassets.
+      add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.248, 0.168, 0.19], [0.86, 0.272, 0.186, 0.206]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.024, n: 7, phase: 0.4, hemWave: 0.028 }));
+      add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.214, 0.246, 0.246], [0.46, 0.246, 0.272, 0.272]], 10, 8, -0.55, 1.1, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.02 }));
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.034, 0.042, 0.016);
+      for (const sx of [-1, 1]) {
+        add('body', 'metal', coneG(0.034, 0.2, 6), sx * 0.215, 1.22, 0.12, 0.1, 0, sx * -0.5);
+        add('body', 'metal', coneG(0.026, 0.15, 6), sx * 0.245, 1.27, 0.06, 0.1, 0, sx * -0.8);
+        add('body', 'glow', octaG(), sx * 0.22, 1.19, 0.155, 0, 0, 0, 0.02, 0.03, 0.014);
+      }
+    } else if (st === 'oracle') {
+      // Blue crystal shard skirt: a ring of downward crystal blades round the hips, dark wrap behind, pale tabard.
+      add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.08, 0.244, 0.164, 0.188], [0.84, 0.262, 0.18, 0.2]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 6, phase: 0.4, hemWave: 0.024 }));
+      add('body', 'accent', loftY([[1.26, 0.13, 0.17, 0.17], [1.0, 0.15, 0.204, 0.204], [0.74, 0.18, 0.238, 0.238], [0.52, 0.208, 0.262, 0.262]], 10, 7, -0.44, 0.88, { amp: 0.012, n: 4, phase: 0.3 }));
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.034, 0.042, 0.016);
+      for (let i = 0; i < 10; i++) {
+        const th = 0.62 + (i / 9) * (Math.PI * 2 - 1.24);
+        const long = i % 2 === 0;
+        const rx = 0.262, rzF = 0.19, rzB = 0.21;
+        const rz = rzB + (rzF - rzB) * (0.5 + 0.5 * Math.cos(th));
+        const sc = long ? 1.22 : 0.86;
+        // SHARD points up; rotate half a turn so the crystal blades hang down from the belt.
+        add('body', 'metal', flatGeo(SHARD), rx * Math.sin(th) * 1.03, 1.28, rz * Math.cos(th) * 1.03 + 0.004, 0.08, th, Math.PI + (th > Math.PI ? -0.12 : 0.12), sc, sc, sc);
+        if (long) add('body', 'glow', octaG(), rx * Math.sin(th) * 1.09, 1.05, rz * Math.cos(th) * 1.09 + 0.01, 0, th, 0, 0.02, 0.032, 0.012);
+      }
+      add('body', 'trim', loftY([[1.3, 0.27, 0.194, 0.214], [1.335, 0.276, 0.198, 0.218], [1.365, 0.264, 0.186, 0.206]], 22, 2));
+    } else {
+      // Frostwing: dark tattered battle cloth, tan tabard with ragged hem.
+      add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.248, 0.168, 0.19], [0.84, 0.278, 0.188, 0.21], [0.62, 0.31, 0.208, 0.23]], 24, 9, 0.36, Math.PI * 2 - 0.72, { amp: 0.035, n: 8, phase: 0.5, hemWave: 0.045 }));
+      add('body', 'accent', loftY([[1.26, 0.145, 0.176, 0.176], [1.0, 0.17, 0.212, 0.212], [0.72, 0.204, 0.244, 0.244], [0.46, 0.236, 0.27, 0.27]], 10, 8, -0.5, 1.0, { amp: 0.018, n: 5, phase: 0.3, hemWave: 0.035 }));
+      add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.032, 0.04, 0.016);
+      for (const sx of [-1, 1]) {
+        add('body', 'metal', coneG(0.036, 0.2, 6), sx * 0.19, 1.27, 0.15, -0.06, sx * -0.5, sx * -0.22);
+        add('body', 'glow', flatGeo(SHARD), sx * 0.235, 1.22, 0.135, -0.06, sx * -0.5, Math.PI, 0.9, 0.9, 0.9);
+      }
+    }
+  } else if (st === 'cinderfang') {
+    // Lean black armor: short ragged cloth skirt, dark tasset blades, orange glow gems on the hip plates.
+    add('body', 'cloth', loftY([[1.27, 0.228, 0.152, 0.176], [1.1, 0.24, 0.162, 0.184], [0.86, 0.256, 0.176, 0.198]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 7, phase: 0.4, hemWave: 0.04 }));
+    add('body', 'accent', loftY([[1.26, 0.12, 0.168, 0.168], [1.02, 0.14, 0.2, 0.2], [0.8, 0.164, 0.23, 0.23], [0.62, 0.186, 0.25, 0.25]], 10, 6, -0.42, 0.84, { amp: 0.018, n: 4, phase: 0.3, hemWave: 0.035 }));
+    add('body', 'trim', boxG(0.1, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    tassets('metal', false, true, 0.9);
+    for (const sx of [-1, 1]) {
+      add('body', 'glow', flatGeo(FLAME), sx * 0.245, 1.28, 0.1, 0, sx * -0.35, sx * -0.55, 0.62, 0.62, 0.62);
+      add('body', 'metal', coneG(0.026, 0.15, 6), sx * 0.2, 1.33, 0.14, 0.2, 0, sx * -0.6);
+    }
+  } else if (st === 'pyrechaplain') {
+    // Bone-white robe with red-orange hem, rune trim on the skirting and a pale front panel.
+    longSkirt(0.42, 'cloth', false, null);
+    // Red-orange front edge strips and hem band.
+    const k: Knot[] = [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [0.42, 0.368, 0.248, 0.27]];
+    const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
+    add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
+    add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
+    add('body', 'trim', loftY([[0.42, 0.376, 0.255, 0.277], [0.475, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+    add('body', 'accent', loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [0.72, 0.2, 0.24, 0.24], [0.47, 0.232, 0.266, 0.266]], 10, 8, -0.5, 1.0, { amp: 0.008, n: 4, phase: 0.3 }));
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    // Red rune strokes down the front panels and along the hem.
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        const y = 1.12 - i * 0.15;
+        const z = 0.208 + i * 0.014;
+        const x = sx * (0.155 + i * 0.014);
+        add('body', 'trim', boxG(0.05, 0.018, 0.014, 0.004), x, y, z, -0.06, sx * -0.32, 0);
+        add('body', 'trim', boxG(0.018, 0.06, 0.014, 0.004), x + sx * 0.012, y - 0.02, z + 0.004, -0.06, sx * -0.32, 0);
+      }
+      add('body', 'trim', octaG(), sx * 0.085, 0.62, 0.278, 0, 0, 0, 0.024, 0.034, 0.012);
+      add('body', 'trim', octaG(), sx * 0.1, 0.78, 0.27, 0, 0, 0, 0.02, 0.028, 0.012);
+    }
+  } else if (st === 'cinderguard') {
+    // Dark plate: pale tabard with gold rim and red flame edging, dark tassets.
+    add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.246, 0.166, 0.188], [0.86, 0.27, 0.184, 0.204]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.02, n: 6, phase: 0.4, hemWave: 0.03 }));
+    add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.244, 0.27, 0.27]], 10, 8, -0.52, 1.04, { amp: 0.01, n: 4, phase: 0.3 }));
+    add('body', 'trim', loftY([[0.465, 0.25, 0.275, 0.275], [0.435, 0.254, 0.279, 0.279]], 10, 1, -0.52, 1.04));
+    add('body', 'trim', loftY([[1.0, 0.182, 0.218, 0.218], [0.975, 0.186, 0.222, 0.222]], 10, 1, -0.52, 1.04));
+    add('body', 'glow', flatGeo(FLAME), 0, 0.62, 0.272, -0.1, 0, Math.PI, 0.7, 0.7, 0.7);
+    add('body', 'glow', flatGeo(FLAME), -0.1, 0.58, 0.262, -0.1, -0.3, Math.PI + 0.2, 0.55, 0.55, 0.55);
+    add('body', 'glow', flatGeo(FLAME), 0.1, 0.58, 0.262, -0.1, 0.3, Math.PI - 0.2, 0.55, 0.55, 0.55);
+    add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    tassets('metal', true, true, 1.0);
+  } else {
+    // Ashen Veil: black ragged cloth under a pale tabard, black spiked tassets, orange flame cape at the back.
+    add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.248, 0.168, 0.19], [0.84, 0.278, 0.188, 0.21]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.024, n: 7, phase: 0.4, hemWave: 0.04 }));
+    add('body', 'accent', loftY([[1.26, 0.14, 0.172, 0.172], [1.0, 0.164, 0.208, 0.208], [0.72, 0.2, 0.242, 0.242], [0.46, 0.232, 0.268, 0.268]], 10, 8, -0.5, 1.0, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.03 }));
+    add('body', 'trim', loftY([[0.49, 0.238, 0.273, 0.273], [0.46, 0.242, 0.277, 0.277]], 10, 1, -0.5, 1.0));
+    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    tassets('cloth', false, true, 1.0);
+    for (const sx of [-1, 1]) add('body', 'glow', flatGeo(FLAME), sx * 0.24, 1.26, 0.12, 0, sx * -0.35, sx * -0.5, 0.55, 0.55, 0.55);
+  }
+
+  // ---- TORSO DRESSING per style (overlay plates, mantles, gems, chains, emblems)
+  if (st === 'elderbough') {
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.042, 0.36, 0.024, 0.01), sx * 0.125, 0.42, 0.178, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', torusG(0.058, 0.017, 16, 5), sx * 0.165, 0.56, 0.17, -0.1, sx * 0.3, 0);
+      add('torso', 'trim', torusG(0.048, 0.015, 14, 5), sx * 0.16, 0.3, 0.158, 0.06, sx * -0.3, 0);
+      add('torso', 'gem', octaG(), sx * 0.24, 0.48, 0.09, 0, 0, 0, 0.026, 0.036, 0.022);
+      add('torso', 'glow', octaG(), sx * 0.165, 0.56, 0.186, 0, 0, 0, 0.02, 0.028, 0.012);
+      // White cloth collar ends tucked under the beard.
+      add('torso', 'accent', flatGeo([[-0.045, 0], [0.045, 0], [0.02, -0.2], [-0.02, -0.2]]), sx * 0.07, 0.66, 0.178, -0.1, sx * 0.2, sx * 0.06);
+    }
+    add('torso', 'trim', torusG(0.078, 0.02, 18, 6), 0, 0.47, 0.198, 0.08, 0, 0, 1, 1.05, 0.6);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.214, 0, 0, 0, 0.044, 0.06, 0.02);
+  } else if (st === 'drake') {
+    // Gold-trimmed white breastplate, teal gems and a thick white fur mantle across the shoulders.
+    add('torso', 'accent', loftY([[0.55, 0.27, 0.2, 0.205], [0.6, 0.322, 0.226, 0.234], [0.65, 0.335, 0.23, 0.24], [0.7, 0.272, 0.198, 0.208], [0.73, 0.16, 0.14, 0.15]], 26, 5, 0.42, Math.PI * 2 - 0.84, { amp: 0.085, n: 11, phase: 1.1 }));
+    add('torso', 'accent', loftY([[0.6, 0.33, 0.23, 0.238], [0.64, 0.342, 0.234, 0.244], [0.68, 0.31, 0.22, 0.23]], 26, 3, 0.55, Math.PI * 2 - 1.1, { amp: 0.1, n: 13, phase: 0.3 }));
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.045, 0.4, 0.024, 0.01), sx * 0.12, 0.41, 0.178, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.2, 0.036, 0.026, 0.01), sx * 0.085, 0.59, 0.192, -0.1, 0, sx * -0.5);
+      add('torso', 'gem', octaG(), sx * 0.085, 0.6, 0.188, 0, 0, 0, 0.026, 0.036, 0.016);
+      add('torso', 'trim', boxG(0.17, 0.03, 0.024, 0.01), sx * 0.08, 0.275, 0.168, -0.06, 0, sx * 0.4);
+      // Red scale plates at the flanks.
+      add('torso', 'cloth', sphereG(), sx * 0.235, 0.36, 0.06, 0, 0, sx * -0.2, 0.06, 0.14, 0.13);
+    }
+    add('torso', 'trim', torusG(0.08, 0.02, 18, 6), 0, 0.49, 0.2, 0.08, 0, 0, 1, 1.08, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.49, 0.214, 0, 0, 0, 0.046, 0.062, 0.02);
+    // Red scale belly bands under the gold trim.
+    for (const y of [0.18, 0.27]) add('torso', 'cloth', sphereG(), 0, y, 0.172, 0.1, 0, 0, 0.126, 0.036, 0.026);
+    add('torso', 'gem', octaG(), 0, 0.24, 0.19, 0, 0, 0, 0.028, 0.038, 0.016);
+  } else if (st === 'reaper') {
+    for (const sx of [-1, 1]) {
+      add('torso', 'metal', coneG(0.04, 0.2, 6), sx * 0.225, 0.67, 0.02, 0.15, 0, sx * -0.75);
+      add('torso', 'trim', boxG(0.036, 0.32, 0.022, 0.008), sx * 0.1, 0.38, 0.172, -0.07, sx * -0.25, sx * 0.1);
+      add('torso', 'gem', octaG(), sx * 0.24, 0.4, 0.08, 0, 0, 0, 0.022, 0.03, 0.02);
+      add('torso', 'glow', octaG(), sx * 0.2, 0.62, 0.07, 0, 0, 0, 0.022, 0.032, 0.02);
+    }
+    add('torso', 'trim', torusG(0.072, 0.018, 18, 6), 0, 0.47, 0.196, 0.08, 0, 0, 1, 1.08, 0.6);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.212, 0, 0, 0, 0.04, 0.056, 0.02);
+    chain('torso', [[-0.19, 0.62, 0.13], [-0.08, 0.5, 0.2], [0.06, 0.38, 0.2], [0.17, 0.27, 0.15]], 9, 0.95);
+    chain('torso', [[0.19, 0.62, 0.13], [0.11, 0.53, 0.185], [0.04, 0.45, 0.21]], 6, 0.9);
+    // Glowing teal sigils rising up the chest.
+    add('torso', 'glow', flatGeo(FLAME), -0.07, 0.56, 0.196, -0.1, -0.2, 0.12, 0.42, 0.42, 0.42);
+    add('torso', 'glow', flatGeo(FLAME), 0.07, 0.56, 0.196, -0.1, 0.2, -0.12, 0.42, 0.42, 0.42);
+  } else if (st === 'seraph') {
+    add('torso', 'accent', loftY([[0.3, 0.224, 0.166, 0.16], [0.44, 0.243, 0.188, 0.168], [0.57, 0.268, 0.198, 0.178], [0.65, 0.268, 0.18, 0.174], [0.71, 0.17, 0.13, 0.14]], 20, 7));
+    // Gold sun disc on the breastbone with rays.
+    add('torso', 'trim', torusG(0.085, 0.02, 20, 6), 0, 0.48, 0.206, 0.06, 0, 0);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      add('torso', 'trim', boxG(0.028, 0.09, 0.016, 0.006), Math.sin(a) * 0.115, 0.48 + Math.cos(a) * 0.115, 0.194, 0.1, 0, -a);
+    }
+    add('torso', 'gem', octaG(), 0, 0.48, 0.222, 0, 0, 0, 0.05, 0.062, 0.02);
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.04, 0.4, 0.024, 0.01), sx * 0.13, 0.4, 0.176, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.19, 0.034, 0.026, 0.01), sx * 0.09, 0.6, 0.19, -0.1, 0, sx * -0.55);
+      add('torso', 'trim', boxG(0.15, 0.03, 0.024, 0.01), sx * 0.09, 0.23, 0.168, -0.06, 0, sx * -0.42);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.028, 0.04, 0.022);
+      add('torso', 'trim', torusG(0.19, 0.02, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+      add('torso', 'glow', octaG(), sx * 0.19, 0.665, -0.02, 0, 0, 0, 0.028, 0.036, 0.026);
+    }
+  } else if (st === 'bastion') {
+    add('torso', 'accent', loftY([[0.24, 0.226, 0.166, 0.16], [0.4, 0.244, 0.188, 0.17], [0.56, 0.268, 0.198, 0.178], [0.64, 0.262, 0.178, 0.172], [0.7, 0.16, 0.13, 0.14]], 20, 7));
+    add('torso', 'trim', torusG(0.1, 0.024, 20, 6), 0, 0.48, 0.202, 0.06, 0, 0, 1, 1.08, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.48, 0.216, 0, 0, 0, 0.052, 0.066, 0.02);
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.046, 0.42, 0.026, 0.01), sx * 0.135, 0.4, 0.176, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.21, 0.038, 0.028, 0.01), sx * 0.09, 0.6, 0.19, -0.1, 0, sx * -0.55);
+      add('torso', 'trim', boxG(0.17, 0.032, 0.026, 0.01), sx * 0.09, 0.24, 0.168, -0.06, 0, sx * 0.42);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.03, 0.044, 0.024);
+      add('torso', 'trim', torusG(0.19, 0.022, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+      for (let i = 0; i < 3; i++) add('torso', 'trim', octaG(), sx * (0.1 + i * 0.03), 0.32 + i * 0.07, 0.187 - i * 0.004, 0, 0, 0, 0.018, 0.024, 0.012);
+    }
+  } else if (st === 'crownwarden') {
+    add('torso', 'trim', torusG(0.075, 0.02, 18, 6), 0, 0.49, 0.196, 0.08, 0, 0, 1, 1.1, 0.6);
+    add('torso', 'gem', octaG(), 0, 0.49, 0.212, 0, 0, 0, 0.046, 0.064, 0.02);
+    for (let i = 0; i < 7; i++) {
+      const a = (i - 3) * 0.34;
+      const len = 0.26 + (i === 3 ? 0.04 : 0) - Math.abs(i - 3) * 0.012;
+      add('torso', 'trim', boxG(0.026, len, 0.016, 0.006), Math.sin(a) * 0.1, 0.49 + Math.cos(a) * 0.005, 0.196 - Math.abs(i - 3) * 0.006, 0.2, 0, -a * 0.82);
+    }
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.04, 0.36, 0.024, 0.01), sx * 0.13, 0.4, 0.176, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.028, 0.04, 0.022);
+      add('torso', 'trim', torusG(0.19, 0.02, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+      add('torso', 'glow', octaG(), sx * 0.19, 0.665, -0.02, 0, 0, 0, 0.028, 0.036, 0.026);
+      // Purple cloth side drape.
+      add('torso', 'cloth', sphereG(), sx * 0.288, 0.5, 0.02, 0, 0, sx * -0.3, 0.07, 0.15, 0.135);
+      add('torso', 'cloth', flatGeo([[-0.06, 0], [0.06, 0], [0.05, -0.26], [0, -0.34], [-0.05, -0.26]]), sx * 0.285, 0.42, 0.02, 0, sx * 1.35, 0, 0.95, 0.95, 0.95);
+    }
+  } else if (st === 'nightabbot') {
+    // White fur mantle across the shoulders and a gold emblem with sun rays on the black robe.
+    add('torso', 'accent', loftY([[0.55, 0.27, 0.2, 0.205], [0.6, 0.325, 0.226, 0.234], [0.65, 0.335, 0.23, 0.24], [0.7, 0.272, 0.198, 0.208], [0.73, 0.16, 0.14, 0.15]], 26, 5, 0.42, Math.PI * 2 - 0.84, { amp: 0.08, n: 11, phase: 1.1 }));
+    add('torso', 'trim', torusG(0.075, 0.02, 18, 6), 0, 0.48, 0.196, 0.08, 0, 0, 1, 1.08, 0.6);
+    add('torso', 'gem', octaG(), 0, 0.48, 0.212, 0, 0, 0, 0.044, 0.06, 0.02);
+    for (let i = 0; i < 6; i++) {
+      const a = (i - 2.5) * 0.36;
+      add('torso', 'trim', boxG(0.024, 0.22, 0.014, 0.006), Math.sin(a) * 0.095, 0.48 + Math.cos(a) * 0.005, 0.196, 0.2, 0, -a * 0.8);
+    }
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.034, 0.3, 0.022, 0.008), sx * 0.115, 0.3, 0.166, -0.06, sx * -0.24, sx * 0.1);
+      add('torso', 'glow', octaG(), sx * 0.23, 0.64, 0.06, 0, 0, 0, 0.02, 0.03, 0.02);
+      add('torso', 'trim', boxG(0.15, 0.026, 0.022, 0.008), sx * 0.08, 0.63, 0.18, -0.1, 0, sx * -0.45);
+    }
+  } else if (st === 'vanguard') {
+    for (const sx of [-1, 1]) {
+      add('torso', 'metal', loftY([[0.28, 0.222, 0.166, 0.16], [0.42, 0.242, 0.19, 0.172], [0.56, 0.266, 0.2, 0.18]], 18, 6, sx < 0 ? -0.55 : Math.PI - 0.55, 1.1));
+      add('torso', 'trim', boxG(0.03, 0.4, 0.022, 0.008), sx * 0.115, 0.4, 0.176, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.18, 0.028, 0.022, 0.008), sx * 0.088, 0.598, 0.19, -0.1, 0, sx * -0.55);
+      add('torso', 'trim', boxG(0.15, 0.024, 0.02, 0.008), sx * 0.085, 0.25, 0.166, -0.06, 0, sx * 0.42);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.024, 0.034, 0.02);
+      add('torso', 'trim', torusG(0.19, 0.018, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+      add('torso', 'glow', octaG(), sx * 0.19, 0.665, -0.02, 0, 0, 0, 0.024, 0.032, 0.024);
+    }
+    add('torso', 'trim', plateGeo([[-0.045, 0.18], [0.045, 0.18], [0.07, 0.04], [0.036, -0.12], [0, -0.2], [-0.036, -0.12], [-0.07, 0.04]], 0.022, 0.005), 0, 0.46, 0.2, -0.02, 0, 0);
+    add('torso', 'gem', octaG(), 0, 0.5, 0.218, 0, 0, 0, 0.04, 0.056, 0.018);
+    add('torso', 'trim', torusG(0.055, 0.014, 16, 6), 0, 0.5, 0.208, 0.06, 0, 0, 1, 1.1, 1);
+    add('torso', 'trim', octaG(), 0, 0.3, 0.178, 0, 0, 0, 0.024, 0.034, 0.012);
+  } else if (st === 'wyrm') {
+    // Brown leather straps across the chest, bronze collar arc and a big blue crystal.
+    for (const y of [0.24, 0.36, 0.6]) add('torso', 'trim', loftY([[y - 0.02, 0.236 - (y > 0.5 ? 0.0 : 0.0), 0.172, 0.164], [y + 0.02, 0.238, 0.174, 0.166]], 18, 1, 0.5, Math.PI * 2 - 1.0));
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.036, 0.3, 0.022, 0.008), sx * 0.13, 0.42, 0.176, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'metal', coneG(0.03, 0.16, 6), sx * 0.11, 0.55, 0.185, -0.15, 0, sx * -0.5);
+      add('torso', 'metal', coneG(0.024, 0.12, 6), sx * 0.16, 0.6, 0.15, -0.1, 0, sx * -0.8);
+      add('torso', 'glow', octaG(), sx * 0.24, 0.5, 0.08, 0, 0, 0, 0.02, 0.03, 0.018);
+    }
+    add('torso', 'trim', torusG(0.078, 0.02, 18, 6), 0, 0.47, 0.196, 0.08, 0, 0, 1, 1.1, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.212, 0, 0, 0, 0.048, 0.066, 0.022);
+  } else if (st === 'oracle') {
+    // Wrapped cloth torso: crossing cords and a blue crystal in a bronze setting.
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.026, 0.56, 0.016, 0.006), sx * 0.05, 0.42, 0.196, 0.06, 0, sx * 0.62);
+      add('torso', 'trim', boxG(0.026, 0.5, 0.016, 0.006), sx * 0.09, 0.4, 0.186, 0.06, 0, sx * -0.36);
+      add('torso', 'metal', coneG(0.03, 0.14, 6), sx * 0.205, 0.57, 0.1, -0.1, 0, sx * -0.7);
+      add('torso', 'glow', octaG(), sx * 0.23, 0.44, 0.08, 0, 0, 0, 0.02, 0.03, 0.018);
+    }
+    add('torso', 'trim', torusG(0.08, 0.02, 18, 6), 0, 0.47, 0.196, 0.08, 0, 0, 1, 1.1, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.212, 0, 0, 0, 0.046, 0.064, 0.022);
+    add('torso', 'trim', torusG(0.1, 0.014, 18, 5), 0, 0.3, 0.17, Math.PI / 2, 0, 0, 1, 1, 0.9);
+  } else if (st === 'frostwing') {
+    // Dark plate with crossed straps, a blue glow crystal and a tan cloth sash.
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.034, 0.5, 0.02, 0.008), sx * 0.1, 0.42, 0.178, 0.05, 0, sx * 0.55);
+      add('torso', 'metal', plateGeo([[-0.06, 0.03], [0.06, 0.03], [0.05, -0.18], [0, -0.25], [-0.05, -0.18]], 0.022, 0.005), sx * 0.2, 0.45, 0.15, -0.05, sx * -0.5, sx * -0.15);
+      add('torso', 'glow', octaG(), sx * 0.24, 0.56, 0.06, 0, 0, 0, 0.022, 0.034, 0.018);
+      add('torso', 'trim', torusG(0.19, 0.018, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+    }
+    add('torso', 'accent', plateGeo([[-0.055, 0], [0.055, 0], [0.05, -0.26], [0.07, -0.4], [0, -0.34], [-0.07, -0.4], [-0.05, -0.26]], 0.014, 0.004), 0.06, 0.56, 0.196, -0.04, 0, -0.28);
+    add('torso', 'glow', flatGeo(SHARD), 0, 0.47, 0.208, -0.04, 0, 0, 0.85, 0.85, 0.85);
+    add('torso', 'trim', torusG(0.052, 0.014, 16, 6), 0, 0.47, 0.198, 0.06, 0, 0, 1, 1.1, 1);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.214, 0, 0, 0, 0.036, 0.05, 0.018);
+  } else if (st === 'cinderfang') {
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.036, 0.38, 0.022, 0.008), sx * 0.11, 0.4, 0.176, -0.08, sx * -0.24, sx * 0.3);
+      add('torso', 'trim', boxG(0.16, 0.03, 0.022, 0.008), sx * 0.085, 0.57, 0.186, -0.1, 0, sx * -0.45);
+      add('torso', 'glow', flatGeo(FLAME), sx * 0.17, 0.3, 0.16, -0.15, sx * 0.75, sx * 0.35, 0.55, 0.55, 0.55);
+      add('torso', 'metal', coneG(0.026, 0.13, 6), sx * 0.2, 0.62, 0.06, 0.2, 0, sx * -0.7);
+    }
+    add('torso', 'glow', flatGeo(FLAME), -0.05, 0.4, 0.198, -0.08, -0.15, 0.1, 0.62, 0.62, 0.62);
+    add('torso', 'glow', flatGeo(FLAME), 0.05, 0.4, 0.198, -0.08, 0.15, -0.1, 0.62, 0.62, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.46, 0.21, 0, 0, 0, 0.038, 0.05, 0.02);
+    add('torso', 'trim', torusG(0.05, 0.014, 16, 5), 0, 0.46, 0.2, 0.06, 0, 0, 1, 1.1, 1);
+  } else if (st === 'pyrechaplain') {
+    add('torso', 'metal', loftY([[0.26, 0.226, 0.166, 0.16], [0.4, 0.244, 0.188, 0.17], [0.56, 0.268, 0.198, 0.178], [0.64, 0.262, 0.178, 0.172]], 20, 6));
+    add('torso', 'trim', torusG(0.074, 0.02, 18, 6), 0, 0.47, 0.196, 0.08, 0, 0, 1, 1.1, 0.6);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.212, 0, 0, 0, 0.042, 0.058, 0.02);
+    add('torso', 'glow', flatGeo(FLAME), -0.06, 0.52, 0.19, -0.08, -0.2, 0.14, 0.4, 0.4, 0.4);
+    add('torso', 'glow', flatGeo(FLAME), 0.06, 0.52, 0.19, -0.08, 0.2, -0.14, 0.4, 0.4, 0.4);
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.036, 0.34, 0.022, 0.008), sx * 0.115, 0.36, 0.172, -0.07, sx * -0.24, sx * 0.1);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.085, 0, 0, 0, 0.024, 0.034, 0.02);
+      add('torso', 'glow', octaG(), sx * 0.19, 0.63, -0.02, 0, 0, 0, 0.024, 0.032, 0.024);
+      add('torso', 'trim', boxG(0.16, 0.028, 0.022, 0.008), sx * 0.085, 0.6, 0.186, -0.1, 0, sx * -0.5);
+    }
+  } else if (st === 'cinderguard') {
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.044, 0.4, 0.024, 0.01), sx * 0.125, 0.4, 0.178, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.2, 0.036, 0.026, 0.01), sx * 0.09, 0.59, 0.19, -0.1, 0, sx * -0.55);
+      add('torso', 'trim', boxG(0.17, 0.032, 0.026, 0.01), sx * 0.088, 0.29, 0.166, -0.06, 0, sx * 0.42);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.028, 0.04, 0.022);
+      add('torso', 'glow', flatGeo(FLAME), sx * 0.16, 0.33, 0.17, -0.12, sx * 0.55, sx * 0.3, 0.46, 0.46, 0.46);
+      add('torso', 'trim', torusG(0.19, 0.02, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+    }
+    add('torso', 'trim', torusG(0.08, 0.02, 18, 6), 0, 0.48, 0.196, 0.08, 0, 0, 1, 1.1, 0.62);
+    add('torso', 'gem', octaG(), 0, 0.48, 0.212, 0, 0, 0, 0.048, 0.064, 0.022);
+    add('torso', 'glow', flatGeo(FLAME), -0.05, 0.52, 0.19, -0.08, -0.2, 0.12, 0.44, 0.44, 0.44);
+    add('torso', 'glow', flatGeo(FLAME), 0.05, 0.52, 0.19, -0.08, 0.2, -0.12, 0.44, 0.44, 0.44);
+  } else {
+    // Ashen Veil: bone-white breastplate, black trim bands and orange flames across the chest.
+    for (const sx of [-1, 1]) {
+      add('torso', 'trim', boxG(0.05, 0.4, 0.026, 0.01), sx * 0.13, 0.4, 0.178, -0.08, sx * -0.22, sx * 0.09);
+      add('torso', 'trim', boxG(0.2, 0.04, 0.028, 0.01), sx * 0.09, 0.595, 0.19, -0.1, 0, sx * -0.55);
+      add('torso', 'trim', boxG(0.17, 0.034, 0.026, 0.01), sx * 0.088, 0.275, 0.166, -0.06, 0, sx * 0.42);
+      add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.03, 0.042, 0.024);
+      add('torso', 'trim', torusG(0.19, 0.022, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
+      add('torso', 'glow', flatGeo(FLAME), sx * 0.17, 0.36, 0.172, -0.12, sx * 0.6, sx * 0.3, 0.55, 0.55, 0.55);
+    }
+    add('torso', 'glow', flatGeo(FLAME), -0.07, 0.42, 0.196, -0.08, -0.2, 0.12, 0.62, 0.62, 0.62);
+    add('torso', 'glow', flatGeo(FLAME), 0.07, 0.42, 0.196, -0.08, 0.2, -0.12, 0.62, 0.62, 0.62);
+    add('torso', 'glow', flatGeo(FLAME), 0, 0.44, 0.204, -0.08, 0, 0, 0.46, 0.46, 0.46);
+    add('torso', 'gem', octaG(), 0, 0.47, 0.214, 0, 0, 0, 0.042, 0.056, 0.02);
+  }
+
+  // ---- ARMS (arm-local space): cloth/plate sleeve and the set's pauldron
+  for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
+    sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    if (st === 'elderbough') {
+      add(part, 'metal', sphereG(), sx * 0.015, -0.03, 0, 0, 0, sx * -0.14, 0.146, 0.105, 0.148);
+      add(part, 'metal', sphereG(), sx * 0.035, -0.105, 0, 0, 0, sx * -0.22, 0.126, 0.088, 0.134);
+      add(part, 'trim', torusG(0.13, 0.02, 18, 6), sx * 0.02, -0.075, 0, Math.PI / 2, 0, sx * -0.16, 1, 1, 0.95);
+      add(part, 'trim', torusG(0.06, 0.018, 16, 5), sx * 0.04, -0.03, 0.132, -0.12, sx * 0.25, 0);
+      add(part, 'trim', plateGeo([[-0.07, 0.02], [0, 0.07], [0.07, 0.02], [0.05, -0.07], [0, -0.095], [-0.05, -0.07]], 0.024, 0.006), sx * 0.03, -0.035, 0.14, -0.15, 0, 0);
+      add(part, 'gem', octaG(), sx * 0.03, -0.03, 0.162, 0, 0, 0, 0.026, 0.034, 0.016);
+      addFlame(add, part, sx * 0.09, 0.04, -0.045, sx * 0.55, 1.25, sx * -0.16);
+      addFlame(add, part, sx * 0.15, 0.02, -0.075, sx * 1.0, 0.95, sx * -0.34);
+      addFlame(add, part, sx * 0.02, 0.05, -0.1, sx * 2.5, 0.9, sx * 0.05);
+      add(part, 'glow', octaG(), sx * 0.1, -0.29, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'drake') {
+      add(part, 'metal', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.13, 0.14, 0.1, 0.142);
+      add(part, 'trim', torusG(0.122, 0.018, 18, 6), sx * 0.015, -0.075, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      // Swept gold horns either side of the shoulder.
+      add(part, 'trim', plateGeo(HORN, 0.03, 0.008), sx * 0.075, -0.02, -0.02, 0, sx * -0.45, sx * -0.62, 0.95, 0.95, 0.95);
+      add(part, 'trim', plateGeo(HORN, 0.026, 0.007), sx * 0.02, 0.0, -0.09, 0.25, sx * 0.4, sx * -0.2, 0.7, 0.7, 0.7);
+      add(part, 'accent', sphereG(), sx * 0.03, -0.075, 0.01, 0, 0, sx * -0.2, 0.13, 0.062, 0.125);
+      add(part, 'gem', octaG(), sx * 0.03, -0.025, 0.146, 0, 0, 0, 0.026, 0.036, 0.016);
+      addFlame(add, part, sx * 0.07, 0.06, -0.06, sx * 0.7, 1.0, sx * -0.18);
+      addFlame(add, part, sx * 0.14, 0.03, -0.02, sx * 1.2, 0.72, sx * -0.32);
+      addFlame(add, part, sx * 0.02, 0.05, -0.11, sx * 2.6, 0.7, 0);
+    } else if (st === 'reaper') {
+      add(part, 'metal', sphereG(), sx * 0.015, -0.035, 0, 0, 0, sx * -0.14, 0.15, 0.1, 0.15);
+      add(part, 'metal', coneG(0.05, 0.24, 6), sx * 0.07, 0.06, -0.04, 0.1, 0, sx * -0.5);
+      add(part, 'metal', coneG(0.04, 0.19, 6), sx * 0.02, 0.07, -0.09, -0.2, 0, sx * -0.12);
+      add(part, 'trim', torusG(0.132, 0.018, 18, 6), sx * 0.02, -0.08, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'gem', octaG(), sx * 0.04, -0.02, 0.142, 0, 0, 0, 0.03, 0.04, 0.018);
+      add(part, 'glow', octaG(), sx * 0.12, -0.26, 0.06, 0, 0, 0, 0.018, 0.026, 0.016);
+      addFlame(add, part, sx * 0.07, 0.04, -0.05, sx * 0.55, 1.35, sx * -0.18);
+      addFlame(add, part, sx * 0.14, 0.0, -0.07, sx * 1.05, 1.05, sx * -0.38);
+      addFlame(add, part, sx * 0.02, 0.05, -0.11, sx * 2.5, 1.0, 0);
+    } else if (st === 'seraph') {
+      add(part, 'metal', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.13, 0.14, 0.1, 0.14);
+      add(part, 'trim', torusG(0.12, 0.018, 18, 6), sx * 0.015, -0.075, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      // Tall angel-wing feathers rising from each pauldron (gold rib spine on each).
+      for (let i = 0; i < 4; i++) {
+        const sc = 1.2 - i * 0.07;
+        add(part, 'accent', flatGeo(FEATHER), sx * (0.045 + i * 0.032), 0.01 + i * 0.01, -0.035 - i * 0.012, 0.05, sx * (0.28 + i * 0.16), sx * (-0.32 - i * 0.3), sc, sc, sc);
+        add(part, 'trim', boxG(0.014, 0.17 * sc, 0.02, 0.006), sx * (0.06 + i * 0.032 + i * 0.05 * sc), 0.06 + i * 0.056, -0.033 - i * 0.012, 0.05, sx * (0.28 + i * 0.16), sx * (-0.32 - i * 0.3));
+      }
+      add(part, 'accent', sphereG(), sx * 0.02, -0.07, 0.015, 0, 0, sx * -0.2, 0.12, 0.045, 0.115);
+      add(part, 'trim', plateGeo([[-0.06, 0.02], [0, 0.065], [0.06, 0.02], [0.045, -0.065], [0, -0.09], [-0.045, -0.065]], 0.022, 0.006), sx * 0.03, -0.035, 0.136, -0.15, 0, 0);
+      add(part, 'gem', octaG(), sx * 0.03, -0.03, 0.156, 0, 0, 0, 0.026, 0.034, 0.016);
+    } else if (st === 'bastion') {
+      // Huge round pauldron with a gold rune disc facing outward.
+      add(part, 'metal', sphereG(), sx * 0.03, -0.035, 0, 0, 0, sx * -0.14, 0.16, 0.125, 0.16);
+      add(part, 'accent', sphereG(), sx * 0.06, -0.04, 0.0, 0, 0, sx * -0.2, 0.125, 0.09, 0.14);
+      add(part, 'trim', torusG(0.095, 0.022, 20, 6), sx * 0.172, -0.035, 0.0, 0, Math.PI / 2, 0);
+      add(part, 'trim', torusG(0.05, 0.016, 16, 5), sx * 0.184, -0.035, 0.0, 0, Math.PI / 2, 0);
+      add(part, 'gem', octaG(), sx * 0.192, -0.035, 0.0, 0, 0, sx * 0.2, 0.026, 0.05, 0.05);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2;
+        add(part, 'trim', boxG(0.06, 0.02, 0.02, 0.006), sx * 0.186, -0.035 + Math.sin(a) * 0.07, Math.cos(a) * 0.07, 0, 0, 0, 1, 1, 1);
+      }
+      add(part, 'trim', torusG(0.135, 0.02, 18, 6), sx * 0.02, -0.105, 0, Math.PI / 2, 0, sx * -0.12, 1, 1, 0.95);
+      add(part, 'glow', octaG(), sx * 0.1, -0.32, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'crownwarden') {
+      add(part, 'metal', sphereG(), sx * 0.02, -0.03, 0, 0, 0, sx * -0.13, 0.15, 0.108, 0.148);
+      add(part, 'metal', sphereG(), sx * 0.04, -0.105, 0.0, 0, 0, sx * -0.22, 0.13, 0.09, 0.138);
+      add(part, 'trim', torusG(0.13, 0.02, 18, 6), sx * 0.02, -0.078, 0, Math.PI / 2, 0, sx * -0.16, 1, 1, 0.95);
+      add(part, 'trim', plateGeo(HORN, 0.03, 0.008), sx * 0.085, -0.02, -0.02, 0, sx * -0.45, sx * -0.55, 1.0, 1.0, 1.0);
+      add(part, 'trim', coneG(0.03, 0.2, 6), sx * 0.04, 0.09, -0.04, 0.1, 0, sx * -0.25);
+      add(part, 'gem', octaG(), sx * 0.03, -0.025, 0.15, 0, 0, 0, 0.028, 0.038, 0.018);
+      addFlame(add, part, sx * 0.13, 0.04, -0.06, sx * 0.95, 0.82, sx * -0.3);
+      addFlame(add, part, sx * 0.02, 0.05, -0.1, sx * 2.6, 0.72, 0);
+      add(part, 'glow', octaG(), sx * 0.11, -0.29, 0.055, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'nightabbot') {
+      add(part, 'metal', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.13, 0.135, 0.095, 0.138);
+      add(part, 'trim', torusG(0.122, 0.018, 18, 6), sx * 0.015, -0.078, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'accent', sphereG(), sx * 0.02, -0.045, 0.0, 0, 0, sx * -0.18, 0.135, 0.07, 0.135);
+      add(part, 'gem', octaG(), sx * 0.04, -0.03, 0.132, 0, 0, 0, 0.024, 0.032, 0.016);
+      add(part, 'trim', coneG(0.024, 0.15, 6), sx * 0.065, 0.075, -0.03, 0.1, 0, sx * -0.32);
+      addFlame(add, part, sx * 0.11, 0.05, -0.05, sx * 0.8, 0.78, sx * -0.24);
+      add(part, 'glow', octaG(), sx * 0.1, -0.3, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'vanguard') {
+      add(part, 'metal', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.14, 0.125, 0.088, 0.13);
+      add(part, 'trim', torusG(0.112, 0.016, 18, 6), sx * 0.015, -0.07, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      // Two sharp gold blades sweeping up from the shoulder.
+      add(part, 'trim', plateGeo(HORN, 0.024, 0.006), sx * 0.08, -0.025, -0.02, 0, sx * -0.45, sx * -0.55, 0.82, 0.82, 0.82);
+      add(part, 'trim', plateGeo(HORN, 0.022, 0.006), sx * 0.02, -0.01, -0.08, 0.2, sx * 0.4, sx * -0.18, 0.62, 0.62, 0.62);
+      add(part, 'trim', boxG(0.03, 0.2, 0.02, 0.006), sx * 0.085, -0.16, 0.06, -0.05, sx * 0.6, sx * 0.12);
+      add(part, 'gem', octaG(), sx * 0.03, -0.025, 0.134, 0, 0, 0, 0.022, 0.03, 0.014);
+      addFlame(add, part, sx * 0.11, 0.05, -0.06, sx * 0.85, 0.62, sx * -0.25);
+    } else if (st === 'wyrm') {
+      // Brown leather cap with tall bright blue crystal shoulder spikes.
+      add(part, 'cloth', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.14, 0.14, 0.095, 0.14);
+      const spikes: [number, number, number, number, number, number][] = [
+        [0.04, 0.02, -0.02, 0.3, 0.05, -0.24], [0.09, 0.02, 0.01, 0.24, 0.042, -0.58], [0.0, 0.04, 0.02, 0.22, 0.038, -0.05],
+        [-0.03, 0.02, -0.05, 0.17, 0.032, 0.24], [0.06, 0.035, -0.07, 0.2, 0.036, -0.4]
+      ];
+      for (const [ox, oy, oz, h, r, rz] of spikes) add(part, 'metal', coneG(r, h, 6), sx * ox, oy + h * 0.3, oz, 0.1, 0, sx * rz);
+      add(part, 'trim', torusG(0.12, 0.018, 18, 6), sx * 0.015, -0.075, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'gem', octaG(), sx * 0.04, -0.02, 0.136, 0, 0, 0, 0.026, 0.036, 0.016);
+      add(part, 'glow', octaG(), sx * 0.09, 0.12, 0.0, 0, 0, 0, 0.022, 0.05, 0.022);
+      add(part, 'glow', octaG(), sx * 0.1, -0.29, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'oracle') {
+      // Round crystal orbs resting on a bronze cup on each shoulder.
+      add(part, 'cloth', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.14, 0.135, 0.09, 0.135);
+      add(part, 'trim', sphereG(), sx * 0.085, -0.09, 0.0, 0, 0, sx * -0.3, 0.085, 0.045, 0.085);
+      add(part, 'metal', sphereG(), sx * 0.09, -0.01, 0.0, 0, 0, 0, 0.1, 0.1, 0.1);
+      add(part, 'glow', octaG(), sx * 0.145, -0.01, 0.0, 0, 0, 0, 0.026, 0.06, 0.06);
+      add(part, 'glow', octaG(), sx * 0.09, -0.01, 0.085, 0, 0, 0, 0.04, 0.04, 0.022);
+      add(part, 'trim', torusG(0.085, 0.016, 16, 5), sx * 0.09, -0.062, 0.0, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.12, 0.016, 18, 5), sx * 0.015, -0.1, 0, Math.PI / 2, 0, sx * -0.15, 1, 1, 0.95);
+      add(part, 'glow', octaG(), sx * 0.1, -0.3, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'frostwing') {
+      add(part, 'metal', sphereG(), sx * 0.015, -0.035, 0, 0, 0, sx * -0.14, 0.14, 0.095, 0.14);
+      add(part, 'trim', torusG(0.122, 0.018, 18, 6), sx * 0.02, -0.08, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'metal', coneG(0.036, 0.17, 6), sx * 0.07, 0.05, -0.05, 0.1, 0, sx * -0.45);
+      // Bright blue crystal wing fan: big on the right shoulder, smaller on the left.
+      const n = sx > 0 ? 5 : 2;
+      for (let i = 0; i < n; i++) {
+        const sc = (sx > 0 ? 1.32 : 0.8) - i * 0.12;
+        add(part, 'glow', flatGeo(SHARD), sx * (0.05 + i * 0.03), 0.0 + i * 0.008, -0.05 - i * 0.014, 0.05, sx * (0.28 + i * 0.16), sx * (-0.2 - i * 0.3), sc, sc, sc);
+      }
+      add(part, 'gem', octaG(), sx * 0.035, -0.025, 0.142, 0, 0, 0, 0.028, 0.038, 0.018);
+      add(part, 'glow', octaG(), sx * 0.11, -0.31, 0.06, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else if (st === 'cinderfang') {
+      add(part, 'metal', sphereG(), sx * 0.012, -0.035, 0, 0, 0, sx * -0.14, 0.125, 0.085, 0.13);
+      add(part, 'metal', coneG(0.036, 0.2, 6), sx * 0.075, 0.05, -0.03, 0.1, 0, sx * -0.5);
+      add(part, 'metal', coneG(0.03, 0.16, 6), sx * 0.025, 0.06, -0.085, -0.15, 0, sx * -0.1);
+      add(part, 'trim', torusG(0.11, 0.016, 18, 6), sx * 0.015, -0.075, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      addFlame(add, part, sx * 0.06, 0.05, -0.04, sx * 0.5, 1.3, sx * -0.18);
+      addFlame(add, part, sx * 0.13, 0.02, -0.06, sx * 1.0, 1.1, sx * -0.4);
+      addFlame(add, part, sx * 0.02, 0.05, -0.1, sx * 2.5, 1.0, 0);
+      addFlame(add, part, sx * 0.16, -0.02, 0.0, sx * 1.5, 0.8, sx * -0.6);
+      add(part, 'gem', octaG(), sx * 0.04, -0.02, 0.126, 0, 0, 0, 0.026, 0.036, 0.016);
+    } else if (st === 'pyrechaplain') {
+      add(part, 'cloth', sphereG(), sx * 0.012, -0.03, 0, 0, 0, sx * -0.14, 0.135, 0.09, 0.135);
+      add(part, 'trim', torusG(0.12, 0.016, 18, 6), sx * 0.015, -0.075, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      // Hanging wide sleeve drape.
+      add(part, 'cloth', flatGeo([[-0.075, 0.02], [0.075, 0.02], [0.095, -0.24], [0.03, -0.34], [-0.03, -0.34], [-0.095, -0.24]]), sx * 0.11, -0.08, 0.02, 0, sx * 1.32, 0, 1, 1, 1);
+      add(part, 'trim', boxG(0.2, 0.022, 0.014, 0.005), sx * 0.11, -0.405, 0.02, 0, sx * 1.32, 0);
+      add(part, 'gem', octaG(), sx * 0.04, -0.02, 0.13, 0, 0, 0, 0.024, 0.034, 0.016);
+      addFlame(add, part, sx * 0.07, 0.05, -0.045, sx * 0.55, 1.2, sx * -0.18);
+      addFlame(add, part, sx * 0.14, 0.02, -0.06, sx * 1.05, 0.92, sx * -0.38);
+      addFlame(add, part, sx * 0.01, 0.05, -0.1, sx * 2.5, 0.85, 0);
+    } else if (st === 'cinderguard') {
+      add(part, 'metal', sphereG(), sx * 0.015, -0.035, 0, 0, 0, sx * -0.14, 0.145, 0.1, 0.145);
+      add(part, 'trim', torusG(0.128, 0.02, 18, 6), sx * 0.02, -0.08, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'trim', plateGeo(HORN, 0.028, 0.008), sx * 0.085, -0.02, -0.02, 0, sx * -0.45, sx * -0.5, 0.95, 0.95, 0.95);
+      add(part, 'gem', octaG(), sx * 0.035, -0.025, 0.148, 0, 0, 0, 0.028, 0.038, 0.018);
+      addFlame(add, part, sx * 0.06, 0.05, -0.04, sx * 0.45, 1.5, sx * -0.16);
+      addFlame(add, part, sx * 0.13, 0.03, -0.05, sx * 0.95, 1.25, sx * -0.36);
+      addFlame(add, part, sx * 0.01, 0.05, -0.1, sx * 2.5, 1.1, 0);
+      add(part, 'glow', octaG(), sx * 0.11, -0.3, 0.055, 0, 0, 0, 0.016, 0.024, 0.014);
+    } else {
+      // Ashen Veil: black spiked pauldron with tall orange flames.
+      add(part, 'cloth', sphereG(), sx * 0.015, -0.035, 0, 0, 0, sx * -0.14, 0.145, 0.098, 0.145);
+      add(part, 'trim', torusG(0.125, 0.02, 18, 6), sx * 0.02, -0.08, 0, Math.PI / 2, 0, sx * -0.18, 1, 1, 0.95);
+      add(part, 'metal', coneG(0.04, 0.21, 6), sx * 0.08, 0.05, -0.03, 0.1, 0, sx * -0.5);
+      add(part, 'metal', coneG(0.032, 0.17, 6), sx * 0.025, 0.06, -0.085, -0.15, 0, sx * -0.1);
+      add(part, 'gem', octaG(), sx * 0.035, -0.025, 0.148, 0, 0, 0, 0.028, 0.038, 0.018);
+      addFlame(add, part, sx * 0.06, 0.05, -0.045, sx * 0.5, 1.35, sx * -0.16);
+      addFlame(add, part, sx * 0.13, 0.02, -0.06, sx * 1.0, 1.1, sx * -0.38);
+      addFlame(add, part, sx * 0.01, 0.05, -0.1, sx * 2.5, 1.0, 0);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.15, -0.02, 0.0, 0, sx * 1.5, sx * -0.62, 0.75, 0.75, 0.75);
+    }
+  }
+
+  // ---- FOREARMS (fore-local space; armor sits on the rig's forward-shifted forearm centreline)
+  for (const [part, sx] of [['fore_l', -1], ['fore_r', 1]] as [ArmorPiece, number][]) {
+    const fadd = (key: ArmorMatKey | 'gem', geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx3 = 1, sy3 = sx3, sz3 = sx3): void =>
+      add(part, key, geo, x, y, z + 0.01, rx, ry, rz, sx3, sy3, sz3);
+    const baseKey: ArmorMatKey = st === 'drake' ? 'cloth' : foreKey;
+    add(part, baseKey, loftY(FOREARM, 12, 6));
+    const band = (y: number, r: number, t = 0.014): void => { fadd('trim', torusG(r, t, 14, 5), 0, y, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.95); };
+    if (st === 'elderbough' || st === 'crownwarden' || st === 'seraph' || st === 'bastion' || st === 'vanguard' || st === 'reaper' || st === 'cinderguard' || st === 'ashenveil' || st === 'frostwing' || st === 'cinderfang') {
+      // Plate vambrace over the base with trim bands and a gem on the outer side.
+      const pile = st === 'bastion' ? 0.012 : 0.006;
+      fadd('metal', loftY([[-0.37, 0.056 + pile, 0.06 + pile, 0.054 + pile], [-0.32, 0.064 + pile, 0.07 + pile, 0.062 + pile], [-0.2, 0.077 + pile, 0.086 + pile, 0.074 + pile], [-0.06, 0.084 + pile, 0.092 + pile, 0.082 + pile], [-0.01, 0.08 + pile, 0.086 + pile, 0.078 + pile]], 14, 6));
+      band(-0.035, 0.07 + pile); band(-0.33, 0.062 + pile, 0.012);
+      fadd('trim', plateGeo([[-0.04, 0.02], [0.04, 0.02], [0.03, -0.26], [0, -0.32], [-0.03, -0.26]], 0.02, 0.004), sx * 0.05, -0.16, 0.055, 0, sx * 0.9, 0);
+      fadd('gem', octaG(), sx * 0.058, -0.17, 0.086, 0, 0, 0, 0.024, 0.032, 0.014);
+      if (st === 'cinderfang' || st === 'cinderguard' || st === 'ashenveil') fadd('glow', flatGeo(FLAME), sx * 0.07, -0.3, 0.02, 0, sx * 0.95, 0, 0.5, 0.5, 0.5);
+      if (st === 'frostwing') { fadd('glow', flatGeo(SHARD), sx * 0.075, -0.12, 0.02, 0, sx * 0.9, sx * 0.5, 0.62, 0.62, 0.62); fadd('glow', flatGeo(SHARD), sx * 0.07, -0.26, 0.02, 0, sx * 0.9, sx * 0.6, 0.5, 0.5, 0.5); }
+      if (st === 'reaper') { band(-0.19, 0.074, 0.012); fadd('glow', flatGeo(FLAME), sx * 0.078, -0.28, 0.02, 0, sx * 0.9, 0, 0.44, 0.44, 0.44); }
+      if (st === 'seraph') fadd('accent', flatGeo(FEATHER), sx * 0.08, -0.06, 0.0, 0.1, sx * 0.9, sx * 0.35, 0.5, 0.5, 0.5);
+    } else if (st === 'drake') {
+      // White plate bracer with gold bands, red scale cuff and a white fur wrist.
+      fadd('metal', loftY([[-0.34, 0.062, 0.068, 0.06], [-0.28, 0.07, 0.076, 0.068], [-0.18, 0.08, 0.088, 0.078], [-0.06, 0.086, 0.094, 0.084], [-0.01, 0.082, 0.088, 0.08]], 14, 6));
+      band(-0.035, 0.072); band(-0.31, 0.064, 0.012);
+      fadd('accent', torusG(0.07, 0.028, 14, 6), 0, -0.352, 0.008, Math.PI / 2, 0, 0, 1, 1, 0.95);
+      fadd('trim', boxG(0.03, 0.24, 0.018, 0.006), sx * 0.062, -0.16, 0.045, 0, sx * 0.95, 0);
+      fadd('gem', octaG(), sx * 0.072, -0.16, 0.058, 0, 0, 0, 0.022, 0.03, 0.014);
+      fadd('glow', flatGeo(FLAME), sx * 0.08, -0.27, 0.02, 0, sx * 0.9, 0, 0.5, 0.5, 0.5);
+    } else if (st === 'nightabbot' || st === 'pyrechaplain') {
+      // Cloth cuff with trim bands; Nightabbot adds a white fur cuff and a gold bracer.
+      fadd('trim', torusG(0.066, 0.016, 14, 5), 0, -0.345, 0.006, Math.PI / 2, 0, 0, 1, 1, 0.95);
+      fadd('trim', torusG(0.074, 0.014, 16, 5), 0, -0.045, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.95);
+      if (st === 'nightabbot') {
+        fadd('trim', loftY([[-0.37, 0.058, 0.062, 0.056], [-0.32, 0.066, 0.072, 0.062], [-0.2, 0.08, 0.088, 0.076], [-0.06, 0.086, 0.094, 0.084], [-0.01, 0.082, 0.088, 0.08]], 14, 6));
+        fadd('accent', torusG(0.074, 0.026, 14, 6), 0, -0.35, 0.006, Math.PI / 2, 0, 0, 1, 1, 0.95);
+        fadd('gem', octaG(), sx * 0.078, -0.17, 0.03, 0, 0, 0, 0.022, 0.03, 0.014);
+      } else {
+        fadd('trim', loftY([[-0.36, 0.06, 0.064, 0.058], [-0.26, 0.076, 0.08, 0.072], [-0.14, 0.094, 0.098, 0.09]], 14, 4));
+        fadd('gem', octaG(), sx * 0.075, -0.17, 0.05, 0, 0, 0, 0.022, 0.03, 0.014);
+        fadd('glow', flatGeo(FLAME), sx * 0.082, -0.3, 0.02, 0, sx * 0.9, 0, 0.42, 0.42, 0.42);
+      }
+    } else if (st === 'wyrm') {
+      // Brown bracer with bronze bands and blue crystal shards along the outer forearm.
+      fadd('trim', loftY([[-0.37, 0.06, 0.064, 0.058], [-0.32, 0.068, 0.074, 0.064], [-0.24, 0.082, 0.088, 0.076]], 14, 3));
+      band(-0.035, 0.07); band(-0.235, 0.072, 0.012);
+      for (const [oy, r, h, rz] of [[-0.08, 0.03, 0.15, -0.42], [-0.18, 0.026, 0.12, -0.5], [-0.28, 0.022, 0.1, -0.55]] as [number, number, number, number][]) fadd('metal', coneG(r, h, 6), sx * 0.072, oy, 0.02, 0, 0, sx * rz);
+      fadd('gem', octaG(), sx * 0.076, -0.16, 0.04, 0, 0, 0, 0.024, 0.034, 0.016);
+      fadd('glow', octaG(), sx * 0.074, -0.08, 0.0, 0, 0, 0, 0.016, 0.05, 0.016);
+    } else {
+      // Oracle: pale wrap with bronze cords and blue crystal shards.
+      band(-0.045, 0.074, 0.012); band(-0.15, 0.08, 0.012); band(-0.26, 0.07, 0.012); band(-0.35, 0.064, 0.012);
+      fadd('metal', coneG(0.028, 0.13, 6), sx * 0.07, -0.1, 0.02, 0, 0, sx * -0.42);
+      fadd('metal', coneG(0.022, 0.1, 6), sx * 0.066, -0.24, 0.02, 0, 0, sx * -0.52);
+      fadd('gem', octaG(), sx * 0.072, -0.16, 0.045, 0, 0, 0, 0.024, 0.034, 0.016);
+      fadd('glow', octaG(), sx * 0.072, -0.1, 0.0, 0, 0, 0, 0.014, 0.04, 0.014);
+    }
+  }
+
+  // ---- LEGS (leg-local space)
+  for (const [part, sx] of [['leg_l', -1], ['leg_r', 1]] as [ArmorPiece, number][]) {
+    sleeve(add, part, thighKey, THIGH, 14, 8);
+    if (st === 'reaper' || st === 'cinderfang' || st === 'vanguard' || st === 'cinderguard' || st === 'ashenveil' || st === 'bastion' || st === 'seraph' || st === 'crownwarden' || st === 'elderbough' || st === 'frostwing') {
+      // Plate cuisse over the leg with trim edge bars.
+      add(part, 'metal', loftY([[-0.42, 0.082, 0.09, 0.08], [-0.34, 0.094, 0.1, 0.088], [-0.2, 0.112, 0.115, 0.1], [-0.06, 0.112, 0.11, 0.1], [0.02, 0.094, 0.098, 0.086]], 14, 6, -0.85, 1.7));
+      add(part, 'trim', plateGeo([[-0.05, 0.02], [0.05, 0.02], [0.045, -0.3], [0, -0.4], [-0.045, -0.3]], 0.022, 0.005), sx * 0.115, -0.06, 0.03, 0, sx * 0.2, 0);
+      add(part, 'gem', octaG(), sx * 0.135, -0.24, 0.05, 0, 0, 0, 0.022, 0.032, 0.014);
+      if (st === 'cinderfang' || st === 'cinderguard' || st === 'ashenveil') add(part, 'glow', flatGeo(FLAME), sx * 0.13, -0.3, 0.05, 0, sx * 0.85, sx * 0.3, 0.55, 0.55, 0.55);
+      if (st === 'frostwing') add(part, 'glow', flatGeo(SHARD), sx * 0.13, -0.26, 0.03, 0, sx * 0.9, sx * 0.55, 0.8, 0.8, 0.8);
+      if (st === 'reaper') add(part, 'glow', flatGeo(FLAME), sx * 0.125, -0.28, 0.04, 0, sx * 0.9, sx * 0.2, 0.46, 0.46, 0.46);
+    } else if (st === 'wyrm' || st === 'oracle') {
+      add(part, 'metal', coneG(0.036, 0.2, 6), sx * 0.095, -0.2, 0.06, 0.2, 0, sx * -0.72);
+      add(part, 'metal', coneG(0.03, 0.16, 6), sx * 0.08, -0.33, 0.02, 0.1, 0, sx * -0.9);
+      add(part, 'glow', octaG(), sx * 0.1, -0.18, 0.06, 0, 0, 0, 0.02, 0.03, 0.016);
+      if (st === 'wyrm') { add(part, 'trim', torusG(0.1, 0.014, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.98); add(part, 'gem', octaG(), sx * 0.12, -0.1, 0.06, 0, 0, 0, 0.02, 0.028, 0.014); }
+      else add(part, 'trim', boxG(0.28, 0.024, 0.016, 0.006), 0, -0.15, 0.085, 0, 0, sx * 0.5);
+    } else if (st === 'drake') {
+      // Red scale thigh with a white-gold plate on the front and white fur at the knee.
+      add(part, 'metal', loftY([[-0.36, 0.09, 0.1, 0.086], [-0.26, 0.104, 0.112, 0.096], [-0.12, 0.112, 0.114, 0.1], [0.0, 0.1, 0.1, 0.092]], 14, 5, -0.8, 1.6));
+      add(part, 'trim', boxG(0.035, 0.3, 0.022, 0.008), sx * 0.105, -0.15, 0.075, -0.04, sx * 0.4, 0);
+      add(part, 'gem', octaG(), sx * 0.12, -0.2, 0.07, 0, 0, 0, 0.022, 0.03, 0.014);
+      add(part, 'accent', sphereG(), sx * 0.02, -0.42, 0.03, 0, 0, 0, 0.095, 0.055, 0.095);
+    } else {
+      // Robe legs (nightabbot, pyrechaplain): trim bands round the thigh.
+      for (const y of [-0.16, -0.32]) add(part, 'trim', torusG(0.092, 0.012, 14, 5), 0, y, 0.004, Math.PI / 2, 0, 0, 1, 1, 0.98);
+      add(part, 'gem', octaG(), sx * 0.095, -0.24, 0.055, 0, 0, 0, 0.016, 0.024, 0.012);
+    }
+  }
+
+  // ---- SHINS + BOOTS (shin-local space; boot sole flat at ARMOR_SOLE_Y)
+  for (const [part, sx] of [['shin_l', -1], ['shin_r', 1]] as [ArmorPiece, number][]) {
+    sleeve(add, part, greaveKey, SHIN, 14, 8);
+    add(part, bootKey, loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
+    add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
+    if (st === 'elderbough') {
+      // Bronze knee guards with green gems and clawed green-white feet.
+      add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.082, 0.07);
+      add(part, 'trim', plateGeo([[-0.075, 0.04], [0, 0.1], [0.075, 0.04], [0.06, -0.04], [0, -0.1], [-0.06, -0.04]], 0.024, 0.006), 0, 0.04, 0.105, 0.22, 0, 0);
+      add(part, 'gem', octaG(), 0, 0.05, 0.128, 0, 0, 0, 0.026, 0.038, 0.016);
+      add(part, 'trim', boxG(0.026, 0.24, 0.02, 0.008), sx * 0.062, -0.16, 0.085, -0.05, sx * 0.5, 0);
+      add(part, 'trim', torusG(0.072, 0.013, 14, 5), 0, -0.12, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.07, 0.013, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      for (const [cx, cz] of [[-0.05, 0.3], [0, 0.315], [0.05, 0.3]] as [number, number][]) add(part, 'accent', coneG(0.024, 0.11, 5), cx, -0.578, cz, 1.42, 0, 0);
+      add(part, 'glow', octaG(), 0, -0.1, 0.088, 0, 0, 0, 0.018, 0.03, 0.014);
+    } else if (st === 'drake') {
+      // White fur boots and knee puffs, gold-trimmed white greaves, white flame wisps on the shins.
+      add(part, 'accent', sphereG(), 0, 0.01, 0.045, 0.25, 0, 0, 0.098, 0.085, 0.085);
+      add(part, 'metal', sphereG(), 0, 0.04, 0.06, 0.3, 0, 0, 0.075, 0.07, 0.062);
+      add(part, 'trim', plateGeo([[-0.05, 0.03], [0.05, 0.03], [0.055, -0.26], [0, -0.33], [-0.055, -0.26]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
+      add(part, 'trim', torusG(0.074, 0.014, 14, 5), 0, -0.05, 0.008, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'gem', octaG(), 0, -0.02, 0.132, 0, 0, 0, 0.026, 0.036, 0.016);
+      add(part, 'accent', torusG(0.078, 0.026, 14, 6), 0, -0.385, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.02, -0.22, 0.035, 0, sx * 0.9, 0, 0.6, 0.6, 0.6);
+      add(part, 'glow', flatGeo(FLAME), -sx * 0.05, -0.1, 0.0, 0, -sx * 0.6, 0, 0.5, 0.5, 0.5);
+      add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
+    } else if (st === 'reaper') {
+      add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.085, 0.07);
+      add(part, 'metal', coneG(0.034, 0.17, 6), 0, 0.11, 0.085, 0.32, 0, 0);
+      add(part, 'trim', plateGeo([[-0.05, 0.03], [0.05, 0.03], [0.055, -0.26], [0, -0.33], [-0.055, -0.26]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
+      add(part, 'gem', octaG(), 0, 0.04, 0.128, 0, 0, 0, 0.026, 0.04, 0.018);
+      add(part, 'trim', torusG(0.073, 0.013, 14, 5), 0, -0.1, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.02, -0.3, 0.03, 0, sx * 0.9, 0, 0.56, 0.56, 0.56);
+      add(part, 'glow', octaG(), 0, -0.2, 0.088, 0, 0, 0, 0.018, 0.03, 0.014);
+      add(part, 'glow', octaG(), sx * 0.07, -0.34, 0.03, 0, 0, 0, 0.016, 0.026, 0.014);
+    } else if (st === 'seraph' || st === 'crownwarden' || st === 'bastion') {
+      add(part, 'metal', sphereG(), 0, 0.04, 0.055, 0.3, 0, 0, 0.084, 0.08, 0.072);
+      add(part, 'trim', plateGeo([[-0.075, 0.04], [0, 0.105], [0.075, 0.04], [0.06, -0.04], [0, -0.1], [-0.06, -0.04]], 0.026, 0.006), 0, 0.04, 0.105, 0.22, 0, 0);
+      add(part, 'gem', octaG(), 0, 0.05, 0.128, 0, 0, 0, 0.026, 0.038, 0.016);
+      add(part, 'trim', plateGeo([[-0.045, 0.02], [0.045, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
+      add(part, 'trim', torusG(0.073, 0.014, 14, 5), 0, -0.08, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      if (st === 'seraph') { add(part, 'accent', flatGeo(FEATHER), sx * 0.06, -0.03, -0.02, 0.1, sx * 0.9, sx * 0.5, 0.6, 0.6, 0.6); add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0); }
+      if (st === 'bastion') { add(part, 'trim', torusG(0.05, 0.016, 16, 5), 0, -0.18, 0.095, 0, 0, 0); add(part, 'glow', octaG(), 0, -0.18, 0.11, 0, 0, 0, 0.018, 0.024, 0.012); }
+      if (st === 'crownwarden') { add(part, 'trim', coneG(0.024, 0.12, 6), sx * 0.065, 0.09, 0.02, 0, 0, sx * -0.65); add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4); }
+    } else if (st === 'vanguard') {
+      add(part, 'metal', sphereG(), 0, 0.04, 0.05, 0.3, 0, 0, 0.075, 0.07, 0.062);
+      add(part, 'trim', coneG(0.024, 0.14, 6), sx * 0.06, 0.09, 0.02, 0, 0, sx * -0.62);
+      add(part, 'trim', plateGeo([[-0.04, 0.02], [0.04, 0.02], [0.045, -0.25], [0, -0.32], [-0.045, -0.25]], 0.022, 0.005), 0, 0.02, 0.098, -0.04, 0, 0);
+      add(part, 'trim', torusG(0.072, 0.013, 14, 5), 0, -0.08, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.068, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      add(part, 'gem', octaG(), 0, -0.16, 0.085, 0, 0, 0, 0.02, 0.03, 0.014);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.24, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4);
+      add(part, 'trim', boxG(0.14, 0.028, 0.08, 0.008), 0, -0.55, 0.25, -0.35, 0, 0);
+    } else if (st === 'wyrm' || st === 'oracle') {
+      add(part, 'metal', sphereG(), 0, 0.045, 0.06, 0.25, 0, 0, 0.082, 0.09, 0.072);
+      add(part, 'metal', coneG(0.036, 0.19, 6), 0, 0.115, 0.09, 0.34, 0, 0);
+      add(part, 'metal', coneG(0.03, 0.16, 6), sx * 0.07, 0.06, 0.02, 0.1, 0, sx * -0.65);
+      add(part, 'metal', coneG(0.028, 0.15, 6), sx * 0.06, -0.2, 0.055, 0.1, 0, sx * -0.6);
+      add(part, 'glow', octaG(), 0, 0.045, 0.13, 0, 0, 0, 0.026, 0.04, 0.02);
+      add(part, 'trim', torusG(0.07, 0.013, 14, 5), 0, -0.06, 0.008, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.068, 0.012, 14, 5), 0, -0.34, 0.002, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      if (st === 'oracle') { add(part, 'trim', torusG(0.08, 0.014, 14, 5), 0, -0.2, 0.004, Math.PI / 2, 0, 0, 1, 1, 1); add(part, 'glow', octaG(), sx * 0.062, -0.2, 0.06, 0, 0, 0, 0.016, 0.04, 0.016); }
+      else add(part, 'trim', boxG(0.14, 0.028, 0.085, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
+    } else if (st === 'frostwing') {
+      add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.08, 0.07);
+      add(part, 'glow', flatGeo(SHARD), -sx * 0.03, 0.06, 0.095, 0.25, sx * 1.3, sx * 0.16, 1.0, 1.0, 1.0);
+      add(part, 'glow', flatGeo(SHARD), sx * 0.05, 0.02, 0.08, 0.2, sx * 0.9, sx * -0.25, 0.72, 0.72, 0.72);
+      add(part, 'trim', boxG(0.03, 0.24, 0.02, 0.008), sx * 0.06, -0.16, 0.085, -0.05, sx * 0.5, 0);
+      add(part, 'trim', torusG(0.073, 0.013, 14, 5), 0, -0.09, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'gem', octaG(), 0, -0.16, 0.088, 0, 0, 0, 0.022, 0.034, 0.016);
+      add(part, 'glow', octaG(), sx * 0.07, -0.3, 0.03, 0, 0, 0, 0.016, 0.026, 0.014);
+    } else if (st === 'cinderfang') {
+      add(part, 'metal', sphereG(), 0, 0.045, 0.05, 0.3, 0, 0, 0.078, 0.072, 0.064);
+      add(part, 'metal', coneG(0.034, 0.19, 6), 0, 0.115, 0.085, 0.34, 0, 0);
+      add(part, 'metal', coneG(0.03, 0.16, 6), sx * 0.07, 0.06, 0.02, 0.1, 0, sx * -0.68);
+      add(part, 'trim', torusG(0.072, 0.013, 14, 5), 0, -0.07, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      addFlame(add, part, sx * 0.06, -0.03, 0.02, sx * 0.9, 0.72, sx * -0.25);
+      addFlame(add, part, sx * 0.05, -0.26, 0.03, sx * 0.9, 0.66, sx * 0.1);
+      add(part, 'gem', octaG(), 0, 0.04, 0.122, 0, 0, 0, 0.026, 0.038, 0.018);
+      add(part, 'metal', coneG(0.028, 0.12, 5), 0, -0.57, 0.3, 1.35, 0, 0, 1, 1, 1);
+    } else if (st === 'pyrechaplain') {
+      add(part, 'trim', torusG(0.07, 0.012, 14, 5), 0, -0.045, 0.008, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.066, 0.012, 14, 5), 0, -0.2, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.066, 0.012, 14, 5), 0, -0.345, 0.002, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      add(part, 'trim', plateGeo([[-0.06, 0.03], [0, 0.085], [0.06, 0.03], [0.048, -0.04], [0, -0.085], [-0.048, -0.04]], 0.02, 0.005), 0, 0.04, 0.1, 0.24, 0, 0);
+      add(part, 'gem', octaG(), 0, 0.048, 0.122, 0, 0, 0, 0.024, 0.034, 0.016);
+      add(part, 'glow', octaG(), sx * 0.062, -0.12, 0.06, 0, 0, 0, 0.016, 0.026, 0.014);
+      add(part, 'trim', boxG(0.14, 0.032, 0.03, 0.008), 0, -0.32, 0.085, -0.05, 0, 0);
+    } else {
+      // Cinderguard / Ashen Veil: dark greave with a gold-rimmed knee, flame gem and pointed toe cap.
+      add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.08, 0.07);
+      add(part, 'trim', plateGeo([[-0.075, 0.04], [0, 0.105], [0.075, 0.04], [0.06, -0.04], [0, -0.1], [-0.06, -0.04]], 0.026, 0.006), 0, 0.04, 0.105, 0.22, 0, 0);
+      add(part, 'gem', octaG(), 0, 0.05, 0.128, 0, 0, 0, 0.026, 0.038, 0.018);
+      add(part, 'trim', plateGeo([[-0.045, 0.02], [0.045, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
+      add(part, 'trim', torusG(0.073, 0.013, 14, 5), 0, -0.09, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
+      add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
+      add(part, 'glow', flatGeo(FLAME), sx * 0.06, -0.03, 0.02, 0, sx * 0.9, sx * -0.2, 0.62, 0.62, 0.62);
+      add(part, 'glow', flatGeo(FLAME), -sx * 0.04, -0.24, 0.03, 0, -sx * 0.8, 0, 0.5, 0.5, 0.5);
+      add(part, 'glow', octaG(), 0, -0.17, 0.085, 0, 0, 0, 0.018, 0.03, 0.014);
+      add(part, 'trim', boxG(0.14, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
+    }
+  }
+
+  // ---- HEAD (head-local space, skull centre y 0.07; open face so the kept face and hair stay visible)
+  const cap = (key: ArmorMatKey): void => { add('head', key, new THREE.SphereGeometry(1, 18, 11, Math.PI * 0.8, Math.PI * 1.4, 0, Math.PI * 0.64), 0, 0.1, -0.008, 0.05, 0, 0, 0.166, 0.19, 0.176); };
+  const browBand = (y = 0.18, r = 0.146, t = 0.018): void => { add('head', 'trim', torusG(r, t, 20, 6), 0, y, -0.004, Math.PI / 2, 0, 0, 1, 1, 1.02); };
+  if (st === 'elderbough') {
+    // White-gold antler crown on a bronze brow band, glowing green tips and a long white beard.
+    browBand(0.185, 0.135, 0.02);
+    add('head', 'trim', coneG(0.036, 0.15, 6), 0, 0.27, 0.02, 0.12, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.2, 0.136, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', cylG(0.02, 0.03, 0.15, 6), sx * 0.095, 0.24, -0.01, 0, 0, sx * -0.35);
+      add('head', 'trim', coneG(0.03, 0.3, 6), sx * 0.14, 0.37, -0.015, 0, 0, sx * -0.3);
+      add('head', 'trim', coneG(0.026, 0.25, 6), sx * 0.225, 0.46, 0.0, 0.05, 0, sx * -0.62);
+      add('head', 'trim', coneG(0.022, 0.2, 6), sx * 0.075, 0.45, -0.02, -0.1, 0, sx * 0.24);
+      add('head', 'trim', coneG(0.02, 0.17, 6), sx * 0.22, 0.35, 0.05, 0.35, 0, sx * -1.05);
+      add('head', 'glow', octaG(), sx * 0.27, 0.56, 0.0, 0, 0, 0, 0.022, 0.036, 0.016);
+      add('head', 'glow', octaG(), sx * 0.1, 0.55, -0.02, 0, 0, 0, 0.018, 0.03, 0.014);
+      add('head', 'glow', octaG(), sx * 0.3, 0.3, 0.0, 0, 0, 0, 0.018, 0.03, 0.014);
+    }
+    // Long white beard hanging from the chin in three locks.
+    add('head', 'accent', coneG(0.092, 0.32, 8), 0, -0.09, 0.085, Math.PI - 0.1, 0, 0);
+    add('head', 'accent', coneG(0.06, 0.24, 7), -0.07, -0.06, 0.075, Math.PI - 0.1, 0, -0.16);
+    add('head', 'accent', coneG(0.06, 0.24, 7), 0.07, -0.06, 0.075, Math.PI - 0.1, 0, 0.16);
+    add('head', 'accent', torusG(0.085, 0.03, 12, 5), 0, 0.005, 0.075, Math.PI / 2 - 0.2, 0, 0, 1, 1, 0.8);
+    add('head', 'glow', octaG(), 0, -0.2, 0.13, 0, 0, 0, 0.018, 0.03, 0.012);
+  } else if (st === 'drake') {
+    // White dragon-head helm: snout above the brow, swept gold horns and a white fur mane.
+    cap('metal');
+    add('head', 'metal', coneG(0.06, 0.26, 7), 0, 0.21, 0.15, 1.3, 0, 0);
+    add('head', 'metal', coneG(0.04, 0.16, 6), 0, 0.16, 0.2, 1.45, 0, 0);
+    add('head', 'metal', sphereG(), 0, 0.2, 0.075, 0, 0, 0, 0.085, 0.075, 0.095);
+    browBand(0.17, 0.148, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', plateGeo(HORN, 0.03, 0.008), sx * 0.09, 0.21, -0.02, 0.2, sx * -0.55, sx * -0.3, 1.15, 1.15, 1.15);
+      add('head', 'trim', plateGeo(HORN, 0.026, 0.007), sx * 0.14, 0.13, -0.03, 0.1, sx * -0.9, sx * -0.15, 0.8, 0.8, 0.8);
+      add('head', 'accent', sphereG(), sx * 0.13, 0.06, -0.1, 0, 0, 0, 0.095, 0.12, 0.1);
+      add('head', 'accent', sphereG(), sx * 0.07, -0.02, -0.13, 0, 0, 0, 0.085, 0.11, 0.085);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.19, 0.18, -0.06, 0.2, sx * 1.2, sx * -0.45, 0.7, 0.7, 0.7);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.12, 0.26, -0.1, 0.15, sx * 0.5, sx * -0.25, 0.86, 0.86, 0.86);
+    }
+    add('head', 'accent', sphereG(), 0, 0.05, -0.15, 0, 0, 0, 0.12, 0.14, 0.09);
+    add('head', 'gem', octaG(), 0, 0.215, 0.17, 0.5, 0, 0, 0.026, 0.036, 0.016);
+    add('head', 'gem', octaG(), 0, 0.17, 0.14, 0, 0, 0, 0.022, 0.032, 0.016);
+    add('head', 'glow', flatGeo(FLAME), 0, 0.24, -0.1, 0.1, 0, 0, 0.8, 0.8, 0.8);
+  } else if (st === 'reaper') {
+    // Dark hood with a deep brow shadow, teal sigil and small teal glints either side of the face.
+    const hood = new THREE.SphereGeometry(1, 18, 12, Math.PI * 0.74, Math.PI * 1.52, 0, Math.PI * 0.7);
+    add('head', 'cloth', hood, 0, 0.09, -0.014, 0.06, 0, 0, 0.17, 0.2, 0.182);
+    add('head', 'cloth', coneG(0.075, 0.26, 8), 0, 0.115, -0.2, 0.95, 0, 0);
+    add('head', 'cloth', cylG(0.144, 0.196, 0.12, 14, true), 0, -0.04, -0.02, 0, 0, 0, 1, 1, 0.9);
+    add('head', 'metal', plateGeo([[-0.14, 0.02], [0, 0.06], [0.14, 0.02], [0.12, -0.05], [0, -0.08], [-0.12, -0.05]], 0.024, 0.006), 0, 0.165, 0.112, -0.12, 0, 0);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', boxG(0.022, 0.3, 0.022, 0.008), sx * 0.126, 0.078, 0.078, 0.05, sx * 0.62, sx * 0.16);
+      add('head', 'metal', coneG(0.03, 0.17, 6), sx * 0.15, 0.22, -0.03, 0, 0, sx * -0.72);
+      add('head', 'glow', octaG(), sx * 0.072, 0.125, 0.122, 0, 0, 0, 0.014, 0.022, 0.012);
+    }
+    add('head', 'gem', octaG(), 0, 0.235, 0.1, 0, 0, 0, 0.032, 0.044, 0.018);
+    add('head', 'glow', flatGeo(FLAME), 0.07, 0.24, -0.1, 0.2, 0.5, 0.1, 0.6, 0.6, 0.6);
+    add('head', 'glow', flatGeo(FLAME), -0.07, 0.24, -0.1, 0.2, -0.5, -0.1, 0.6, 0.6, 0.6);
+  } else if (st === 'seraph') {
+    // White-gold helm with a winged brow crown.
+    cap('metal');
+    browBand(0.178, 0.148, 0.02);
+    add('head', 'trim', coneG(0.036, 0.24, 6), 0, 0.32, 0.02, 0.08, 0, 0);
+    add('head', 'trim', plateGeo([[-0.03, 0], [0, 0.065], [0.03, 0], [0, -0.055]], 0.024, 0.006), 0, 0.195, 0.145, -0.1, 0, 0);
+    for (const sx of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const sc = 0.82 - i * 0.1;
+        add('head', 'accent', flatGeo(FEATHER), sx * (0.1 + i * 0.03), 0.2 + i * 0.02, -0.02 - i * 0.02, 0.1, sx * (0.35 + i * 0.25), sx * (-0.45 - i * 0.32), sc, sc, sc);
+      }
+      add('head', 'trim', coneG(0.022, 0.12, 6), sx * 0.13, 0.17, -0.02, 0.05, 0, sx * -0.6);
+      add('head', 'metal', plateGeo([[-0.035, 0.08], [0.04, 0.078], [0.045, 0.0], [0.015, -0.065], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+    add('head', 'gem', octaG(), 0, 0.185, 0.152, 0, 0, 0, 0.028, 0.04, 0.016);
+    add('head', 'glow', octaG(), 0, 0.42, 0.02, 0, 0, 0, 0.02, 0.03, 0.02);
+  } else if (st === 'bastion') {
+    cap('metal');
+    add('head', 'accent', sphereG(), 0, 0.185, 0.06, -0.35, 0, 0, 0.13, 0.085, 0.115);
+    browBand(0.178, 0.148, 0.022);
+    add('head', 'trim', plateGeo([[-0.06, 0], [0, 0.11], [0.06, 0], [0.03, -0.07], [-0.03, -0.07]], 0.03, 0.008), 0, 0.24, 0.075, -0.25, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.182, 0.155, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', plateGeo([[-0.045, 0.09], [0.05, 0.085], [0.055, 0.0], [0.02, -0.075], [-0.02, -0.05], [-0.05, 0.01]], 0.02, 0.005), sx * 0.152, 0.073, 0.02, 0, sx * 1.38, 0);
+      add('head', 'trim', boxG(0.03, 0.14, 0.024, 0.008), sx * 0.135, 0.15, 0.055, 0.1, sx * 0.7, sx * 0.24);
+      add('head', 'glow', octaG(), sx * 0.16, 0.21, 0.05, 0, 0, 0, 0.016, 0.024, 0.016);
+    }
+  } else if (st === 'crownwarden') {
+    // White-gold helm with big swept horns, a tall gold crest and a violet gem.
+    cap('metal');
+    browBand(0.18, 0.146, 0.022);
+    add('head', 'trim', coneG(0.04, 0.3, 6), 0, 0.36, 0.02, 0.06, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.192, 0.15, 0, 0, 0, 0.032, 0.044, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', plateGeo(HORN, 0.034, 0.008), sx * 0.1, 0.2, -0.02, 0.15, sx * -0.5, sx * -0.32, 1.5, 1.5, 1.5);
+      add('head', 'metal', plateGeo(HORN, 0.03, 0.008), sx * 0.15, 0.12, 0.0, 0.1, sx * -1.0, sx * -0.1, 1.0, 1.0, 1.0);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.19, 0.2, -0.06, 0.2, sx * 1.2, sx * -0.35, 0.66, 0.66, 0.66);
+      add('head', 'metal', plateGeo([[-0.035, 0.085], [0.04, 0.08], [0.045, 0.0], [0.015, -0.07], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+  } else if (st === 'nightabbot') {
+    // Gold circlet with dark-gold antlers, glow tips and a white fur ruff behind the head.
+    browBand(0.185, 0.132, 0.02);
+    add('head', 'trim', coneG(0.034, 0.14, 6), 0, 0.265, 0.02, 0.12, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.2, 0.134, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', cylG(0.018, 0.028, 0.14, 6), sx * 0.09, 0.24, -0.01, 0, 0, sx * -0.35);
+      add('head', 'trim', coneG(0.027, 0.27, 6), sx * 0.135, 0.36, -0.015, 0, 0, sx * -0.3);
+      add('head', 'trim', coneG(0.024, 0.22, 6), sx * 0.21, 0.44, 0.0, 0.05, 0, sx * -0.6);
+      add('head', 'trim', coneG(0.02, 0.18, 6), sx * 0.075, 0.43, -0.02, -0.1, 0, sx * 0.24);
+      add('head', 'glow', octaG(), sx * 0.255, 0.53, 0.0, 0, 0, 0, 0.02, 0.032, 0.014);
+      add('head', 'glow', octaG(), sx * 0.1, 0.52, -0.02, 0, 0, 0, 0.016, 0.028, 0.014);
+      add('head', 'accent', sphereG(), sx * 0.11, -0.02, -0.1, 0, 0, 0, 0.08, 0.1, 0.085);
+    }
+    add('head', 'accent', sphereG(), 0, -0.03, -0.13, 0, 0, 0, 0.13, 0.11, 0.085);
+  } else if (st === 'vanguard') {
+    // Slim dark helm with a fine gold brow band, tall thin crest and two short gold horns.
+    cap('metal');
+    browBand(0.18, 0.146, 0.016);
+    add('head', 'trim', coneG(0.026, 0.24, 6), 0, 0.31, 0.015, 0.06, 0, 0);
+    add('head', 'trim', plateGeo([[-0.026, 0], [0, 0.055], [0.026, 0], [0, -0.045]], 0.022, 0.005), 0, 0.19, 0.145, -0.1, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.186, 0.152, 0, 0, 0, 0.024, 0.034, 0.014);
+    for (const sx of [-1, 1]) {
+      add('head', 'trim', plateGeo(HORN, 0.024, 0.006), sx * 0.1, 0.2, -0.02, 0.15, sx * -0.5, sx * -0.35, 0.82, 0.82, 0.82);
+      add('head', 'metal', plateGeo([[-0.03, 0.08], [0.036, 0.076], [0.04, 0.0], [0.014, -0.062], [-0.022, -0.038]], 0.016, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+  } else if (st === 'wyrm') {
+    // Blue ice-dragon helm: crystal-blue cap and snout, swept horns, bronze brow band and teal gem.
+    cap('metal');
+    add('head', 'metal', coneG(0.056, 0.25, 7), 0, 0.21, 0.148, 1.3, 0, 0);
+    add('head', 'metal', sphereG(), 0, 0.2, 0.075, 0, 0, 0, 0.082, 0.075, 0.092);
+    browBand(0.172, 0.148, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', coneG(0.036, 0.27, 6), sx * 0.105, 0.28, -0.05, -0.45, 0, sx * -0.35);
+      add('head', 'metal', coneG(0.028, 0.2, 6), sx * 0.15, 0.18, -0.03, -0.2, 0, sx * -0.85);
+      add('head', 'metal', coneG(0.022, 0.13, 6), sx * 0.07, 0.13, 0.13, 0.9, 0, sx * -0.25);
+      add('head', 'glow', octaG(), sx * 0.13, 0.35, -0.08, 0, 0, 0, 0.02, 0.034, 0.016);
+      add('head', 'metal', plateGeo([[-0.035, 0.08], [0.04, 0.078], [0.045, 0.0], [0.015, -0.065], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+    add('head', 'gem', octaG(), 0, 0.215, 0.17, 0.5, 0, 0, 0.028, 0.04, 0.018);
+    add('head', 'glow', octaG(), 0, 0.17, 0.138, 0, 0, 0, 0.02, 0.03, 0.014);
+  } else if (st === 'oracle') {
+    // Bronze circlet with a floating crystal orb over the brow and two small orbs at the temples.
+    browBand(0.185, 0.132, 0.02);
+    add('head', 'metal', sphereG(), 0, 0.285, 0.03, 0, 0, 0, 0.062, 0.062, 0.062);
+    add('head', 'glow', octaG(), 0, 0.285, 0.085, 0, 0, 0, 0.028, 0.034, 0.018);
+    add('head', 'trim', torusG(0.07, 0.014, 16, 5), 0, 0.235, 0.03, Math.PI / 2, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.2, 0.134, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', sphereG(), sx * 0.175, 0.25, 0.0, 0, 0, 0, 0.036, 0.036, 0.036);
+      add('head', 'glow', octaG(), sx * 0.2, 0.25, 0.0, 0, 0, 0, 0.016, 0.03, 0.03);
+      add('head', 'metal', coneG(0.022, 0.13, 6), sx * 0.12, 0.27, -0.04, -0.1, 0, sx * -0.6);
+    }
+  } else if (st === 'frostwing') {
+    // Dark helm with swept horns and a bright blue crystal crest fan.
+    cap('metal');
+    browBand(0.18, 0.146, 0.018);
+    for (const i of [-1, 0, 1]) {
+      const sc = i === 0 ? 1.25 : 0.95;
+      add('head', 'glow', flatGeo(SHARD), i * 0.045, 0.2, 0.01 + Math.abs(i) * -0.02, 0.05, i * 0.35, -i * 0.42, sc, sc, sc);
+    }
+    add('head', 'gem', octaG(), 0, 0.185, 0.15, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', coneG(0.034, 0.24, 6), sx * 0.105, 0.26, -0.04, -0.4, 0, sx * -0.4);
+      add('head', 'metal', plateGeo([[-0.035, 0.08], [0.04, 0.078], [0.045, 0.0], [0.015, -0.065], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+      add('head', 'glow', octaG(), sx * 0.15, 0.34, -0.07, 0, 0, 0, 0.018, 0.032, 0.016);
+    }
+  } else if (st === 'cinderfang') {
+    // Lean black helm with back-swept spikes and orange flame quills at the temples.
+    cap('metal');
+    browBand(0.18, 0.145, 0.016);
+    add('head', 'metal', coneG(0.034, 0.24, 6), 0, 0.3, -0.03, -0.3, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.185, 0.15, 0, 0, 0, 0.028, 0.04, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', coneG(0.032, 0.22, 6), sx * 0.1, 0.26, -0.04, -0.4, 0, sx * -0.4);
+      add('head', 'metal', coneG(0.024, 0.16, 6), sx * 0.14, 0.16, -0.03, -0.2, 0, sx * -0.9);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.13, 0.2, -0.03, 0.1, sx * 0.8, sx * -0.4, 0.72, 0.72, 0.72);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.07, 0.28, -0.08, 0.1, sx * 0.3, sx * -0.2, 0.6, 0.6, 0.6);
+    }
+    add('head', 'glow', flatGeo(FLAME), 0, 0.3, -0.09, 0, 0, 0, 0.5, 0.5, 0.5);
+  } else if (st === 'pyrechaplain') {
+    // Red flame crown: a trim circlet ringed with rising red-orange flames and two short dark horns.
+    browBand(0.185, 0.134, 0.022);
+    add('head', 'gem', octaG(), 0, 0.2, 0.136, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      add('head', 'glow', flatGeo(FLAME), Math.sin(a) * 0.125, 0.2, Math.cos(a) * 0.128 - 0.004, 0, a, -Math.sin(a) * 0.12, 1.05 - (i % 2) * 0.2, 1.05 - (i % 2) * 0.2, 1);
+    }
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', coneG(0.03, 0.2, 6), sx * 0.1, 0.27, -0.03, -0.25, 0, sx * -0.45);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.05, 0.05, 0.11, 0.05, sx * 0.2, sx * -0.3, 0.42, 0.42, 0.42);
+    }
+  } else if (st === 'cinderguard') {
+    // Dark helm with tall swept horns, gold brow band and red flames at the horn roots.
+    cap('metal');
+    browBand(0.18, 0.146, 0.02);
+    add('head', 'trim', plateGeo([[-0.03, 0], [0, 0.06], [0.03, 0], [0, -0.05]], 0.024, 0.006), 0, 0.19, 0.146, -0.1, 0, 0);
+    add('head', 'gem', octaG(), 0, 0.186, 0.154, 0, 0, 0, 0.028, 0.04, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'metal', plateGeo(HORN, 0.032, 0.008), sx * 0.1, 0.2, -0.02, 0.15, sx * -0.5, sx * -0.35, 1.35, 1.35, 1.35);
+      add('head', 'trim', coneG(0.024, 0.17, 6), sx * 0.145, 0.13, 0.0, 0.05, 0, sx * -0.95);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.16, 0.22, -0.04, 0.1, sx * 0.9, sx * -0.35, 0.8, 0.8, 0.8);
+      add('head', 'metal', plateGeo([[-0.035, 0.085], [0.04, 0.08], [0.045, 0.0], [0.015, -0.07], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+  } else {
+    // Ashen Veil: black horned hood with an orange sigil and flame crest.
+    const hood = new THREE.SphereGeometry(1, 18, 11, Math.PI * 0.8, Math.PI * 1.4, 0, Math.PI * 0.66);
+    add('head', 'cloth', hood, 0, 0.1, -0.008, 0.05, 0, 0, 0.168, 0.195, 0.178);
+    browBand(0.178, 0.147, 0.018);
+    add('head', 'gem', octaG(), 0, 0.184, 0.152, 0, 0, 0, 0.03, 0.042, 0.018);
+    for (const sx of [-1, 1]) {
+      add('head', 'cloth', plateGeo(HORN, 0.03, 0.008), sx * 0.1, 0.2, -0.02, 0.15, sx * -0.5, sx * -0.35, 1.25, 1.25, 1.25);
+      add('head', 'trim', coneG(0.022, 0.15, 6), sx * 0.14, 0.12, 0.0, 0.05, 0, sx * -0.95);
+      add('head', 'glow', flatGeo(FLAME), sx * 0.15, 0.2, -0.04, 0.1, sx * 0.9, sx * -0.35, 0.72, 0.72, 0.72);
+      add('head', 'metal', plateGeo([[-0.035, 0.085], [0.04, 0.08], [0.045, 0.0], [0.015, -0.07], [-0.025, -0.04]], 0.018, 0.004), sx * 0.135, 0.075, 0.02, 0, sx * 1.4, 0);
+    }
+    add('head', 'glow', flatGeo(FLAME), 0, 0.27, -0.05, 0.1, 0, 0, 0.66, 0.66, 0.66);
+    // Flame-orange cape hanging from the shoulders behind the torso.
+    add('torso', 'glow', flatGeo([[-0.2, 0.02], [0.2, 0.02], [0.26, -0.4], [0.18, -0.5], [0.1, -0.36], [0.0, -0.52], [-0.1, -0.36], [-0.18, -0.5], [-0.26, -0.4]]), 0, 0.63, -0.2, 0.1, 0, 0, 1, 1, 1);
+    add('torso', 'glow', flatGeo(FLAME), -0.2, 0.6, -0.22, 0.15, Math.PI, 0.2, 1.25, 1.1, 1);
+    add('torso', 'glow', flatGeo(FLAME), 0.2, 0.6, -0.22, 0.15, Math.PI, -0.2, 1.25, 1.1, 1);
+    add('torso', 'glow', flatGeo(FLAME), 0.0, 0.64, -0.24, 0.15, Math.PI, 0, 1.4, 1.25, 1);
+  }
+
+  return B;
+}
+
 // ---------------------------------------------------------------- merged geometries + caches
 const geoCache = new Map<string, Record<ArmorPiece, Partial<Record<ArmorMatKey, THREE.BufferGeometry>>>>();
 
@@ -747,7 +1775,7 @@ export type ArmorGeoMap = Record<ArmorPiece, Partial<Record<ArmorMatKey, THREE.B
 export function armorGeometries(def: ArmorDef): ArmorGeoMap {
   const hit = geoCache.get(def.id);
   if (hit) return hit;
-  const raw = buildArmor(def);
+  const raw = (ARMOR_B2_STYLES as readonly string[]).includes(def.style) ? buildArmorB2(def) : buildArmor(def);
   const out = {} as ArmorGeoMap;
   for (const part of ARMOR_PIECES) {
     const dst: Partial<Record<ArmorMatKey, THREE.BufferGeometry>> = {};

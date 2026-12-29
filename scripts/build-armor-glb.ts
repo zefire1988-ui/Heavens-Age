@@ -1,4 +1,4 @@
-// Builds public/models/armor/<id>.glb: one valid glTF 2.0 binary per armor batch 1 set (six sets, levels 1-100).
+// Builds public/models/armor/<id>.glb: one valid glTF 2.0 binary per armor set (batch 1: six sets lv 1-100, batch 2: fifteen sets lv 130-200).
 // Run with: npm run armor:build  (tsx scripts/build-armor-glb.ts)
 // Geometry comes from src/entities/armorBuilder.ts (the same builder used for the in-game fallback).
 // Layout: a root node per set with one child node per armor part at the hero rig's rest offset (body, torso, head,
@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { ARMOR_SETS, armorGlbPath, type ArmorDef } from '../shared/armorSets';
+import { ALL_ARMOR_SETS as ARMOR_SETS, armorGlbPath, type ArmorDef } from '../shared/armorSets';
 import {
   ARMOR_MAT_KEYS, ARMOR_MAT_NAMES, ARMOR_PIECES, ARMOR_PIECE_OFFSET, ARMOR_SOLE_Y,
   armorGeometries, armorTriangleCount, armorBounds, type ArmorMatKey
@@ -144,4 +144,4 @@ for (const def of ARMOR_SETS) {
 }
 const sizes = ARMOR_SETS.map((d) => readFileSync(resolve(PUBLIC, '.' + armorGlbPath(d.id))).length);
 const trisAll = ARMOR_SETS.map((d) => armorTriangleCount(d));
-console.log(`armor batch 1: ${built} GLBs in public/models/armor/ · tris ${Math.min(...trisAll)}..${Math.max(...trisAll)} · avg ${Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024)} KB · budget ${TRI_MIN}-${TRI_MAX} tris, <512 KB`);
+console.log(`armor sets: ${built} GLBs in public/models/armor/ · tris ${Math.min(...trisAll)}..${Math.max(...trisAll)} · avg ${Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024)} KB · budget ${TRI_MIN}-${TRI_MAX} tris, <512 KB`);
