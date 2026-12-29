@@ -49,6 +49,13 @@ The kit in `src/world/citadelKit.ts` supplies the reusable pieces, each built fr
 - **Houses** `timberHouse`, `kasbahHouse`: jettied storeys on corbel beams, timber frame, lit windows, gable roof with overhang, chimney stack, hoist beam or roof beams.
 - **Town pieces** `marketStall`, `townWell`, `waystone`, `windTower`, `minaret`, `pishtaq` (open or blind), `crystalCluster`, `gableRoof`, `steppedGable`, `merlonRun`, `ringMerlons`, `squareMerlons`, `dome`.
 
+## Town look: no town trees, 4K maps
+
+- **No trees inside any citadel.** All nine citadels share the town code, so the festival tree and every other town tree or planter are gone. The winter and new-year centrepiece is a stepped stone plinth with a glowing ice-crystal cluster and a gold star lantern. Wilderness trees stay outside the walls, and the tree scatter keeps a clear radius around each citadel (the full capital plateau radius for capitals, 90 m for small towns); rocks and grass still use the old 90 m rule.
+- **4K town maps.** `src/core/townTex4k.ts` loads seven original procedural PBR sets (stone, paving, roof, wood, plaster, metal, cloth) on demand when the player comes near a capital. High and ultra use 4096 px maps; low and medium (phones) use 1024 px maps (cloth light set 512 px). The maps are shared per kind (21 textures, no per-material clones) and the old 512 world maps never overwrite them. Textures use WebP and a mobile-safe byte budget (about 7.0 MB for the full 4K set on disk, 0.86 MB for the 1K set).
+- **Metre-true UVs.** At merge time `mergeCitadel` box-projects the UVs of every town-textured piece in citadel space at a fixed tile size per kind, so long curtain walls, avenues and roofs get a uniform texel density and never stretch a 0..1 box face. Plaster walls, dressed stone, slate, timber, paving, iron, gold trim and the woven banner cloth carry the new maps; the nine central monuments use them too.
+- **Town light.** Inside the capital court the sun and ambient light rise slightly, fog pulls back and the environment reflection lifts (smooth 0..1 blend), and the sky shader dithers to remove banding.
+
 ## Performance
 
 `mergeCitadel(root, spin)` bakes every static textured piece into a handful of per-material buckets (`mergeGeometries`,

@@ -32,7 +32,7 @@ import { HeroRig, heroHeadTopHeight } from '../src/entities/rig';
 import { buildCitadel } from '../src/world/citadel';
 import { seatNpcsOnFloor, NPC_MODEL_FEET_Y } from '../src/world/floorField';
 import { buildCitadelField } from '../src/world/citadelField';
-import { buildSafeZoneRing, makeTownConifer } from '../src/world/world';
+import { buildSafeZoneRing } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { CONTINENTS, TOWN_PLACES, townWorld } from '../shared/constants';
 import { TOWN_FLATS, worldHeight } from '../shared/world-data';
@@ -174,9 +174,6 @@ test('seated citadel NPCs stand on the drawn floor with the marker above their h
   root.position.set(t.x, t.y, t.z);
   const ctx: any = {
     helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null,
-    conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
-      const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
-    }
   };
   buildCitadel(root, t, CONTINENTS[0], ctx);
   const field = buildCitadelField({ x: t.x, z: t.z, y: t.y });

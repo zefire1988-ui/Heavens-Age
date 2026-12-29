@@ -1,7 +1,8 @@
 // Open world: streaming terrain, sky, water, weather, instanced scenery, landmarks, towns, NPCs and dungeon portals.
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
-import { TOWN_FLATS, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
+import { TOWN_FLATS, CAPITAL_PLATEAU, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
+import { CITADEL_SPEC } from '../../shared/citadelSpec';
 import { anyBlockerContains, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
@@ -20,7 +21,8 @@ import { addNpcFigure, NpcRig } from '../entities/npcRig';
 import { buildFloorField, pickFloorField, seatNpcsOnFloor, type FloorField, type FloorSample } from './floorField';
 import { buildCitadelField } from './citadelField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
-import { safeZoneRadius } from '../core/spawnRules';
+import { safeZoneRadius, inTownTreeClear } from '../core/spawnRules';
+import { ensureTownTexLoad, townTexTierFor } from '../core/townTex4k';
 import { applyGateOpenings, fieldHalfForTown } from './townGates';
 import { buildTownWilds } from './wildsBuild';
 
@@ -96,6 +98,9 @@ const SKY_VERT = `varying vec3 vDir; void main(){ vDir = normalize(position); ve
 const SUN_DIST = 80;
 const HEMI_SCALE = 0.48;
 const ENV_DAY = 0.7;
+// Town look: inside a citadel the sun and sky fill rise a little, haze drops and reflections grow, so the 4K
+// stone, slate and paving read clean and cinematic. One smooth 0..1 factor, only uniform values change per frame.
+const TOWN_SUN_BOOST = 0.06, TOWN_AMB_BOOST = 0.08, TOWN_FOG_CUT = 0.28, TOWN_ENV_BOOST = 0.12;
 
 const SKY_FRAG = `uniform vec3 uTop; uniform vec3 uHorizon; uniform vec3 uSunColor; uniform vec3 uSunDir; uniform vec3 uMoonDir; uniform float uNight; uniform float uTime; varying vec3 vDir;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -148,6 +153,8 @@ void main(){
   vec3 cloudCol = mix(cloudDark, cloudLit, smoothstep(0.32, 0.82, w2));
   col = mix(col, cloudCol, cover * (0.74 - 0.3 * uNight));
   if (d.y < 0.0) col = mix(hor, hor * 0.5, clamp(-d.y * 3.0, 0.0, 1.0));
+  // Fine dither removes 8-bit banding in the sky gradient and horizon glow.
+  col += (hash(gl_FragCoord.xy) - 0.5) / 255.0;
   gl_FragColor = vec4(col, 1.0);
 }`;
 
@@ -419,32 +426,6 @@ function makeSnowCapGeo(): THREE.BufferGeometry {
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
 }
-let _tcCone: THREE.BufferGeometry | null = null, _tcSnow: THREE.BufferGeometry | null = null, _tcTrunk: THREE.BufferGeometry | null = null;
-/**
- * One real world conifer for town and festival decorations: bark trunk, the same four-tier needle crown as the
- * forest (needle texture + terrain normal map, per-vertex shade) and, on cold continents, the snow cap. Base at
- * y = 0; the crown top sits at about 1.11 x height.
- */
-export function makeTownConifer(height: number, snowy: boolean, tint = 0x2c5a3c, turn = 0): THREE.Group {
-  const g = new THREE.Group();
-  if (!_tcCone) {
-    _tcCone = makeConiferGeo(); _tcSnow = makeSnowCapGeo();
-    _tcTrunk = new THREE.CylinderGeometry(0.55, 1, 1, 7, 1); _tcTrunk.translate(0, 0.5, 0);
-  }
-  const tex = getTextures();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8a6e52, roughness: 0.92, metalness: 0.02 });
-  useSurface(trunkMat, 'bark', 1.6, 0.9);
-  const crownMat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.88, metalness: 0.02, vertexColors: true, map: makeNeedleTexture(), normalMap: tex.terrainNormal, normalScale: new THREE.Vector2(0.3, 0.3) });
-  const trunkH = height * 0.26, crownH = height * 0.9, crownW = height * 0.3;
-  const trunk = new THREE.Mesh(_tcTrunk!, trunkMat); trunk.scale.set(0.8, trunkH, 0.8); trunk.castShadow = true; trunk.receiveShadow = true; g.add(trunk);
-  const crown = new THREE.Mesh(_tcCone, crownMat); crown.position.y = trunkH * 0.72; crown.scale.set(crownW, crownH, crownW); crown.rotation.y = turn; crown.castShadow = true; crown.receiveShadow = true; g.add(crown);
-  if (snowy && _tcSnow) {
-    const snowMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, metalness: 0.0, vertexColors: true });
-    const cap = new THREE.Mesh(_tcSnow, snowMat); cap.position.copy(crown.position); cap.scale.copy(crown.scale); cap.rotation.y = turn; g.add(cap);
-  }
-  g.userData.conifer = { needleTexture: !!crownMat.map, snowCap: !!(snowy && _tcSnow) };
-  return g;
-}
 function makeRoundGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const paint = (g: THREE.BufferGeometry, fn: (x: number, y: number, z: number) => number): void => {
@@ -603,6 +584,8 @@ export class World {
     } catch { /* env reflections are optional */ }
   }
   private time = 0;
+  /** 0..1 smooth factor: 1 while the hero stands inside a capital citadel (town light and 4K look). */
+  private townLook = 0;
 
   terrainMat!: THREE.MeshStandardMaterial;
   private chunks = new Map<string, ChunkEntry>();
@@ -1527,7 +1510,7 @@ export class World {
         g.position.set(t.x, t.y, t.z);
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
-        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high', conifer: (parent, x, y, z, height, snowy, tint) => { const tr = makeTownConifer(height, snowy, tint, (x + z) * 0.37 + c.id); tr.position.set(x, y, z); parent.add(tr); } });
+        buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high' });
         g.add(buildSafeZoneRing(t));
         g.add(buildTownWilds(t));
       } else this.buildTown(t, c);
@@ -1923,7 +1906,7 @@ export class World {
         for (let i = 0; i < treeCount; i++) {
           const h1 = hash2(cx * 7 + i, cz * 13 + i * 3, seed + 21), h2 = hash2(cx * 11 + i * 5, cz * 5 + i, seed + 22), h3 = hash2(cx + i * 17, cz + i * 23, seed + 23);
           const tx = ox + h1 * CELL, tz = oz + h2 * CELL;
-          if (nearTown(tx, tz)) continue;
+          if (inTownTreeClear(tx, tz)) continue; // no tree inside a citadel or on the ground around its walls
           const th = worldHeight(tx, tz);
           if (th < 2.5 || th > c.baseHeight + c.hillAmp * 0.9 + c.ridgeAmp * 0.5) continue;
           if (slopeAt(tx, tz) > 0.6) continue;
@@ -2041,15 +2024,15 @@ export class World {
     // Low sun: warm gold light and haze at dawn and dusk; moon-blue at night.
     const lowSun = clamp(1 - Math.abs(elev) * 3.2, 0, 1);
     const morning = clamp((this.dayClock - 0.22) / 0.08, 0, 1) * clamp((0.5 - this.dayClock) / 0.1, 0, 1);
-    this.sun.intensity = lerp(this.baseSunI, this.baseSunI * 0.16, night);
+    this.sun.intensity = lerp(this.baseSunI, this.baseSunI * 0.16, night) * (1 + TOWN_SUN_BOOST * this.townLook);
     this.sun.color.copy(this.daySun).lerp(_cDuskSun, lowSun * (1 - night) * 0.8).lerp(_cMoon, night);
     this.hemi.color.copy(this.dayHorizon).lerp(_cDuskSun, lowSun * (1 - night) * 0.35).lerp(_cMoon, night * 0.5);
-    this.hemi.intensity = lerp(this.baseAmbI * HEMI_SCALE, this.baseAmbI * HEMI_SCALE * 0.38, night);
+    this.hemi.intensity = lerp(this.baseAmbI * HEMI_SCALE, this.baseAmbI * HEMI_SCALE * 0.38, night) * (1 + TOWN_AMB_BOOST * this.townLook);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.dayFog).lerp(_cDuskFog, lowSun * (1 - night) * 0.4).lerp(_cNightFog, night);
-      this.scene.fog.density = this.baseFogDensity * (1 + night * 0.5 + morning * 0.38);
+      this.scene.fog.density = this.baseFogDensity * (1 - TOWN_FOG_CUT * this.townLook) * (1 + night * 0.5 + morning * 0.38);
     }
-    this.scene.environmentIntensity = lerp(ENV_DAY, 0.3, night);
+    this.scene.environmentIntensity = lerp(ENV_DAY, 0.3, night) * (1 + TOWN_ENV_BOOST * this.townLook);
     if (this.waterMat) {
       (this.waterMat.uniforms.uFogColor.value as THREE.Color).copy(this.scene.fog instanceof THREE.FogExp2 ? (this.scene.fog.color as THREE.Color) : this.dayFog);
       (this.waterMat.uniforms.uFogDensity.value as number) = this.baseFogDensity * (1 + night * 0.35);
@@ -2116,9 +2099,35 @@ export class World {
     }
   }
 
+  /** True when (x, z) is inside a capital's curtain walls. */
+  private inCitadelSquare(x: number, z: number): boolean {
+    for (let i = 0; i < TOWN_FLATS.length; i++) {
+      const t = TOWN_FLATS[i]; if (!t.capital) continue;
+      if (Math.abs(x - t.x) <= CITADEL_SPEC.half && Math.abs(z - t.z) <= CITADEL_SPEC.half) return true;
+    }
+    return false;
+  }
+
+  /** True when (x, z) is within `radius` of a capital centre (streams the 4K town maps in before the gate). */
+  private nearCapital(x: number, z: number, radius: number): boolean {
+    for (let i = 0; i < TOWN_FLATS.length; i++) {
+      const t = TOWN_FLATS[i]; if (!t.capital) continue;
+      const dx = x - t.x, dz = z - t.z;
+      if (dx * dx + dz * dz < radius * radius) return true;
+    }
+    return false;
+  }
+
+  private updateTownLook(dt: number, px: number, pz: number): void {
+    const target = this.inCitadelSquare(px, pz) ? 1 : 0;
+    this.townLook += (target - this.townLook) * Math.min(1, dt * 3.5);
+    if (this.nearCapital(px, pz, CAPITAL_PLATEAU.r1)) ensureTownTexLoad(townTexTierFor(this.quality));
+  }
+
   update(dt: number, time: number, px: number, py: number, pz: number, playerContin: number): void {
     this.time = time;
     if (playerContin !== this.continentId) this.setContinent(playerContin);
+    this.updateTownLook(dt, px, pz);
     this.updateDayNight(dt, px, py, pz);
     this.sky.position.set(px, py, pz);
     this.skyMat.uniforms.uTime.value = time;

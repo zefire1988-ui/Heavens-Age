@@ -49,7 +49,7 @@ function buildOne(cid: number): Built {
   const t = { id: place.id, name: place.name, continent: cid, capital: true, x: pos.x, y: place.y, z: pos.z, desc: '' } as any;
   const root = new THREE.Group();
   root.position.set(t.x, t.y, t.z);
-  const ctx: any = { helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null, conifer: () => {} };
+  const ctx: any = { helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null };
   buildCitadel(root, t, CONTINENTS[cid], ctx);
   root.updateMatrixWorld(true);
   const origin = new THREE.Vector3(t.x, t.y, t.z);

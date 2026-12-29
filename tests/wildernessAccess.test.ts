@@ -25,7 +25,7 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { buildCitadel } from '../src/world/citadel';
-import { World, makeTownConifer } from '../src/world/world';
+import { World } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { buildTownWilds } from '../src/world/wildsBuild';
 import { buildFloorField, stepOnFloor, applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, type FloorField, type FloorMoveResult, type FallState, type FloorSample } from '../src/world/floorField';
@@ -51,9 +51,6 @@ function buildOne(place: typeof TOWN_PLACES[number], content: any): BuiltTown {
   if (t.capital) {
     buildCitadel(root, t, c, {
       helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null,
-      conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
-        const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
-      }
     } as any);
     root.add(buildTownWilds(t)); // mirrors the capital branch of World.buildTowns
   } else {

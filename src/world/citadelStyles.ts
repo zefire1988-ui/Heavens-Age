@@ -3,6 +3,7 @@
 // each light is a small iron lantern or brazier instead of a big flat glow disc.
 import * as THREE from 'three';
 import { markPlain } from '../core/worldTex';
+import { useTownTex } from '../core/townTex4k';
 import { addLantern, addBrazier, addGableRoof, addWindow, surfaceMat, type MonHelpers, type SpinItem, type BuildMats } from './buildings';
 export type { MonHelpers, SpinItem };
 
@@ -28,6 +29,9 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
       const pillarM = surfaceMat(H, 'mon_pillar', 0x8a5a32, 0.82, 0.05, 'wood', 1.4, 0.85);
       const doorM = surfaceMat(H, 'mon_door', 0x3a2a1c, 0.8, 0.05, 'wood', 1.6, 0.85);
       const ironM = P(H.mat('mon_iron', 0x1c1e24, 0.55, 0.72));
+      useTownTex(stone, 'stone', { normalScale: 1.1 }); useTownTex(wallM, 'plaster', { normalScale: 0.8 });
+      useTownTex(timber, 'wood', { normalScale: 0.95 }); useTownTex(pillarM, 'wood', { normalScale: 0.9 }); useTownTex(doorM, 'wood', { normalScale: 0.8 });
+      useTownTex(roofM, 'roof', { normalScale: 1.0 }); useTownTex(ironM, 'metal', { normalScale: 0.6 });
       const glassM = P(H.mat('mon_glass', 0x2c2118, 0.35, 0.1, 0xffb050, 0.6));
       const st: BuildMats = { wall: wallM, stone, roof: roofM, timber, door: doorM, glass: glassM, iron: ironM, gold };
       const W = 22, D = 15, wallH = 9.6, floorY = 2.0, eaveY = floorY + wallH, rise = 7.2;
@@ -113,6 +117,7 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
     case 2: {
       // Mirefen: crooked stilted swamp palisade with rotting totem and glowing fen lamps.
       const bogWood = surfaceMat(H, 'mon_bogwood', 0x3a3a2c, 0.95, 0.02, 'wood', 3.0, 0.85);
+      useTownTex(bogWood, 'wood', { normalScale: 0.9 });
       const moss = surfaceMat(H, 'mon_moss', 0x4f6a36, 0.93, 0.02, 'bark', 3.0, 0.85);
       const lamp = P(H.mat('mon_lamp', 0x9cff6a, 0.4, 0.1, 0x7aff4a, 2.4));
       for (let i = 0; i < 9; i++) H.cyl(g, bogWood, 0.7, 0.95, 9, -14 + i * 3.5, 4.5, 8 + (i % 2 ? 1.5 : 0), 6);
@@ -138,6 +143,7 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
       // Solmara: sun-baked sandstone ziggurat crowned by a gold sun disc and flanked by obelisks.
       const sand = surfaceMat(H, 'mon_sand', 0xd2a35a, 0.9, 0.04, 'wall', 5.0, 0.9);
       const sandDark = surfaceMat(H, 'mon_sand2', 0xa8783e, 0.9, 0.04, 'cliff', 4.0, 0.9);
+      useTownTex(sand, 'plaster', { normalScale: 0.8 }); useTownTex(sandDark, 'stone', { normalScale: 1.1 });
       for (let i = 0; i < 5; i++) H.box(g, i % 2 ? sandDark : sand, 30 - i * 5, 3.2, 24 - i * 4, 0, 1.6 + i * 3.2, 0);
       H.box(g, sand, 11, 6, 9, 0, 19, 0);
       H.box(g, gold, 12.5, 0.8, 10.5, 0, 22.3, 0);
@@ -150,7 +156,8 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
         const tip = new THREE.Mesh(new THREE.ConeGeometry(1.85, 3.4, 4), gold); tip.position.set(sx * 14.5, 17.7, 8); tip.rotation.y = Math.PI / 4; tip.castShadow = true; g.add(tip);
         H.box(g, glowWarm, 0.5, 9, 0.5, sx * 14.5, 9.5, 9.4, 0, 0, 0, false);
       }
-      H.box(g, surfaceMat(H, 'mon_door', 0x3a2a1a, 0.9, 0.05, 'wood', 1.5, 0.85), 4.5, 6, 0.4, 0, 3.4, 12.1, 0, 0, 0, false);
+      const door3 = surfaceMat(H, 'mon_door', 0x3a2a1a, 0.9, 0.05, 'wood', 1.5, 0.85); useTownTex(door3, 'wood', { normalScale: 0.8 });
+      H.box(g, door3, 4.5, 6, 0.4, 0, 3.4, 12.1, 0, 0, 0, false);
       H.glowSprite(g, 0xffd27a, 7, 0, 26, 0, 0.4);
       H.glowSprite(g, 0xffe8a0, 5, 0, 29, 2, 0.35);
       break;
@@ -178,7 +185,8 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
       // Emberreach: basalt forge monolith with chimneys, molten channels and a monumental anvil.
       const basalt = surfaceMat(H, 'mon_basalt', 0x2e2a2c, 0.9, 0.08, 'cliff', 4.0, 0.9);
       const basalt2 = surfaceMat(H, 'mon_basalt2', 0x4a3a36, 0.9, 0.08, 'cliff', 4.0, 0.9);
-      const ironM = P(H.mat('mon_iron', 0x22262e, 0.35, 0.95));
+      useTownTex(basalt, 'stone', { normalScale: 1.1 }); useTownTex(basalt2, 'stone', { normalScale: 1.1 });
+      const ironM = P(H.mat('mon_iron', 0x22262e, 0.35, 0.95)); useTownTex(ironM, 'metal', { normalScale: 0.6 });
       H.box(g, basalt, 26, 12, 18, 0, 6, 0);
       H.box(g, basalt2, 16, 14, 12, 0, 19, -1);
       H.box(g, basalt, 8, 12, 8, -9, 27, -2);
@@ -201,7 +209,8 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
     case 6: {
       // Stormreach: round harbor keep with a tall lighthouse, iron chains and storm lanterns.
       const rock = surfaceMat(H, 'mon_keep', 0x48545f, 0.9, 0.08, 'cliff', 5.0, 0.9);
-      const iron = P(H.mat('mon_iron2', 0x2a3038, 0.5, 0.85));
+      useTownTex(rock, 'stone', { normalScale: 1.1 });
+      const iron = P(H.mat('mon_iron2', 0x2a3038, 0.5, 0.85)); useTownTex(iron, 'metal', { normalScale: 0.6 });
       const lamp = P(H.mat('mon_stormlamp', 0xbfe8ff, 0.3, 0.1, 0x8fd8ff, 2.6));
       H.cyl(g, rock, 12, 14, 10, 0, 5, 0, 16);
       H.cyl(g, rock, 7.5, 9.5, 22, 0, 21, 0, 14);
@@ -219,7 +228,8 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
           H.box(g, iron, 1.2, 0.7, 0.7, x, y, 0.5 + t * 8, 0, 0, sx * 0.5, false);
         }
       }
-      H.box(g, surfaceMat(H, 'mon_door2', 0x1a2028, 0.8, 0.1, 'wood', 1.5, 0.85), 5, 7, 0.6, 0, 3.6, 12.6, 0, 0, 0, false);
+      const door6 = surfaceMat(H, 'mon_door2', 0x1a2028, 0.8, 0.1, 'wood', 1.5, 0.85); useTownTex(door6, 'wood', { normalScale: 0.8 });
+      H.box(g, door6, 5, 7, 0.6, 0, 3.6, 12.6, 0, 0, 0, false);
       H.glowSprite(g, 0x8fd8ff, 8, 0, 24, 0, 0.35);
       break;
     }
@@ -227,6 +237,7 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
       // Sah'Rim: white domed palace with slender minarets, gold crescents and a reflecting pool.
       const white = surfaceMat(H, 'mon_white', 0xe8dcc4, 0.85, 0.05, 'wall', 5.0, 0.9);
       const white2 = surfaceMat(H, 'mon_white2', 0xcdb894, 0.85, 0.05, 'wall', 4.0, 0.9);
+      useTownTex(white, 'plaster', { normalScale: 0.75 }); useTownTex(white2, 'plaster', { normalScale: 0.8 });
       const domeM = P(H.mat('mon_dome', 0x2e8a9a, 0.35, 0.3, 0x0e4a5a, 0.25));
       H.box(g, white2, 24, 8, 18, 0, 4, 0);
       H.box(g, white, 15, 6, 13, 0, 11, 0);
@@ -244,7 +255,7 @@ export function buildMonument(g: THREE.Object3D, continent: number, H: MonHelper
         }
       }
       const glass7 = P(H.mat('mon_glass7', 0x2c2118, 0.35, 0.1, 0xffb050, 0.6));
-      const frame7 = surfaceMat(H, 'mon_window_wood', 0x4a3424, 0.86, 0.04, 'wood', 1.4, 0.85);
+      const frame7 = surfaceMat(H, 'mon_window_wood', 0x4a3424, 0.86, 0.04, 'wood', 1.4, 0.85); useTownTex(frame7, 'wood', { normalScale: 0.9 });
       for (let i = -2; i <= 2; i++) {
         H.box(g, frame7, 2.04, 4.84, 0.24, i * 4.2, 8.6, 9.2, 0, 0, 0, false);
         H.box(g, glass7, 1.8, 4.6, 0.16, i * 4.2, 8.6, 9.26, 0, 0, 0, false);
