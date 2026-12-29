@@ -1,5 +1,8 @@
 name: Sync sword collection
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [sword-collection]
 permissions:
   contents: write
 jobs:
