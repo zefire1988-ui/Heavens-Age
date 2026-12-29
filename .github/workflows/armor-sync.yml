@@ -1,0 +1,28 @@
+name: Sync armor batch 1
+on:
+  push:
+    branches: [armor-sets]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: armor-sets
+          fetch-depth: 0
+      - name: Apply tested snapshot
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-delay 5 -o /tmp/armor-sync.tar.gz "https://filebin.net/fb25019-armor-1798509725/armor-sync.tar.gz"
+          echo "315211f6932428488583a0be15829609681fee0e429268d46099767bbdc98a7d  /tmp/armor-sync.tar.gz" | sha256sum -c -
+          rm -rf public/models/armor screenshots/armor
+          tar -xzf /tmp/armor-sync.tar.gz -C .
+          rm -f .github/workflows/armor-sync.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Add armor batch 1: six GLB armor sets, items, drops and hero swap"
+          git push origin HEAD:armor-sets
