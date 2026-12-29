@@ -2,7 +2,7 @@
 // 1. citadelSurfaceTop matches the real drawn stone/paving top (independent downward raycast on the merged meshes):
 //    terrace tops, the 1 mm raised paving (court, avenues, plazas, training yard, bailey) and the main stone slab.
 // 2. Ground flush audit: every tagged citadel prop (benches, planters, banner poles, stalls, well, waystone,
-//    statues, standing lanterns, braziers, training fence and dummies, wood props, festival lantern posts and
+//    statues, standing lanterns, braziers, training fence (and dummies outside the first citadel), wood props, festival lantern posts and
 //    centrepiece) has its real mesh base on the surface under its footprint, in all nine citadels and for every
 //    festival event - none sits below the surface.
 // 3. Hero and NPC feet stand flush on the same drawn surfaces (within the 1 mm paving lift, never below the stone).
@@ -131,8 +131,9 @@ test('every citadel prop base sits flush on the stone or paving surface, in all 
     const props = root.userData.groundProps as GroundPropAudit[];
     assert.ok(Array.isArray(props) && props.length >= 60, `citadel ${id}: expected a full prop audit, got ${props?.length}`);
     const kinds = new Set(props.map((p) => p.name));
+    // 'training-dummy' is not in the list: the first citadel (Vardfjell) no longer has the round-topped target posts.
     for (const k of ['bench', 'planter', 'banner-pole', 'market-stall', 'well', 'waystone', 'avenue-statue',
-      'avenue-lantern', 'brazier', 'training-fence', 'training-dummy', 'wood-props', 'festival-post', 'festival-centrepiece']) {
+      'avenue-lantern', 'brazier', 'training-fence', 'wood-props', 'festival-post', 'festival-centrepiece']) {
       assert.ok(kinds.has(k), `citadel ${id}: prop kind '${k}' missing from the flush audit`);
     }
     let flush = 0;

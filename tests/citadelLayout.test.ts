@@ -277,6 +277,14 @@ test('terraces are spread out, climbable by stairs and the wing halls block entr
   assert.ok(Math.abs(into.y - TERRACES.guild.top) < 0.01);
 });
 
+test('Vardfjell training yard keeps the wooden peg fence but has no round-topped target posts', () => {
+  const { root } = buildCapital();
+  const kinds: string[] = [];
+  root.traverse((o: any) => { if (o.userData && typeof o.userData.groundProp === 'string') kinds.push(o.userData.groundProp); });
+  assert.ok(kinds.includes('training-fence'), 'the wooden peg fence stays');
+  assert.ok(!kinds.includes('training-dummy'), 'no round-topped target posts remain in the first citadel');
+});
+
 test('open ground and props: plazas, gardens, training yard, outer bailey and service quarter exist off the walking lines', () => {
   // Land use rectangles from the single shared spec.
   assert.ok(CITADEL_SPEC.trainingYard.x1 - CITADEL_SPEC.trainingYard.x0 >= 50 && CITADEL_SPEC.trainingYard.z1 - CITADEL_SPEC.trainingYard.z0 >= 40);
