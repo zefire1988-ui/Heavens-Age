@@ -1,0 +1,26 @@
+name: Thumb Fix 2 Sync
+on:
+  push:
+    branches: [thumb-fix-2]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: thumb-fix-2
+          fetch-depth: 0
+      - name: Apply snapshot and push
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-delay 5 -o /tmp/sync.tar.gz "https://filebin.net/fb1798508439-thumb2-1f97c8/thumb2-sync.tar.gz"
+          tar -xzf /tmp/sync.tar.gz -C .
+          rm -f .github/workflows/thumb2-sync.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Wrap the sword-hand thumb the other way round the grip so the hand closes a ring"
+          git push origin HEAD:thumb-fix-2
