@@ -9,6 +9,7 @@ import { xpRewardForLevel } from '../shared/formulas';
 import type { AbilityDef, BossDef, DungeonDef, ItemBase, LandmarkDef, MonsterDef, QuestDef, SetBonus, SetDef, ShopStock, Slot, StatBlock, TownDef, WorldBossDef } from '../shared/types';
 import { GEAR_SLOTS } from '../shared/types';
 import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
+import { SWORD_COLLECTION, swordAttack, monsterSwordChance, bossSwordChance, swordDropsForMonsterLevel, swordDropsForBossLevel, rarityForSwordLevel, type SwordRarity } from '../shared/swordCollection';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../src/data/generated');
 const rng = mulberry32(0xa37e2fa1);
@@ -122,6 +123,18 @@ for (const line of JOB_LINES) {
 
 // Starter gear for a new hero (before the first job choice).
 addItem({ id: 'adv_sword', name: 'Wayfarer\'s Blade', kind: 'weapon', slot: 'weapon', rarity: 'common', level: 1, weaponType: 'greatsword', stats: { attack: 10 }, price: 0, stack: false, icon: '⚔', desc: 'A plain but sturdy sword for a new wayfarer.' });
+
+// Sword collection: 34 sheet swords as real greatsword equipment items (GLBs under public/models/swords/).
+// Exactly 3 are legendary. Attack scales with item level; drops are added to the monster and boss tables below.
+const SWORD_PRICE_MULT: Record<SwordRarity, number> = { common: 1, uncommon: 1.5, rare: 2.4, legendary: 5 };
+for (const s of SWORD_COLLECTION) {
+  addItem({
+    id: s.id, name: s.name, kind: 'weapon', slot: 'weapon', rarity: s.rarity, level: s.level, weaponType: 'greatsword',
+    stats: { attack: swordAttack(s.level, s.rarity) },
+    price: Math.round((60 + s.level * 30) * SWORD_PRICE_MULT[s.rarity]), stack: false, icon: '⚔', glow: s.glowGem ?? s.gem,
+    desc: `${s.desc} Item level ${s.level} ${s.rarity} sword. Drops from monsters and bosses.`
+  });
+}
 addItem({ id: 'adv_armor', name: 'Wayfarer\'s Plate', kind: 'armor', slot: 'chest', rarity: 'common', level: 1, stats: { defense: 6 }, price: 0, stack: false, icon: '🛡', desc: 'A simple steel breastplate for a new wayfarer.' });
 
 // Regular gear (sold in shops, dropped by normal monsters).
@@ -465,6 +478,50 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
   });
 }
 
+// ============ SWORD DROPS (monsters and bosses, levels 1-100) ============
+// Every sword has a drop entry in the monster tables and in the boss loot tables. Item level and drop chance
+// suit the source level; bosses carry the higher rarities and all three legendary swords.
+{
+  const usedMonster = new Set<string>();
+  for (const m of monsters) {
+    if (m.level < 1 || m.level > 100) continue;
+    const pool = swordDropsForMonsterLevel(m.level).filter((s) => s.rarity !== 'legendary');
+    if (pool.length === 0) continue;
+    const pick = pool.find((s) => !usedMonster.has(s.id)) ?? pool[(m.level + m.continent) % pool.length];
+    usedMonster.add(pick.id);
+    if (!m.drops.some((d) => d.baseId === pick.id)) m.drops.push({ baseId: pick.id, chance: monsterSwordChance(m.level, pick.rarity) });
+  }
+  for (const s of SWORD_COLLECTION) {
+    if (s.rarity === 'legendary' || usedMonster.has(s.id)) continue;
+    const cand = monsters.filter((m) => m.level >= s.level && m.level <= 100).sort((a, b) => Math.abs(a.level - s.level) - Math.abs(b.level - s.level))[0];
+    if (cand && !cand.drops.some((d) => d.baseId === s.id)) { cand.drops.push({ baseId: s.id, chance: monsterSwordChance(cand.level, s.rarity) }); usedMonster.add(s.id); }
+  }
+
+  const usedBoss = new Set<string>();
+  for (const b of worldBosses) {
+    const eligible = swordDropsForBossLevel(b.level);
+    const normal = eligible.filter((s) => s.rarity !== 'legendary' && s.level <= b.level);
+    const picks: typeof SWORD_COLLECTION[number][] = normal.filter((s) => !usedBoss.has(s.id)).slice(0, 2);
+    if (picks.length === 0 && normal.length > 0) picks.push(normal[normal.length - 1]);
+    for (const s of picks) {
+      usedBoss.add(s.id);
+      if (!b.loot.some((l) => l.baseId === s.id)) b.loot.push({ baseId: s.id, chance: bossSwordChance(b.level, s.rarity), count: 1 });
+    }
+    for (const s of SWORD_COLLECTION) {
+      if (s.rarity !== 'legendary' || s.level > b.level) continue;
+      usedBoss.add(s.id);
+      if (!b.loot.some((l) => l.baseId === s.id)) b.loot.push({ baseId: s.id, chance: bossSwordChance(b.level, s.rarity), count: 1 });
+    }
+  }
+  for (const s of SWORD_COLLECTION) {
+    if (usedBoss.has(s.id)) continue;
+    const cand = worldBosses.filter((b) => b.level >= s.level).sort((a, b) => Math.abs(a.level - s.level) - Math.abs(b.level - s.level))[0];
+    if (cand && !cand.loot.some((l) => l.baseId === s.id)) { cand.loot.push({ baseId: s.id, chance: bossSwordChance(cand.level, s.rarity), count: 1 }); usedBoss.add(s.id); }
+  }
+  // Sanity: non-legendary rarity must follow the item level band.
+  for (const s of SWORD_COLLECTION) if (s.rarity !== 'legendary' && rarityForSwordLevel(s.level) !== s.rarity) throw new Error(`sword ${s.id} rarity ${s.rarity} does not fit level ${s.level}`);
+}
+
 // ============ DUNGEONS (110) ============
 const DUNGEON_COUNTS = [12, 12, 12, 12, 12, 12, 12, 12, 14];
 const THEME_BY_CONT: Record<number, string[]> = {
@@ -595,7 +652,7 @@ mkdirSync(OUT, { recursive: true });
 const itemsPath = resolve(OUT, 'items.json');
 let previousItemCount: number | null = null;
 try { previousItemCount = JSON.parse(readFileSync(itemsPath, 'utf8')).items.length; } catch { /* first run */ }
-if (previousItemCount !== null && previousItemCount !== items.length) {
+if (previousItemCount !== null && items.length < previousItemCount) {
   throw new Error(`Item count guard: items.json had ${previousItemCount} items, generator produced ${items.length}. Refusing to write (a build must not shrink items.json).`);
 }
 const writeJson = (name: string, data: unknown) => writeFileSync(resolve(OUT, name), JSON.stringify(data));

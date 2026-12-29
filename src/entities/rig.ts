@@ -17,6 +17,11 @@ import { classLookFor, type ClassLook, type WeaponKind } from './classLook';
 import {
   HERO_SWORD, buildFallbackSwordMeshes, getSwordFallbackMats, loadHeroSwordGLB, makeSwordMesh, type SwordMaterialSet
 } from './heroSword';
+import { SWORD_BY_ID } from '../../shared/swordCollection';
+import { SWORD_GRIP_Y, collectionSwordFallbackMats, type CollectionSwordMaterialSet } from './swordBuilder';
+import {
+  collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
+} from './swordCollection';
 import { poseBlendK, BLEND_OUT } from '../../shared/anim';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
@@ -1543,6 +1548,10 @@ export class HeroRig {
   weapon!: THREE.Group;
   /** PBR materials of the right-hand greatsword ('vow' weapon); null for the other class weapons. */
   swordMats: SwordMaterialSet | null = null;
+  /** Equipped collection sword id (sw_...), or null for the class / default hero greatsword. */
+  equippedSwordId: string | null = null;
+  collectionSwordMats: CollectionSwordMaterialSet | null = null;
+  private collectionSwordGroup: THREE.Group | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
   /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
@@ -2578,7 +2587,9 @@ export class HeroRig {
             for (const old of [...wgroup.children]) if ((old as THREE.Mesh).isMesh && old.name.startsWith('sword_')) wgroup.remove(old);
             const set = {} as SwordMaterialSet;
             for (const part of parts) {
-              wgroup.add(makeSwordMesh(part));
+              const mesh = makeSwordMesh(part);
+              if (this.equippedSwordId) mesh.visible = false;
+              wgroup.add(mesh);
               const key = part.name.replace('sword_', '') as keyof SwordMaterialSet;
               if (key === 'steel' || key === 'edge' || key === 'gold' || key === 'grip' || key === 'gem') set[key] = part.material as THREE.MeshStandardMaterial;
             }
@@ -2675,11 +2686,45 @@ export class HeroRig {
     this.stats = { detail: this.detail, triangles: Math.round(tris), meshDraws: meshes, sprites, materials: [...mats] };
   }
 
+  /**
+   * Swaps the right-hand weapon to a collection sword GLB (or back to the class/default greatsword). The model
+   * sits in the same right-hand socket with the hero greatsword's grip point and mount, so idle, walk, run,
+   * attack and cast carry it in the same approved grip. Only the equipped sword's GLB is requested; it is cached.
+   */
+  setEquippedSword(swordId: string | null): void {
+    if (this.equippedSwordId === swordId && (swordId === null || this.collectionSwordGroup)) return;
+    if (this.collectionSwordGroup) { this.collectionSwordGroup.removeFromParent(); this.collectionSwordGroup = null; }
+    for (const child of this.weapon.children) child.visible = true;
+    this.collectionSwordMats = null;
+    this.equippedSwordId = swordId;
+    if (!swordId) return;
+    const def = SWORD_BY_ID.get(swordId);
+    if (!def) { this.equippedSwordId = null; return; }
+    for (const child of this.weapon.children) child.visible = false;
+    const g = new THREE.Group(); g.name = 'collection_sword';
+    // Align the grip point and blade axis with the hero greatsword in the right-hand socket.
+    const mount = weaponMount(this.weaponKind); const heroMount = weaponMount('vow');
+    g.quaternion.copy(mount.q).invert().multiply(heroMount.q);
+    g.position.set(0, mount.gripY - SWORD_GRIP_Y, 0);
+    for (const part of collectionSwordFallbackParts(def)) g.add(makeCollectionSwordMesh(part));
+    this.collectionSwordMats = collectionSwordFallbackMats(def);
+    this.weapon.add(g); this.collectionSwordGroup = g;
+    if (typeof window !== 'undefined') {
+      void loadCollectionSwordGLB(def).then((parts) => {
+        if (!parts || this.collectionSwordGroup !== g || this.equippedSwordId !== def.id) return;
+        for (const old of [...g.children]) g.remove(old);
+        for (const part of parts) g.add(makeCollectionSwordMesh(part));
+        this.collectionSwordMats = materialsFromParts(def, parts);
+      });
+    }
+  }
+
   setWeaponGlow(plus: number, celestial: boolean): void {
     this.weaponPlus = plus;
     this.celestial = celestial;
     this.mats.blade.emissiveIntensity = Math.min(2.4, this.baseBladeEmissive + plus * 0.14);
     if (this.swordMats) this.swordMats.gem.emissiveIntensity = Math.min(2.4, 1.8 + plus * 0.14);
+    if (this.collectionSwordMats) this.collectionSwordMats.gem.emissiveIntensity = Math.min(2.4, 1.9 + plus * 0.14);
     this.aura.visible = celestial;
   }
 

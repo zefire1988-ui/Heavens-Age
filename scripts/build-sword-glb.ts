@@ -2,15 +2,18 @@
 // Run with: npm run sword:build  (tsx scripts/build-sword-glb.ts)
 // Geometry comes from src/entities/heroSword.ts (the same builder used for the in-game fallback).
 // Five primitives, one per PBR material, two 256px textures embedded (steel colour + roughness).
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { swordGeometries, swordTriangleCount, SWORD_MAT_KEYS, type SwordMatKey } from '../src/entities/heroSword';
+import { SWORD_COLLECTION, swordGlbPath, type SwordDef } from '../shared/swordCollection';
+import { COLLECTION_MAT_KEYS, COLLECTION_MAT_NAMES, collectionSwordGeometries, collectionSwordTriangleCount, collectionSwordBounds } from '../src/entities/swordBuilder';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../public/models/sword_hero.glb');
+const PUBLIC = resolve(dirname(fileURLToPath(import.meta.url)), '../public');
 const SIZE = 256;
 
 // ---------------------------------------------------------------- PNG writer (RGBA, 8-bit, filter 0)
@@ -241,3 +244,120 @@ const minY = Math.min(...prims.map((p) => p.min[1])), maxY = Math.max(...prims.m
 console.log(`sword_hero.glb written: ${(glb.length / 1024).toFixed(1)} KB, ${prims.reduce((s, p) => s + p.tris, 0)} tris`);
 console.log(`primitives: ${prims.map((p) => `${p.key}=${p.tris}`).join(' ')}`);
 console.log(`length: ${(maxY - minY).toFixed(3)} m (y ${minY.toFixed(3)}..${maxY.toFixed(3)}), textures: ${SIZE}px x2`);
+
+// ---------------------------------------------------------------- sword collection GLBs
+// One valid glTF 2.0 binary per sheet sword under public/models/swords/<id>.glb.
+// Five PBR primitives per sword (blade, edge, trim, grip, gem), vertex colours for forge shading, no image textures.
+const linear = (hex: number): [number, number, number, number] => { const c = new THREE.Color(hex); return [c.r, c.g, c.b, 1]; };
+const emissive = (hex: number, strength = 1): [number, number, number] => {
+  const c = new THREE.Color(hex); const k = 0.7;
+  return [c.r * k, c.g * k, c.b * k, strength] as any;
+};
+function buildCollectionGLB(def: SwordDef): { buffer: Buffer; tris: number; size: number } {
+  const geos = collectionSwordGeometries(def);
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  const views: any[] = [];
+  const accessors: any[] = [];
+  const pushView = (data: Buffer, target?: number): number => {
+    const pad = (4 - (offset % 4)) % 4;
+    if (pad) { chunks.push(Buffer.alloc(pad)); offset += pad; }
+    const view: any = { buffer: 0, byteOffset: offset, byteLength: data.length };
+    if (target) view.target = target;
+    views.push(view); chunks.push(data); offset += data.length;
+    return views.length - 1;
+  };
+  const f32 = (arr: ArrayLike<number>): Buffer => {
+    const out = Buffer.alloc(arr.length * 4);
+    for (let i = 0; i < arr.length; i++) out.writeFloatLE(arr[i], i * 4);
+    return out;
+  };
+  const primitives: any[] = [];
+  let totalTris = 0;
+  for (const key of COLLECTION_MAT_KEYS) {
+    // Weld identical vertices so the GLB is compact and indexed.
+    const g = mergeVertices(geos[key].clone(), 1e-5);
+    const pos = g.attributes.position.array as Float32Array;
+    const nrm = g.attributes.normal.array as Float32Array;
+    const uv = g.attributes.uv.array as Float32Array;
+    const col = g.attributes.color.array as Float32Array;
+    const ix = g.index!;
+    const idx = ix.array instanceof Uint32Array ? Uint16Array.from(ix.array) : (ix.array as Uint16Array);
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], pos[i + k]); max[k] = Math.max(max[k], pos[i + k]); }
+    const vPos = pushView(f32(pos), 34962);
+    const vNrm = pushView(f32(nrm), 34962);
+    const vUv = pushView(f32(uv), 34962);
+    const vCol = pushView(f32(col), 34962);
+    const vIdx = pushView(Buffer.from(idx.buffer, idx.byteOffset, idx.byteLength), 34963);
+    const aPos = accessors.push({ bufferView: vPos, componentType: 5126, count: pos.length / 3, type: 'VEC3', min, max }) - 1;
+    const aNrm = accessors.push({ bufferView: vNrm, componentType: 5126, count: nrm.length / 3, type: 'VEC3' }) - 1;
+    const aUv = accessors.push({ bufferView: vUv, componentType: 5126, count: uv.length / 2, type: 'VEC2' }) - 1;
+    const aCol = accessors.push({ bufferView: vCol, componentType: 5126, count: col.length / 3, type: 'VEC3' }) - 1;
+    const aIdx = accessors.push({ bufferView: vIdx, componentType: 5123, count: idx.length, type: 'SCALAR' }) - 1;
+    primitives.push({ attributes: { POSITION: aPos, NORMAL: aNrm, TEXCOORD_0: aUv, COLOR_0: aCol }, indices: aIdx, material: COLLECTION_MAT_KEYS.indexOf(key), mode: 4 });
+    totalTris += idx.length / 3;
+  }
+  const edgeGlow = def.glowEdge;
+  const gemGlow = def.glowGem ?? def.gem;
+  const materials: any[] = [
+    { name: COLLECTION_MAT_NAMES.blade, pbrMetallicRoughness: { baseColorFactor: linear(def.blade), metallicFactor: 1.0, roughnessFactor: 0.38 }, doubleSided: false },
+    {
+      name: COLLECTION_MAT_NAMES.edge,
+      pbrMetallicRoughness: { baseColorFactor: linear(def.edge), metallicFactor: 1.0, roughnessFactor: 0.22 },
+      ...(edgeGlow !== undefined ? { emissiveFactor: emissive(edgeGlow, 1.5).slice(0, 3), extensions: { KHR_materials_emissive_strength: { emissiveStrength: 1.5 } } } : {}),
+      doubleSided: false
+    },
+    { name: COLLECTION_MAT_NAMES.trim, pbrMetallicRoughness: { baseColorFactor: linear(def.trim), metallicFactor: 0.95, roughnessFactor: 0.32 }, doubleSided: false },
+    { name: COLLECTION_MAT_NAMES.grip, pbrMetallicRoughness: { baseColorFactor: linear(def.grip), metallicFactor: 0.06, roughnessFactor: 0.86 }, doubleSided: false },
+    {
+      name: COLLECTION_MAT_NAMES.gem,
+      pbrMetallicRoughness: { baseColorFactor: linear(def.gem), metallicFactor: 0.1, roughnessFactor: 0.08 },
+      emissiveFactor: emissive(gemGlow, 1.8).slice(0, 3),
+      extensions: { KHR_materials_emissive_strength: { emissiveStrength: 1.8 } },
+      doubleSided: false
+    }
+  ];
+  const gltf: any = {
+    asset: { version: '2.0', generator: 'Heavens Age scripts/build-sword-glb.ts' },
+    scene: 0,
+    scenes: [{ name: `${def.id}_scene`, nodes: [0] }],
+    nodes: [{ name: def.id, mesh: 0 }],
+    meshes: [{ name: def.id, primitives }],
+    materials,
+    accessors,
+    bufferViews: views,
+    buffers: [{ byteLength: offset }],
+    extensionsUsed: ['KHR_materials_emissive_strength']
+  };
+  const binPad = (4 - (offset % 4)) % 4;
+  if (binPad) { chunks.push(Buffer.alloc(binPad)); offset += binPad; }
+  const bin = Buffer.concat(chunks);
+  gltf.buffers[0].byteLength = bin.length;
+  let json = Buffer.from(JSON.stringify(gltf), 'utf8');
+  const jsonPad = (4 - (json.length % 4)) % 4;
+  if (jsonPad) json = Buffer.concat([json, Buffer.alloc(jsonPad, 0x20)]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0); header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + json.length + 8 + bin.length, 8);
+  const jh = Buffer.alloc(8); jh.writeUInt32LE(json.length, 0); jh.writeUInt32LE(0x4e4f534a, 4);
+  const bh = Buffer.alloc(8); bh.writeUInt32LE(bin.length, 0); bh.writeUInt32LE(0x004e4942, 4);
+  return { buffer: Buffer.concat([header, jh, json, bh, bin]), tris: Math.round(totalTris), size: 0 };
+}
+
+let built = 0;
+for (const def of SWORD_COLLECTION) {
+  const { buffer, tris } = buildCollectionGLB(def);
+  if (tris !== collectionSwordTriangleCount(def)) throw new Error(`${def.id}: triangle mismatch ${tris}`);
+  if (tris < 1500 || tris > 4000) throw new Error(`${def.id}: ${tris} tris outside the 1,500-4,000 budget`);
+  const bounds = collectionSwordBounds(def);
+  if (bounds.minY < 0.02 || bounds.minY > 0.08) throw new Error(`${def.id}: pommel bottom ${bounds.minY}`);
+  const out = resolve(PUBLIC, '.' + swordGlbPath(def.id));
+  mkdirSync(dirname(out), { recursive: true });
+  writeFileSync(out, buffer);
+  built++;
+  if (def.rarity === 'legendary' || def.sheetNo <= 2) console.log(`${def.id}.glb: ${(buffer.length / 1024).toFixed(1)} KB, ${tris} tris, length ${bounds.length.toFixed(3)} m`);
+}
+const sizes = SWORD_COLLECTION.map((d) => readFileSync(resolve(PUBLIC, '.' + swordGlbPath(d.id))).length);
+const trisAll = SWORD_COLLECTION.map((d) => collectionSwordTriangleCount(d));
+console.log(`sword collection: ${built} GLBs in public/models/swords/ · tris ${Math.min(...trisAll)}..${Math.max(...trisAll)} · avg ${Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024)} KB`);
