@@ -23,8 +23,9 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import {
-  SWORD_COLLECTION, SWORD_BY_ID, LEGENDARY_SWORDS, SWORD_MODELS_DIR, swordGlbPath, swordAttack,
-  rarityForSwordLevel, monsterSwordChance, bossSwordChance, swordDropsForMonsterLevel, swordDropsForBossLevel
+  SWORD_COLLECTION, AXE_COLLECTION, ALL_COLLECTION_WEAPONS, SWORD_BY_ID, LEGENDARY_SWORDS, SWORD_MODELS_DIR,
+  swordGlbPath, swordAttack, rarityForSwordLevel, monsterSwordChance, bossSwordChance,
+  swordDropsForMonsterLevel, swordDropsForBossLevel
 } from '../shared/swordCollection';
 import { swordDropEntries, rollSwordDrop, isSwordDropBaseId } from '../server/swordLoot';
 import { collectionSwordGeometries, collectionSwordTriangleCount, collectionSwordBounds, collectionSwordFallbackMats, COLLECTION_MAT_KEYS, SWORD_GRIP_Y } from '../src/entities/swordBuilder';
@@ -323,5 +324,179 @@ test('rig: collection sword sits in the right-hand socket with the hero grip, la
   assert.ok(rigSrc.includes('loadCollectionSwordGLB(def)'), 'rig requests only the equipped sword GLB');
   assert.ok(rigSrc.includes('collectionSwordFallbackParts(def)'), 'rig shows the fallback until the GLB arrives');
   void THREE;
+  rig.dispose();
+});
+
+// ---------------------------------------------------------------- grey chopper axe
+// The bottom-right chopper on the cream sheet: one real axe weapon, non-legendary, same GLB style and loot route
+// as the 34 swords. The sword collection itself stays at 34 items and exactly 3 legendaries.
+test('grey chopper axe is one non-legendary axe item and the collection keeps exactly 3 legendary swords', () => {
+  assert.equal(AXE_COLLECTION.length, 1, 'one axe in the axe collection');
+  const axe = AXE_COLLECTION[0];
+  assert.equal(axe.id, 'ax_grey_chopper');
+  assert.ok(axe.id.startsWith('ax_'), 'axe uses the ax_ item id');
+  assert.notEqual(axe.rarity, 'legendary', 'the axe is not legendary');
+  assert.equal(axe.rarity, rarityForSwordLevel(axe.level), 'axe rarity suits its item level');
+  assert.equal(axe.shape, 'axe');
+  assert.equal(SWORD_COLLECTION.length, 34, '34 swords stay in the sword collection');
+  assert.equal(SWORD_COLLECTION.filter((s) => s.rarity === 'legendary').length, 3, 'still exactly 3 legendary swords');
+  assert.equal(LEGENDARY_SWORDS.length, 3, 'LEGENDARY_SWORDS still has 3 entries');
+  assert.ok(!LEGENDARY_SWORDS.some((s) => s.id === axe.id), 'the axe is not in the legendary list');
+  assert.ok(!SWORD_COLLECTION.some((s) => s.id === axe.id), 'the axe is separate from the 34 sword sheet items');
+  assert.equal(ALL_COLLECTION_WEAPONS.length, 35, '34 swords + 1 axe');
+  assert.equal(new Set(ALL_COLLECTION_WEAPONS.map((s) => s.id)).size, 35, 'all weapon ids unique');
+  assert.equal(new Set(ALL_COLLECTION_WEAPONS.map((s) => s.name)).size, 35, 'all weapon names unique');
+
+  const itemMap = new Map((itemsRaw.items as any[]).map((i) => [i.id, i]));
+  const it: any = itemMap.get(axe.id);
+  assert.ok(it, 'ax_grey_chopper is in items.json');
+  assert.equal(it.kind, 'weapon');
+  assert.equal(it.slot, 'weapon');
+  assert.equal(it.weaponType, 'axe', 'the item carries weapon type axe');
+  assert.equal(it.rarity, axe.rarity);
+  assert.equal(it.level, axe.level);
+  assert.equal(it.name, axe.name);
+  assert.equal(it.stack, false);
+  assert.equal(it.stats.attack, swordAttack(axe.level, axe.rarity), 'attack matches the level formula');
+  assert.ok(it.icon && it.icon.length > 0, 'axe has an icon');
+});
+
+test('grey chopper axe drops from monsters level 1-100 and bosses with level-appropriate chances', () => {
+  const axe = AXE_COLLECTION[0];
+  const monsterHits: { level: number; chance: number }[] = [];
+  for (const m of monsters) {
+    for (const d of m.drops) {
+      if (d.baseId !== axe.id) continue;
+      assert.ok(m.level >= 1 && m.level <= 100, `${m.id}: axe drops only from level 1-100 monsters`);
+      assert.ok(axe.level <= m.level + 6, `${m.id} level ${m.level}: axe item level ${axe.level} too high`);
+      assert.ok(Math.abs(d.chance - monsterSwordChance(m.level, axe.rarity)) < 1e-9, `${m.id}: monster chance suits the level`);
+      monsterHits.push({ level: m.level, chance: d.chance });
+    }
+  }
+  assert.ok(monsterHits.length >= 1, 'the axe has a monster drop entry');
+  assert.ok(monsterHits.every((h) => h.chance > 0 && h.chance < 0.2), 'axe monster chance is a rare drop');
+  const bossHits: { level: number; chance: number }[] = [];
+  for (const b of world.worldBosses) {
+    for (const l of b.loot) {
+      if (l.baseId !== axe.id) continue;
+      assert.ok(b.level >= axe.level, `${b.id} level ${b.level}: boss too low for axe item level ${axe.level}`);
+      assert.ok(Math.abs(l.chance - bossSwordChance(b.level, axe.rarity)) < 1e-9, `${b.id}: boss chance suits the level`);
+      bossHits.push({ level: b.level, chance: l.chance });
+    }
+  }
+  assert.ok(bossHits.length >= 1, 'the axe has a boss loot entry');
+  assert.ok(bossHits.every((h) => h.chance > 0 && h.chance <= 0.5), 'axe boss chance is sensible');
+  // Server-side roll helper sees the axe and never offers it as legendary.
+  assert.equal(isSwordDropBaseId(axe.id), true, 'server accepts the axe base id');
+  assert.ok(swordDropEntries(axe.level, 'monster').some((e) => e.baseId === axe.id), 'level 35 monsters roll the axe');
+  assert.ok(swordDropEntries(40, 'boss').some((e) => e.baseId === axe.id), 'level 40 bosses roll the axe');
+  assert.ok(swordDropsForBossLevel(40).some((s) => s.id === axe.id), 'boss drop pool for level 40 has the axe');
+  const axeRoll = rollSwordDrop(axe.level, 'boss', () => 0);
+  assert.ok(axeRoll && SWORD_BY_ID.has(axeRoll.baseId), 'a zero boss roll returns a real collection weapon');
+  for (let level = 1; level <= 100; level++) {
+    assert.ok(swordDropEntries(level, 'monster').every((e) => e.baseId !== axe.id || e.rarity !== 'legendary'), `level ${level}: axe never rolls as legendary`);
+  }
+});
+
+test('grey chopper axe GLB is a valid glTF 2.0 binary in the same five-primitive style and budget', () => {
+  const axe = AXE_COLLECTION[0];
+  const rel = `public${swordGlbPath(axe.id)}`;
+  assert.equal(swordGlbPath(axe.id), '/models/swords/ax_grey_chopper.glb', 'GLB sits on the shared collection route');
+  assert.ok(existsSync(rel), `${rel} is committed`);
+  const buf = readFileSync(rel);
+  const glb = parseGLB(rel);
+  assert.equal(glb.magic, 'glTF');
+  assert.equal(glb.version, 2);
+  assert.equal(glb.length, buf.length);
+  assert.ok(glb.bin.length > 0);
+  const j = glb.json;
+  assert.equal(j.asset.version, '2.0');
+  assert.equal(j.buffers.length, 1);
+  assert.equal(j.buffers[0].byteLength, glb.bin.length);
+  assert.equal(j.meshes.length, 1);
+  assert.equal(j.nodes.length, 1);
+  assert.equal(j.meshes[0].primitives.length, 5, 'five primitives');
+  assert.equal(j.materials.length, 5, 'five materials');
+  assert.equal(new Set(j.meshes[0].primitives.map((p: any) => p.material)).size, 5, 'one draw call per material');
+  const byName = Object.fromEntries(j.materials.map((m: any) => [m.name, m]));
+  for (const name of ['SwordBlade', 'SwordEdge', 'SwordTrim', 'SwordGrip', 'SwordGem']) {
+    const m = byName[name];
+    assert.ok(m, `material ${name}`);
+    const pbr = m.pbrMetallicRoughness;
+    assert.ok(pbr && typeof pbr.metallicFactor === 'number' && typeof pbr.roughnessFactor === 'number', `${name} is PBR`);
+    assert.ok(Array.isArray(pbr.baseColorFactor) && pbr.baseColorFactor.length === 4, `${name} base colour`);
+  }
+  const gem = byName.SwordGem;
+  assert.ok(gem.emissiveFactor && gem.emissiveFactor.some((v: number) => v > 0.05), 'gem is emissive');
+  assert.ok(gem.extensions?.KHR_materials_emissive_strength?.emissiveStrength > 1, 'gem glows above 1');
+  assert.ok((j.extensionsUsed ?? []).includes('KHR_materials_emissive_strength'));
+  assert.ok(!j.images || j.images.length === 0, 'vertex colours only, no image textures');
+  let tris = 0; let minY = Infinity, maxY = -Infinity;
+  for (const p of j.meshes[0].primitives) {
+    assert.equal(p.mode, 4, 'triangles');
+    tris += j.accessors[p.indices].count / 3;
+    const pos = j.accessors[p.attributes.POSITION];
+    assert.ok(pos.min && pos.max, 'POSITION min/max');
+    minY = Math.min(minY, pos.min[1]); maxY = Math.max(maxY, pos.max[1]);
+    const col = j.accessors[p.attributes.COLOR_0];
+    assert.ok(col && col.type === 'VEC3', 'vertex colours (COLOR_0)');
+    for (const [k, comps] of [['POSITION', 3], ['NORMAL', 3], ['TEXCOORD_0', 2], ['COLOR_0', 3]] as const) {
+      const a = j.accessors[p.attributes[k]];
+      assert.equal(a.count * comps * 4, j.bufferViews[a.bufferView].byteLength, `${k} accessor size`);
+    }
+  }
+  assert.ok(tris >= 1500 && tris <= 4000, `${tris} tris in the 1,500-4,000 budget`);
+  assert.equal(Math.round(tris), collectionSwordTriangleCount(axe), 'GLB matches the shared builder');
+  assert.ok(maxY - minY >= 1.15 && maxY - minY <= 1.5, `length ${(maxY - minY).toFixed(2)} m`);
+  assert.ok(Math.abs(minY - 0.042) < 0.02, `pommel bottom at ${minY.toFixed(3)}`);
+  assert.ok(statSync(rel).size < 512 * 1024, 'GLB under 512 KB');
+});
+
+test('grey chopper axe equips in the weapon slot and sits in the right-hand socket with the shared grip and fallback', async () => {
+  const axe = AXE_COLLECTION[0];
+  const content = await loadContent();
+  const save = newSave('AxeTester');
+  save.lineId = 'mercenary';
+  const before = computeStats(10, save.lineId, save.equipment, content.items, content.sets);
+  const inst = { uid: 'axe-test-1', baseId: axe.id, plus: 0, count: 1 };
+  save.inventory.push(inst);
+  const res = equipFromInventory(save, inst.uid, content.items);
+  assert.equal(res.ok, true, 'axe equips into the weapon slot');
+  assert.equal(save.equipment.weapon?.baseId, axe.id);
+  assert.equal(res.swapped?.baseId, 'adv_sword', 'old weapon moved to the bag');
+  const after = computeStats(10, save.lineId, save.equipment, content.items, content.sets);
+  assert.ok(after.attack > before.attack, 'equipping the axe raises attack');
+  assert.equal(unequipToInventory(save, 'weapon').ok, true, 'axe unequips back to the bag');
+
+  const rig = new HeroRig('mercenary', 0, null, { detail: 'high' });
+  assert.ok(SWORD_BY_ID.has(axe.id), 'the rig lookup includes the axe');
+  rig.setEquippedSword(axe.id);
+  assert.equal(rig.equippedSwordId, axe.id);
+  assert.equal(rig.weapon.parent, rig.sockets.handR, 'axe sits in the right-hand socket');
+  const g = rig.weapon.getObjectByName('collection_sword')!;
+  assert.ok(g, 'axe group exists');
+  assert.ok(g.position.length() < 1e-6, 'same grip point as the hero greatsword');
+  assert.ok(Math.abs(g.quaternion.w) > 0.9999, 'same mount orientation as the hero greatsword');
+  const meshes: any[] = [];
+  g.traverse((o: any) => { if (o.isMesh) meshes.push(o); });
+  assert.equal(meshes.length, 5, 'five fallback primitives');
+  assert.equal(new Set(meshes.map((m) => m.material)).size, 5, 'five materials');
+  for (const c of rig.weapon.children) if (c !== g) assert.equal((c as any).visible, false, 'old weapon hidden');
+  // The axe head rises above the fist and the grip fits the closed hand.
+  const geos = collectionSwordGeometries(axe);
+  const gp = geos.grip.attributes.position;
+  let maxR = 0;
+  for (let i = 0; i < gp.count; i++) maxR = Math.max(maxR, Math.hypot(gp.getX(i), gp.getZ(i)));
+  assert.ok(maxR <= 0.042, `grip radius ${maxR.toFixed(3)} m fits the closed fist`);
+  const bounds = collectionSwordBounds(axe);
+  assert.ok(bounds.maxY > SWORD_GRIP_Y + 0.8, 'axe head rises above the fist');
+  assert.ok(bounds.minY >= 0.035, 'pommel stays above the grip bottom');
+  // Fallback works in Node (no fetch -> GLB load resolves null, built mesh stays).
+  const { loadCollectionSwordGLB } = await import('../src/entities/swordCollection');
+  assert.equal(await loadCollectionSwordGLB(axe), null, 'no fetch: load resolves null');
+  assert.ok(rig.weapon.getObjectByName('collection_sword'), 'fallback mesh stays in hand');
+  rig.setEquippedSword(null);
+  assert.equal(rig.weapon.getObjectByName('collection_sword'), undefined, 'axe removed on unequip');
+  assert.ok(rig.weapon.children.every((c) => c.visible), 'hero greatsword visible again');
   rig.dispose();
 });

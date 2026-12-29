@@ -1,11 +1,11 @@
-// Sword collection from the two sword picture sheets (cream sheet: 14 swords; dark sheet: 20 swords).
-// Shared by the content generator, the GLB builder, the rig loader and the tests.
-// Each sword is a normal weapon item (kind 'weapon', slot 'weapon', weaponType 'greatsword') with its own
-// GLB under public/models/swords/<id>.glb.
+// Weapon collection from the picture sheets: 34 swords (cream sheet: 14; dark sheet: 20) plus the grey chopper
+// axe from the bottom right of the cream sheet. Shared by the content generator, the GLB builder, the rig loader
+// and the tests. Each sword is a normal weapon item (kind 'weapon', slot 'weapon', weaponType 'greatsword');
+// the axe is weaponType 'axe'. Every entry has its own GLB under public/models/swords/<id>.glb.
 
 export type SwordRarity = 'common' | 'uncommon' | 'rare' | 'legendary';
-export type SwordShape = 'greatsword' | 'straight' | 'curved' | 'thin' | 'cleaver' | 'leaf' | 'crystal' | 'flame' | 'spiked' | 'tech';
-export type SwordGuardStyle = 'cross' | 'wing' | 'ring' | 'crystal' | 'flame' | 'coral';
+export type SwordShape = 'greatsword' | 'straight' | 'curved' | 'thin' | 'cleaver' | 'leaf' | 'crystal' | 'flame' | 'spiked' | 'tech' | 'axe';
+export type SwordGuardStyle = 'cross' | 'wing' | 'ring' | 'crystal' | 'flame' | 'coral' | 'socket';
 
 export interface SwordDef {
   id: string;
@@ -75,7 +75,17 @@ export const SWORD_COLLECTION: readonly SwordDef[] = [
   def({ id: 'sw_pyreheart', name: 'Pyreheart', rarity: 'legendary', level: 100, sheet: 'dark', sheetNo: 20, shape: 'flame', blade: 0xb32828, edge: 0xffb03a, trim: 0xe0a23a, grip: 0x6a2424, gem: 0xff7a2a, glowEdge: 0xff7a2a, glowGem: 0xff7a2a, length: 1.45, width: 0.095, curve: 0.02, guard: 0.28, guardStyle: 'flame', runes: 4, gems: 2, desc: 'A red-gold flame greatsword with a burning heart gem and flame crown.' }),
 ];
 
-export const SWORD_BY_ID = new Map<string, SwordDef>(SWORD_COLLECTION.map((s) => [s.id, s]));
+// Grey chopper axe: the bottom-right picture on the cream sheet (skipped when the 34 swords were built because
+// it reads as a chopper, not a sword). It is a real axe item, non-legendary, and uses the same five-material
+// builder, GLB route and loot tables as the swords. It shares the swords' folder so the rig loader route is
+// one path (/models/swords/<id>.glb).
+export const AXE_COLLECTION: readonly SwordDef[] = [
+  def({ id: 'ax_grey_chopper', name: 'Grey Chopper', rarity: 'uncommon', level: 35, sheet: 'cream', sheetNo: 15, shape: 'axe', blade: 0xaeb4bd, edge: 0xf4f7fb, trim: 0x5f646c, grip: 0x3f434a, gem: 0x58b4ff, glowGem: 0x58b4ff, length: 1.24, width: 0.115, curve: 0, guard: 0.19, guardStyle: 'socket', desc: 'A broad grey chopper axe with a short square grip and a pale blue socket gem.' }),
+];
+
+/** All collection weapons (34 swords + 1 axe): items, GLB build, drops and the rig lookup. */
+export const ALL_COLLECTION_WEAPONS: readonly SwordDef[] = [...SWORD_COLLECTION, ...AXE_COLLECTION];
+export const SWORD_BY_ID = new Map<string, SwordDef>(ALL_COLLECTION_WEAPONS.map((s) => [s.id, s]));
 export const SWORD_RARITIES: readonly SwordRarity[] = ['common', 'uncommon', 'rare', 'legendary'];
 export const LEGENDARY_SWORDS: readonly SwordDef[] = SWORD_COLLECTION.filter((s) => s.rarity === 'legendary');
 
@@ -115,8 +125,8 @@ export function bossSwordChance(level: number, rarity: SwordRarity): number {
 export function swordDropsForMonsterLevel(level: number): SwordDef[] {
   if (level < 1 || level > 100) return [];
   const band = rarityForSwordLevel(level);
-  const list = SWORD_COLLECTION.filter((s) => s.rarity === band && s.level <= Math.min(100, level + 6));
-  return list.length > 0 ? list : SWORD_COLLECTION.filter((s) => s.rarity === band).slice(0, 1);
+  const list = ALL_COLLECTION_WEAPONS.filter((s) => s.rarity === band && s.level <= Math.min(100, level + 6));
+  return list.length > 0 ? list : ALL_COLLECTION_WEAPONS.filter((s) => s.rarity === band).slice(0, 1);
 }
 
 /** All swords that can drop from a boss of this level: best matching swords plus any legendary at or under the level. */
@@ -125,8 +135,8 @@ export function swordDropsForBossLevel(level: number): SwordDef[] {
   const out: SwordDef[] = [];
   const capped = Math.min(100, level);
   const band = rarityForSwordLevel(capped);
-  const normal = SWORD_COLLECTION.filter((s) => s.rarity === band && s.level <= capped + 6);
-  const pool = normal.length > 0 ? normal : SWORD_COLLECTION.filter((s) => s.rarity === band);
+  const normal = ALL_COLLECTION_WEAPONS.filter((s) => s.rarity === band && s.level <= capped + 6);
+  const pool = normal.length > 0 ? normal : ALL_COLLECTION_WEAPONS.filter((s) => s.rarity === band);
   // Two highest-level non-legendary swords for the band at or under the boss level.
   out.push(...pool.slice(-2));
   for (const s of LEGENDARY_SWORDS) if (s.level <= level) out.push(s);

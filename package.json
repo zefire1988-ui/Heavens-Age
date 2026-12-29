@@ -13,7 +13,7 @@
     "balance": "tsx scripts/balance-sim.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "build": "npm run content && vite build",
+    "build": "npm run content && npm run sword:build && vite build",
     "start": "npm run build && NODE_ENV=production tsx server/index.ts"
   },
   "dependencies": {
