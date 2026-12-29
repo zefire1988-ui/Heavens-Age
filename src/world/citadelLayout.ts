@@ -5,14 +5,15 @@
 import * as THREE from 'three';
 import type { TownDef } from '../../shared/types';
 import type { NpcInfo } from './world';
-import { addLantern, addBrazier, type BuildMats } from './buildings';
+import { addLantern, addBrazier, LANTERN_FOOT, type BuildMats } from './buildings';
 import { CITADEL_FLOOR_Y } from '../../shared/world-data';
 import {
   CITADEL_SPEC, AVENUE_HALF, COURT_RADIUS, ROLE_BUILDINGS, TERRACES, COURT_PROPS, SERVICE_SHEDS,
-  ROLE_DOOR, type RoleBuildingSpec, type TerraceSpec
+  ROLE_DOOR, CITADEL_PAVING_TOP, COURT_PLAZAS, citadelSurfaceTop, type RoleBuildingSpec, type TerraceSpec
 } from '../../shared/citadelSpec';
 import type { MonHelpers } from './citadelStyles';
 import { gableRoof, marketStall, townWell, waystone, type KitMats } from './citadelKit';
+import { groundProp } from './townGround';
 
 export { ROLE_BUILDINGS, TERRACES };
 export type RoleBuildingDef = RoleBuildingSpec;
@@ -27,32 +28,40 @@ export interface NpcPlacement {
 const FLOOR = CITADEL_FLOOR_Y;
 const INNER = CITADEL_SPEC.innerHalf;
 
-/** Low stone border/planter box with a clipped hedge: walkable (0.45 m) and cheap. */
-function planter(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, len: number, alongZ: boolean, y = 0): void {
+/** Low stone border/planter box with a clipped hedge: walkable (0.45 m) and cheap. `y` is the surface it stands on. */
+function planter(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, len: number, alongZ: boolean, y?: number): void {
+  const base = y ?? citadelSurfaceTop(x, z);
+  const g = new THREE.Group(); g.position.set(x, base, z); groundProp(g, 'planter'); parent.add(g);
   const w = alongZ ? 0.8 : len, d = alongZ ? len : 0.8;
-  H.box(parent, M.stone, w, 0.36, d, x, y + 0.18, z);
-  H.box(parent, M.roof, alongZ ? 0.9 : len * 0.82, 0.3, alongZ ? len * 0.82 : 0.9, x, y + 0.5, z);
-  H.box(parent, M.stone, w + 0.12, 0.1, d + 0.12, x, y + 0.69, z, 0, 0, 0, false);
+  H.box(g, M.stone, w, 0.36, d, 0, 0.18, 0);
+  H.box(g, M.roof, alongZ ? 0.9 : len * 0.82, 0.3, alongZ ? len * 0.82 : 0.9, 0, 0.5, 0);
+  H.box(g, M.stone, w + 0.12, 0.1, d + 0.12, 0, 0.69, 0, 0, 0, 0, false);
 }
 
-/** Banner pole (cloth banner faces along local +z, matching the old citadel banners). */
-function bannerPole(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, yaw = 0, y = 0, h = 8.5): void {
-  H.cyl(parent, M.dark, 0.13, 0.19, h, x, y + h / 2, z, 6);
-  H.box(parent, M.banner, 0.14, h * 0.42, 1.9, x, y + h * 0.7, z + 0.98, 0, 0, 0, false);
-  H.box(parent, M.trim, 0.2, 0.3, 2.15, x, y + h * 0.92, z + 0.98, 0, 0, 0, false);
-  H.cyl(parent, M.trim, 0.05, 0.24, 0.42, x, y + h + 0.16, z, 5, 0, 0, 0, false);
+/** Banner pole (cloth banner faces along local +z, matching the old citadel banners). `y` is the surface it stands on. */
+function bannerPole(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, yaw = 0, y?: number, h = 8.5): void {
+  const base = y ?? citadelSurfaceTop(x, z);
+  const g = new THREE.Group(); g.position.set(x, base, z); groundProp(g, 'banner-pole'); parent.add(g);
+  H.cyl(g, M.dark, 0.13, 0.19, h, 0, h / 2, 0, 6);
+  H.box(g, M.banner, 0.14, h * 0.42, 1.9, 0, h * 0.7, 0.98, 0, 0, 0, false);
+  H.box(g, M.trim, 0.2, 0.3, 2.15, 0, h * 0.92, 0.98, 0, 0, 0, false);
+  H.cyl(g, M.trim, 0.05, 0.24, 0.42, 0, h + 0.16, 0, 5, 0, 0, 0, false);
   void yaw;
 }
 
-/** Simple bench with two legs, placed off every walking line. */
-function bench(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, alongZ: boolean, y = 0): void {
-  H.box(parent, M.timber, alongZ ? 0.6 : 2.2, 0.16, alongZ ? 2.2 : 0.6, x, y + 0.5, z);
-  for (const s of [-0.8, 0.8]) H.box(parent, M.timber, alongZ ? 0.5 : 0.18, 0.5, alongZ ? 0.18 : 0.5, x + (alongZ ? 0 : s), y + 0.25, z + (alongZ ? s : 0));
+/** Simple bench with two legs, placed off every walking line. `y` is the surface it stands on. */
+function bench(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: number, alongZ: boolean, y?: number): void {
+  const base = y ?? citadelSurfaceTop(x, z);
+  const g = new THREE.Group(); g.position.set(x, base, z); groundProp(g, 'bench'); parent.add(g);
+  H.box(g, M.timber, alongZ ? 0.6 : 2.2, 0.16, alongZ ? 2.2 : 0.6, 0, 0.5, 0);
+  for (const s of [-0.8, 0.8]) H.box(g, M.timber, alongZ ? 0.5 : 0.18, 0.5, alongZ ? 0.18 : 0.5, alongZ ? 0 : s, 0.25, alongZ ? s : 0);
 }
 
 /** Paved avenues (24 m wide), octagonal grand court and open-ground plazas/gardens. Tops sit 1 mm proud of the floor. */
 export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, inlayM: THREE.Material, stoneM: THREE.Material): void {
-  const top = FLOOR - 0.024;
+  // Paving top = CITADEL_PAVING_TOP (1 mm proud of the main stone slab). Every prop below stands on the surface
+  // height at its own position (citadelSurfaceTop), never on the bare plateau (y = 0).
+  const top = CITADEL_PAVING_TOP - 0.025;
   // Octagonal grand court: 34 m radius, flat sides toward the four avenues.
   const court = new THREE.Mesh(new THREE.CylinderGeometry(COURT_RADIUS, COURT_RADIUS, 0.05, 8), inlayM);
   court.position.y = top; court.rotation.y = Math.PI / 8; court.receiveShadow = true; g.add(court);
@@ -65,46 +74,51 @@ export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, 
   // Short low kerb segments just outside the carriageway (0.14 m, walkable, clear of the 20 m walking line).
   const kerbOff = AVENUE_HALF + 0.45;
   for (const z of [58, 118, 178]) for (const sx of [-1, 1]) {
-    H.box(g, stoneM, 0.45, 0.14, 14, sx * kerbOff, FLOOR + 0.07, z, 0, 0, 0, false);
-    H.box(g, stoneM, 0.45, 0.14, 14, sx * kerbOff, FLOOR + 0.07, -z, 0, 0, 0, false);
+    const kb = citadelSurfaceTop(sx * kerbOff, z) + 0.07;
+    H.box(g, stoneM, 0.45, 0.14, 14, sx * kerbOff, kb, z, 0, 0, 0, false);
+    H.box(g, stoneM, 0.45, 0.14, 14, sx * kerbOff, kb, -z, 0, 0, 0, false);
   }
   for (const x of [58, 118, 178]) for (const sz of [-1, 1]) {
-    H.box(g, stoneM, 14, 0.14, 0.45, x, FLOOR + 0.07, sz * kerbOff, 0, 0, 0, false);
-    H.box(g, stoneM, 14, 0.14, 0.45, -x, FLOOR + 0.07, sz * kerbOff, 0, 0, 0, false);
+    const kb = citadelSurfaceTop(x, sz * kerbOff) + 0.07;
+    H.box(g, stoneM, 14, 0.14, 0.45, x, kb, sz * kerbOff, 0, 0, 0, false);
+    H.box(g, stoneM, 14, 0.14, 0.45, -x, kb, sz * kerbOff, 0, 0, 0, false);
   }
   // Flush stone paving bands across the avenues.
   for (const z of [92, 152, 212]) {
-    H.box(g, stoneM, w - 1.4, 0.02, 0.4, 0, FLOOR + 0.011, z, 0, 0, 0, false);
-    H.box(g, stoneM, w - 1.4, 0.02, 0.4, 0, FLOOR + 0.011, -z, 0, 0, 0, false);
-    H.box(g, stoneM, 0.4, 0.02, w - 1.4, z, FLOOR + 0.011, 0, 0, 0, 0, false);
-    H.box(g, stoneM, 0.4, 0.02, w - 1.4, -z, FLOOR + 0.011, 0, 0, 0, 0, false);
+    H.box(g, stoneM, w - 1.4, 0.02, 0.4, 0, CITADEL_PAVING_TOP + 0.01, z, 0, 0, 0, false);
+    H.box(g, stoneM, w - 1.4, 0.02, 0.4, 0, CITADEL_PAVING_TOP + 0.01, -z, 0, 0, 0, false);
+    H.box(g, stoneM, 0.4, 0.02, w - 1.4, z, CITADEL_PAVING_TOP + 0.01, 0, 0, 0, 0, false);
+    H.box(g, stoneM, 0.4, 0.02, w - 1.4, -z, CITADEL_PAVING_TOP + 0.01, 0, 0, 0, 0, false);
   }
   // Lamps and braziers along the avenue edges (existing shared lamp buckets, no new lights).
+  // A lantern's origin is its centre: stand it so the base plate rests on the stone (surface + LANTERN_FOOT * s).
+  const standLantern = (x: number, z: number, s: number, color: number): void => {
+    groundProp(addLantern(g, H, x, citadelSurfaceTop(x, z) + LANTERN_FOOT * s, z, s, color), 'avenue-lantern');
+  };
   for (const sx of [-1, 1]) for (const z of [86, 186]) {
-    addLantern(g, H, sx * (AVENUE_HALF + 0.9), FLOOR, z, 1.2, 0xffc878);
-    addLantern(g, H, sx * (AVENUE_HALF + 0.9), FLOOR, -z, 1.2, 0xffc878);
+    standLantern(sx * (AVENUE_HALF + 0.9), z, 1.2, 0xffc878);
+    standLantern(sx * (AVENUE_HALF + 0.9), -z, 1.2, 0xffc878);
   }
   for (const sz of [-1, 1]) for (const x of [86, 186]) {
-    addLantern(g, H, x, FLOOR, sz * (AVENUE_HALF + 0.9), 1.2, 0xffc878);
-    addLantern(g, H, -x, FLOOR, sz * (AVENUE_HALF + 0.9), 1.2, 0xffc878);
+    standLantern(x, sz * (AVENUE_HALF + 0.9), 1.2, 0xffc878);
+    standLantern(-x, sz * (AVENUE_HALF + 0.9), 1.2, 0xffc878);
   }
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addBrazier(g, H, sx * 17, FLOOR, sz * 17, 1.1, 0xffb060);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) groundProp(addBrazier(g, H, sx * 17, citadelSurfaceTop(sx * 17, sz * 17), sz * 17, 1.1, 0xffb060), 'brazier');
   // Four banners at the court diagonals, off the avenue lanes.
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) bannerPole(H, M, g, sx * 23, sz * 23, 0, 0, 8.6);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) bannerPole(H, M, g, sx * 23, sz * 23, 0, undefined, 8.6);
   // Court furniture: the four market stalls, the well and the waystone, spaced inside the open court.
   for (let i = 0; i < COURT_PROPS.stalls.length; i++) {
     const st = COURT_PROPS.stalls[i];
-    marketStall(H, M, g, st.x, st.z, st.ry, i, 0xffc878);
+    marketStall(H, M, g, st.x, st.z, st.ry, i, 0xffc878, citadelSurfaceTop(st.x, st.z));
   }
-  townWell(H, M, g, COURT_PROPS.well.x, COURT_PROPS.well.z, 1.35);
-  waystone(H, M, g, COURT_PROPS.waystone.x, COURT_PROPS.waystone.z, -Math.PI / 4);
+  townWell(H, M, g, COURT_PROPS.well.x, COURT_PROPS.well.z, 1.35, citadelSurfaceTop(COURT_PROPS.well.x, COURT_PROPS.well.z));
+  waystone(H, M, g, COURT_PROPS.waystone.x, COURT_PROPS.waystone.z, -Math.PI / 4, citadelSurfaceTop(COURT_PROPS.waystone.x, COURT_PROPS.waystone.z));
 
   // Open-ground plazas between the role buildings and the outer bailey.
-  const plaza = (x: number, z: number, r: number): void => {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.04, 16), stoneM);
-    m.position.set(x, FLOOR - 0.019, z); m.receiveShadow = true; g.add(m);
-  };
-  plaza(110, -100, 12); plaza(86, 68, 13); plaza(-85, 100, 15); plaza(-85, -58, 13);
+  for (const p of COURT_PLAZAS) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, 0.04, 16), stoneM);
+    m.position.set(p.x, CITADEL_PAVING_TOP - 0.02, p.z); m.receiveShadow = true; g.add(m);
+  }
 
   // Planted borders and benches off the walking lines.
   for (const sx of [-1, 1]) for (const z of [62, 158]) bench(H, M, g, sx * 15.2, z, true);
@@ -122,25 +136,29 @@ export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, 
 
   // Training yard in the north-east quarter: low fenced sand pad, weapon racks and training dummies.
   const Y = CITADEL_SPEC.trainingYard;
-  H.box(g, stoneM, Y.x1 - Y.x0, 0.04, Y.z1 - Y.z0, (Y.x0 + Y.x1) / 2, FLOOR - 0.019, (Y.z0 + Y.z1) / 2, 0, 0, 0, false);
+  H.box(g, stoneM, Y.x1 - Y.x0, 0.04, Y.z1 - Y.z0, (Y.x0 + Y.x1) / 2, CITADEL_PAVING_TOP - 0.02, (Y.z0 + Y.z1) / 2, 0, 0, 0, false);
+  const fence = new THREE.Group(); fence.position.set((Y.x0 + Y.x1) / 2, 0, (Y.z0 + Y.z1) / 2); groundProp(fence, 'training-fence'); g.add(fence);
+  const fenceBase = citadelSurfaceTop(Y.x0 + 4, Y.z0);
   for (let i = 0; i < 7; i++) {
-    const px = Y.x0 + 4 + i * (Y.x1 - Y.x0 - 8) / 6;
-    for (const pz of [Y.z0, Y.z1]) H.cyl(g, M.timber, 0.11, 0.14, 0.9, px, FLOOR + 0.45, pz, 5);
+    const px = Y.x0 + 4 + i * (Y.x1 - Y.x0 - 8) / 6 - (Y.x0 + Y.x1) / 2;
+    for (const pz of [Y.z0, Y.z1]) H.cyl(fence, M.timber, 0.11, 0.14, 0.9, px, fenceBase + 0.45, pz - (Y.z0 + Y.z1) / 2, 5);
   }
   for (let i = 0; i < 5; i++) {
-    const pz = Y.z0 + 4 + i * (Y.z1 - Y.z0 - 8) / 4;
-    for (const px of [Y.x0, Y.x1]) H.cyl(g, M.timber, 0.11, 0.14, 0.9, px, FLOOR + 0.45, pz, 5);
+    const pz = Y.z0 + 4 + i * (Y.z1 - Y.z0 - 8) / 4 - (Y.z0 + Y.z1) / 2;
+    for (const px of [Y.x0, Y.x1]) H.cyl(fence, M.timber, 0.11, 0.14, 0.9, px - (Y.x0 + Y.x1) / 2, fenceBase + 0.45, pz, 5);
   }
   for (const [dx, dz] of [[-12, -12], [0, -10], [12, 8]] as [number, number][]) {
     const px = (Y.x0 + Y.x1) / 2 + dx, pz = (Y.z0 + Y.z1) / 2 + dz;
-    H.cyl(g, M.timber, 0.14, 0.18, 1.8, px, FLOOR + 0.9, pz, 6);
-    H.cyl(g, M.timber, 0.5, 0.3, 0.8, px, FLOOR + 1.35, pz, 7);
-    H.cyl(g, M.banner, 0.56, 0.56, 0.12, px, FLOOR + 1.55, pz, 7);
+    const base = citadelSurfaceTop(px, pz);
+    const dm = new THREE.Group(); dm.position.set(px, base, pz); groundProp(dm, 'training-dummy'); g.add(dm);
+    H.cyl(dm, M.timber, 0.14, 0.18, 1.8, 0, 0.9, 0, 6);
+    H.cyl(dm, M.timber, 0.5, 0.3, 0.8, 0, 1.35, 0, 7);
+    H.cyl(dm, M.banner, 0.56, 0.56, 0.12, 0, 1.55, 0, 7);
   }
 
   // Outer bailey in the south-east corner: open gravel court with benches and low planted borders.
   const B = CITADEL_SPEC.outerBailey;
-  H.box(g, stoneM, B.x1 - B.x0, 0.04, B.z1 - B.z0, (B.x0 + B.x1) / 2, FLOOR - 0.019, (B.z0 + B.z1) / 2, 0, 0, 0, false);
+  H.box(g, stoneM, B.x1 - B.x0, 0.04, B.z1 - B.z0, (B.x0 + B.x1) / 2, CITADEL_PAVING_TOP - 0.02, (B.z0 + B.z1) / 2, 0, 0, 0, false);
   for (const sx of [-1, 1]) { bench(H, M, g, (B.x0 + B.x1) / 2 + sx * 16, B.z0 + 8, false); bench(H, M, g, (B.x0 + B.x1) / 2 + sx * 16, B.z1 - 8, false); }
   planter(H, M, g, (B.x0 + B.x1) / 2, B.z0 + 18, 30, false);
   planter(H, M, g, (B.x0 + B.x1) / 2, B.z1 - 18, 30, false);
@@ -446,7 +464,7 @@ function serviceQuarter(H: MonHelpers, M: KitMats, house: BuildMats, roofMat: TH
     const f = new THREE.Group(); f.position.set(x, FLOOR, z); f.rotation.y = ry; g.add(f);
     if (kind === 'laundry') {
       H.box(f, house.stone, 6.2, 0.06, 4.6, 0, 0.03, 0);
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) H.cyl(f, M.timber, 0.11, 0.14, 2.3, sx * 2.4, 1.15, sz * 1.7, 6);
+      for (const sx of [-1, 1]) for (const sz of [-1, 1]) H.cyl(f, M.timber, 0.11, 0.14, 2.3, sx * 2.4, 0.06 + 1.15, sz * 1.7, 6);
       for (const sz of [-1, 1]) for (const k of [-1.5, -0.5, 0.5, 1.5]) H.box(f, k % 2 ? M.banner : M.trim, 0.7, 0.9, 0.05, k, 1.7, sz * 1.7, 0, 0, 0, false);
       for (const [tx, tz, m] of [[-1.8, 0.3, M.timber], [0.6, 0.6, M.timber]] as [number, number, THREE.Material][]) { H.cyl(f, m, 0.5, 0.44, 0.62, tx, 0.37, tz, 7); H.cyl(f, M.iron, 0.52, 0.52, 0.08, tx, 0.55, tz, 7); }
       H.box(f, M.timber, 0.7, 0.5, 0.7, 1.9, 0.31, -0.4);
@@ -454,11 +472,11 @@ function serviceQuarter(H: MonHelpers, M: KitMats, house: BuildMats, roofMat: TH
     }
     if (kind === 'stable') {
       H.box(f, house.stone, w, 0.06, d, 0, 0.03, 0);
-      for (let k = 0; k <= 3; k++) for (const sz of [-1, 1]) H.cyl(f, M.timber, 0.13, 0.16, 2.7, -w / 2 + 0.4 + k * (w - 0.8) / 3, 1.35, sz * (d / 2 - 0.3), 6);
+      for (let k = 0; k <= 3; k++) for (const sz of [-1, 1]) H.cyl(f, M.timber, 0.13, 0.16, 2.7, -w / 2 + 0.4 + k * (w - 0.8) / 3, 0.06 + 1.35, sz * (d / 2 - 0.3), 6);
       H.box(f, M.timber, w + 0.4, 0.22, 0.24, 0, 2.7, d / 2 - 0.3); H.box(f, M.timber, w + 0.4, 0.22, 0.24, 0, 2.7, -(d / 2 - 0.3));
       gableRoof(H, roofMat, M.timber, f, w + 0.3, d + 0.3, 2.85, 1.4, { over: 0.35, overZ: 0.45, snow: snowMat });
-      for (let k = 0; k < 3; k++) H.box(f, M.timber, 0.18, 1.1, d - 0.9, -w / 2 + 0.7 + k * (w - 1.4) / 2, 0.6, 0);
-      H.box(f, M.timber, 2.2, 0.42, 0.55, 0.6, 0.26, 1.3); H.box(f, house.timber, 1.6, 0.7, 1.4, -w / 4, 0.38, -0.8);
+      for (let k = 0; k < 3; k++) H.box(f, M.timber, 0.18, 1.1, d - 0.9, -w / 2 + 0.7 + k * (w - 1.4) / 2, 0.06 + 0.55, 0);
+      H.box(f, M.timber, 2.2, 0.42, 0.55, 0.6, 0.06 + 0.21, 1.3); H.box(f, house.timber, 1.6, 0.7, 1.4, -w / 4, 0.06 + 0.35, -0.8);
       continue;
     }
     if (kind === 'kitchen') {
@@ -561,7 +579,9 @@ export function buildCitadelLayout(H: MonHelpers, M: KitMats, house: BuildMats, 
 /** Statues flanking the four avenues, 3 m off the carriageway and clear of every walking line. */
 export function buildAvenueStatues(H: MonHelpers, M: KitMats, g: THREE.Group, stoneM: THREE.Material, wallM: THREE.Material, trimM: THREE.Material): void {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-    const st = new THREE.Group(); st.position.set(sx * (AVENUE_HALF + 3.0), FLOOR - 0.05, sz * 45); st.rotation.y = sx * 0.2; g.add(st);
+    const x = sx * (AVENUE_HALF + 3.0), z = sz * 45;
+    const st = new THREE.Group(); st.position.set(x, citadelSurfaceTop(x, z), z); st.rotation.y = sx * 0.2; g.add(st);
+    groundProp(st, 'avenue-statue');
     H.box(st, stoneM, 2.2, 1.8, 2.2, 0, 0.9, 0);
     H.cyl(st, wallM, 0.62, 0.85, 3.2, 0, 3.4, 0, 8);
     H.cyl(st, wallM, 0.2, 0.56, 1.3, 0, 5.25, 0, 6);

@@ -114,10 +114,14 @@ function lampCore(g: THREE.Group, mat: THREE.Material, r: number, sy: number, y 
   return mesh;
 }
 
+/** Distance from a lantern group origin down to the underside of its base plate at scale 1. Place a standing
+ *  lantern at surfaceY + LANTERN_FOOT * s so its base plate rests flush on the stone or paving. */
+export const LANTERN_FOOT = 0.445;
+
 /**
  * Small iron lantern: hipped cap, base plate, four corner bars and two hoops around a warm glass core,
  * plus a small warm glow. Size at s = 1 is about 0.6 x 1.04 x 0.6 m (frame) with a 0.27 m core.
- * It is always on, so it looks the same by day and by night.
+ * It is always on, so it looks the same by day and by night. The origin is the lantern centre.
  */
 export function addLantern(parent: THREE.Object3D, H: MonHelpers, x: number, y: number, z: number, s = 1, color = 0xffc878): THREE.Group {
   const lm = lampMats(H);

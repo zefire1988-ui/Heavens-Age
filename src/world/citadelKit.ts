@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { addLantern, addBrazier, addWindow, type MonHelpers, type BuildMats, type SpinItem } from './buildings';
+import { groundProp } from './townGround';
 
 export interface KitMats {
   house: BuildMats;
@@ -633,54 +634,57 @@ export function kasbahHouse(H: MonHelpers, M: KitMats, parent: THREE.Object3D, c
 }
 
 // ---------------- Market square, well, waystone ----------------
-export function marketStall(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, ry: number, clothIdx: number, lanternColor = 0xffc878): void {
-  const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; parent.add(g);
+/** Market stall with its lowest stone footing at local y = 0. `baseY` is the surface top it stands on. */
+export function marketStall(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, ry: number, clothIdx: number, lanternColor = 0xffc878, baseY = 0): void {
+  const g = new THREE.Group(); g.position.set(cx, baseY, cz); g.rotation.y = ry; parent.add(g); groundProp(g, 'market-stall');
   const cloth = M.cloth[clothIdx % M.cloth.length];
   const posts: [number, number, number][] = [[-1.95, -1.25, 3.5], [1.95, -1.25, 3.5], [-1.95, 1.25, 2.95], [1.95, 1.25, 2.95]];
-  for (const [px, pz, ph] of posts) { H.box(g, M.timber, 0.17, ph, 0.17, px, ph / 2 + 0.58, pz); H.box(g, M.stone, 0.42, 0.34, 0.42, px, 0.75, pz); }
-  H.box(g, M.timber, 4.3, 0.16, 0.16, 0, 3.2, -1.25);
-  H.box(g, M.timber, 4.3, 0.16, 0.16, 0, 2.92, 1.25);
+  for (const [px, pz, ph] of posts) { H.box(g, M.timber, 0.17, ph, 0.17, px, ph / 2, pz); H.box(g, M.stone, 0.42, 0.34, 0.42, px, 0.17, pz); }
+  H.box(g, M.timber, 4.3, 0.16, 0.16, 0, 2.62, -1.25);
+  H.box(g, M.timber, 4.3, 0.16, 0.16, 0, 2.34, 1.25);
   // counter with plank top and front boards
-  H.box(g, M.timber, 4.0, 0.9, 0.22, 0, 1.35, 0.95);
-  H.box(g, M.timber, 4.2, 0.14, 1.5, 0, 1.85, 0.35);
-  for (const sx of [-1, 1]) H.box(g, M.timber, 0.2, 1.15, 1.2, sx * 1.85, 1.3, 0.35);
+  H.box(g, M.timber, 4.0, 0.9, 0.22, 0, 0.77, 0.95);
+  H.box(g, M.timber, 4.2, 0.14, 1.5, 0, 1.27, 0.35);
+  for (const sx of [-1, 1]) H.box(g, M.timber, 0.2, 1.15, 1.2, sx * 1.85, 0.72, 0.35);
   // striped awning: two cloth panels with a light stripe, pitched toward the street
-  H.box(g, cloth, 4.7, 0.1, 2.9, 0, 3.3, 0.0, 0, 0.22, 0);
-  H.box(g, M.cloth[(clothIdx + 1) % M.cloth.length], 4.72, 0.06, 0.55, 0, 3.05, 1.32, 0, 0.22, 0);
-  H.box(g, cloth, 4.7, 0.42, 0.08, 0, 2.86, 1.45, 0, 0, 0, false);
+  H.box(g, cloth, 4.7, 0.1, 2.9, 0, 2.72, 0.0, 0, 0.22, 0);
+  H.box(g, M.cloth[(clothIdx + 1) % M.cloth.length], 4.72, 0.06, 0.55, 0, 2.47, 1.32, 0, 0.22, 0);
+  H.box(g, cloth, 4.7, 0.42, 0.08, 0, 2.28, 1.45, 0, 0, 0, false);
   // goods: barrel, crate, basket, jars
-  H.cyl(g, M.timber, 0.36, 0.42, 0.85, -1.35, 2.35, 0.35, 8);
-  H.box(g, M.timber, 0.8, 0.62, 0.8, -0.4, 2.23, 0.3);
-  H.sphere(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.42, 0.65, 2.35, 0.35, 1, 0.8, 1);
-  H.cyl(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.2, 0.28, 0.55, 1.45, 2.2, 0.35, 8);
-  H.cyl(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.18, 0.26, 0.5, 1.72, 2.18, 0.2, 8);
+  H.cyl(g, M.timber, 0.36, 0.42, 0.85, -1.35, 1.77, 0.35, 8);
+  H.box(g, M.timber, 0.8, 0.62, 0.8, -0.4, 1.65, 0.3);
+  H.sphere(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.42, 0.65, 1.77, 0.35, 1, 0.8, 1);
+  H.cyl(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.2, 0.28, 0.55, 1.45, 1.62, 0.35, 8);
+  H.cyl(g, M.cloth[(clothIdx + 2) % M.cloth.length], 0.18, 0.26, 0.5, 1.72, 1.6, 0.2, 8);
   // small sign board
-  H.box(g, M.trim, 1.3, 0.5, 0.1, 0, 3.9, -1.2);
-  addLantern(g, H, 0, 2.55, -1.0, 0.9, lanternColor);
+  H.box(g, M.trim, 1.3, 0.5, 0.1, 0, 3.32, -1.2);
+  addLantern(g, H, 0, 1.97, -1.0, 0.9, lanternColor);
 }
 
-export function townWell(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, r = 1.6): number {
-  const g = new THREE.Group(); g.position.set(cx, 0, cz); parent.add(g);
-  H.cyl(g, M.stone, r * 0.9, r * 1.06, 0.4, 0, 0.75, 0, 12);
-  H.cyl(g, M.stone, r * 0.86, r * 0.95, 1.15, 0, 1.45, 0, 12);
-  H.cyl(g, M.dark, r * 0.72, r * 0.72, 0.12, 0, 2.02, 0, 12, 0, 0, 0, false);
-  for (const sx of [-1, 1]) { H.box(g, M.timber, 0.22, 2.7, 0.22, sx * (r * 0.86), 3.15, 0); H.box(g, M.stone, 0.5, 0.36, 0.5, sx * (r * 0.86), 0.78, 0); }
-  H.cyl(g, M.timber, 0.12, 0.12, r * 1.9, 0, 3.3, 0, 8, 0, 0, Math.PI / 2);
-  H.box(g, M.iron, 0.08, 0.08, 0.7, 0, 3.25, r * 0.5, 0, 0, 0, false);
-  H.cyl(g, M.timber, 0.2, 0.24, 0.42, 0, 2.6, r * 0.72, 8);
-  gableRoof(H, M.roof, M.timber, g, r * 2.3, r * 2.1, 4.35, r * 0.8, { over: 0.25, overZ: 0.25 });
-  H.box(g, M.timber, 0.16, 0.5, 0.16, 0, 4.3, 0, 0, 0, 0, false);
-  return 5.6;
+/** Town well with its lowest stone ring at local y = 0. `baseY` is the surface top it stands on. */
+export function townWell(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, r = 1.6, baseY = 0): number {
+  const g = new THREE.Group(); g.position.set(cx, baseY, cz); parent.add(g); groundProp(g, 'well');
+  H.cyl(g, M.stone, r * 0.9, r * 1.06, 0.4, 0, 0.2, 0, 12);
+  H.cyl(g, M.stone, r * 0.86, r * 0.95, 1.15, 0, 0.9, 0, 12);
+  H.cyl(g, M.dark, r * 0.72, r * 0.72, 0.12, 0, 1.47, 0, 12, 0, 0, 0, false);
+  for (const sx of [-1, 1]) { H.box(g, M.timber, 0.22, 2.7, 0.22, sx * (r * 0.86), 2.6, 0); H.box(g, M.stone, 0.5, 0.36, 0.5, sx * (r * 0.86), 0.23, 0); }
+  H.cyl(g, M.timber, 0.12, 0.12, r * 1.9, 0, 2.75, 0, 8, 0, 0, Math.PI / 2);
+  H.box(g, M.iron, 0.08, 0.08, 0.7, 0, 2.7, r * 0.5, 0, 0, 0, false);
+  H.cyl(g, M.timber, 0.2, 0.24, 0.42, 0, 2.05, r * 0.72, 8);
+  gableRoof(H, M.roof, M.timber, g, r * 2.3, r * 2.1, 3.8, r * 0.8, { over: 0.25, overZ: 0.25 });
+  H.box(g, M.timber, 0.16, 0.5, 0.16, 0, 3.75, 0, 0, 0, 0, false);
+  return 5.05;
 }
 
-export function waystone(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, ry: number): void {
-  const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; parent.add(g);
-  H.box(g, M.stone, 2.8, 0.55, 2.8, 0, 0.85, 0);
-  H.box(g, M.stone, 2.2, 0.5, 2.2, 0, 1.37, 0);
-  H.cyl(g, M.stone, 0.42, 0.82, 2.7, 0, 2.9, 0, 6);
-  H.cyl(g, M.trim, 0.2, 0.36, 0.42, 0, 4.4, 0, 6);
-  for (const sz of [-1, 1]) { H.cyl(g, M.glow, 0.42, 0.42, 0.1, 0, 3.25, sz * 0.52, 10, Math.PI / 2, 0, 0, false); H.cyl(g, M.stone, 0.55, 0.55, 0.08, 0, 3.25, sz * 0.48, 10, Math.PI / 2, 0, 0, false); }
-  H.box(g, M.banner, 0.12, 1.7, 0.9, 0.95, 3.7, 0, 0, 0, 0, false);
+/** Waystone with its lowest stone step at local y = 0. `baseY` is the surface top it stands on. */
+export function waystone(H: MonHelpers, M: KitMats, parent: THREE.Object3D, cx: number, cz: number, ry: number, baseY = 0): void {
+  const g = new THREE.Group(); g.position.set(cx, baseY, cz); g.rotation.y = ry; parent.add(g); groundProp(g, 'waystone');
+  H.box(g, M.stone, 2.8, 0.55, 2.8, 0, 0.275, 0);
+  H.box(g, M.stone, 2.2, 0.5, 2.2, 0, 0.795, 0);
+  H.cyl(g, M.stone, 0.42, 0.82, 2.7, 0, 2.325, 0, 6);
+  H.cyl(g, M.trim, 0.2, 0.36, 0.42, 0, 3.825, 0, 6);
+  for (const sz of [-1, 1]) { H.cyl(g, M.glow, 0.42, 0.42, 0.1, 0, 2.675, sz * 0.52, 10, Math.PI / 2, 0, 0, false); H.cyl(g, M.stone, 0.55, 0.55, 0.08, 0, 2.675, sz * 0.48, 10, Math.PI / 2, 0, 0, false); }
+  H.box(g, M.banner, 0.12, 1.7, 0.9, 0.95, 3.125, 0, 0, 0, 0, false);
 }
 
 // ---------------- Desert and palace shapes ----------------
