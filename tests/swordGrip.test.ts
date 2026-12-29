@@ -30,12 +30,13 @@ const DT = 1 / 60;
 type Driver = { name: string; frames: number; anim: (i: number, t: number) => RigAnim };
 
 function clips(): Driver[] {
-  const oneShot = (name: string, field: 'attack' | 'cast' | 'hit' | 'dodge' | 'jump'): Driver => ({
+  const oneShot = (name: string, field: 'attack' | 'cast' | 'hit' | 'dodge' | 'jump', variant = 0): Driver => ({
     name, frames: 61,
     anim: (i) => {
       const p = i / 60;
       const a: RigAnim = { state: field === 'hit' || field === 'dodge' || field === 'jump' ? 'idle' : field, move: 0, attack: -1, cast: -1 };
       a[field] = p;
+      if (field === 'attack') a.variant = variant;
       return a;
     }
   });
@@ -44,6 +45,8 @@ function clips(): Driver[] {
     { name: 'walk', frames: 120, anim: () => ({ state: 'walk', move: 1, attack: -1, cast: -1, speed: 1.5 }) },
     { name: 'run', frames: 120, anim: () => ({ state: 'run', move: 1, attack: -1, cast: -1, speed: 8.6 }) },
     oneShot('attack', 'attack'),
+    oneShot('attack-slash', 'attack', 3),
+    oneShot('attack-cross', 'attack', 4),
     oneShot('cast', 'cast'),
     oneShot('hit', 'hit'),
     oneShot('dodge', 'dodge'),

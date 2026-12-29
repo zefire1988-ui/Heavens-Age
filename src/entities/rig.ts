@@ -22,7 +22,7 @@ import { SWORD_GRIP_Y, collectionSwordFallbackMats, type CollectionSwordMaterial
 import {
   collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
 } from './swordCollection';
-import { poseBlendK, BLEND_OUT } from '../../shared/anim';
+import { poseBlendK, BLEND_OUT, SWING_SHAPES } from '../../shared/anim';
 import { ARMOR_BY_ID, type ArmorPiece } from '../../shared/armorSets';
 import { armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
 
@@ -1145,8 +1145,9 @@ const ATK_BL_RZ = [0, 0.24, 0.52, 0.4, 0.26, 0];
 const ATK_BL_FX = [0, 0.85, 2.2, 1.62, 1.05, 0];
 const ATK_BL_LA = [0, 0.22, -0.55, -0.4, -0.2, 0];
 const ATK_BL_LF = [0, -0.2, -0.55, -0.4, -0.15, 0];
-// Swing variants (see swingVariant in shared/anim.ts): 0 diagonal cut (tables above), 1 overhead cleave, 2 rising
-// backhand. Same key times as ATK_T, so the phase timestamps in shared/anim.ts hold for every variant.
+// Swing variants (see swingVariant and swingClip in shared/anim.ts): 0 diagonal cut (tables above), 1 overhead cleave,
+// 2 rising backhand. Variants 1 and 2 share the key times of ATK_T; variants 3 (slash) and 4 (cross slash) carry their
+// own key times below, timed to their own phase tables in shared/anim.ts.
 const SW1_BL_RX = [0, -1.9, -1.5, -1.05, -0.64, 0];
 const SW1_BL_RZ = [0, 0.1, 0.06, 0.05, 0.03, 0];
 const SW1_BL_FX = [0, 1.0, 1.72, 1.32, 0.86, 0];
@@ -1170,6 +1171,34 @@ const SW0_YAW = [0, 0.42, -0.58, -0.66, -0.34, 0];
 const SW0_PITCH = [0, -0.1, 0.26, 0.2, 0.1, 0];
 const SW0_BZ = [0, -0.05, 0.15, 0.12, 0.055, 0];
 const SW0_STANCE = [0, 0.55, 1, 1, 0.85, 0];
+// Variant 3 (slash): one fast diagonal sweep of the greatsword from high on the right side down across the body to
+// the lower left. Keys: idle, wind-up high right, contact in front of the chest (game contact p = 0.50), follow-through
+// low left, settle, idle. All segments use the smoothstep curve; the strike segment is short, so the sweep is fast
+// without a velocity pop. Lunge peaks at contact and the front foot steps back in recovery.
+const SL_T = [0, 0.25, 0.47, 0.63, 0.82, 1];
+const SL_BL_RX = [0, -1.9, -0.9, -0.8, -0.48, 0];
+const SL_BL_RZ = [0, 0.65, 0.25, -0.45, -0.22, 0];
+const SL_BL_FX = [0, 1.2, 2.35, 2.3, 1.1, 0];
+const SL_BL_LA = [0, 0.28, -0.58, -0.46, -0.22, 0];
+const SL_BL_LF = [0, -0.22, -0.58, -0.44, -0.16, 0];
+const SL_YAW = [0, 0.5, -0.78, -0.8, -0.42, 0];
+const SL_PITCH = [0, -0.1, 0.3, 0.26, 0.12, 0];
+const SL_BZ = [0, -0.05, 0.2, 0.16, 0.08, 0];
+const SL_STANCE = [0, 0.65, 1, 1, 0.85, 0];
+// Variant 4 (cross slash): two sweeps in quick sequence that cross in front of the hero. Keys: idle, wind-up upper
+// left, first contact in front (game contact p = 0.34), first sweep ends lower right, chamber up to upper right,
+// second sweep crosses to lower left, settle, idle. The chamber key changes direction with smoothstep so the turn is
+// organic; both sweeps sit inside the active window so the blade trail draws the full cross.
+const CR_T = [0, 0.12, 0.31, 0.45, 0.56, 0.70, 0.84, 1];
+const CR_BL_RX = [0, -1.75, -0.9, -0.8, -1.8, -0.8, -0.85, 0];
+const CR_BL_RZ = [0, -0.75, 0.1, 0.45, 0.7, -0.35, -0.45, 0];
+const CR_BL_FX = [0, 2.2, 2.35, 2.3, 1.4, 2.3, 2.25, 0];
+const CR_BL_LA = [0, 0.2, -0.5, -0.45, 0.25, -0.5, -0.48, 0];
+const CR_BL_LF = [0, -0.2, -0.55, -0.45, -0.25, -0.55, -0.5, 0];
+const CR_YAW = [0, -0.6, -0.45, -0.15, 0.42, -0.72, -0.7, 0];
+const CR_PITCH = [0, -0.08, 0.26, 0.22, -0.06, 0.28, 0.22, 0];
+const CR_BZ = [0, -0.05, 0.18, 0.22, 0.2, 0.22, 0.18, 0];
+const CR_STANCE = [0, 0.7, 1, 1, 1, 1, 1, 0];
 const CAST_T = [0, 0.25, 0.55, 0.72, 0.85, 1];
 const CAST_BL_RX = [0, -1.45, -1.7, -1.2, -1.0, 0];
 const CAST_BL_RZ = [0, 0.24, 0.3, 0.2, 0.15, 0];
@@ -1508,7 +1537,7 @@ export interface RigAnim {
   dodge?: number;
   /** 0..1 progress of the jump / fall / landing clip, -1 or omitted when inactive. Optional. */
   jump?: number;
-  /** Swing shape of the attack clip: 0 diagonal cut, 1 overhead cleave, 2 rising backhand. Omitted = 0. */
+  /** Swing shape of the attack clip: 0 diagonal cut, 1 overhead cleave, 2 rising backhand, 3 slash, 4 cross slash. Omitted = 0. */
   variant?: number;
 }
 export interface HeroStats { detail: HeroDetail; triangles: number; meshDraws: number; sprites: number; materials: string[] }
@@ -3004,12 +3033,18 @@ export class HeroRig {
     if (anim.attack >= 0) {
       clipOn = true;
       const p = anim.attack;
-      const variant = anim.variant !== undefined ? ((anim.variant % 3) + 3) % 3 : 0;
-      // Forward step of the front foot: lifts in the windup and plants before contact.
+      const variant = anim.variant !== undefined ? ((anim.variant % SWING_SHAPES) + SWING_SHAPES) % SWING_SHAPES : 0;
+      // Forward step of the front foot: lifts in the windup and plants before contact. In recovery the foot lifts and
+      // steps back to its start spot, so the hero ends the swing on the start pose.
       if (p < 0.26) {
         const u = (p - 0.06) / 0.2;
         if (u > 0) { tStep = smooth01(u); tLift = Math.sin(Math.PI * (u > 1 ? 1 : u)) * 0.075; }
       } else { tStep = 1; }
+      if (p >= 0.8) {
+        const u = (p - 0.8) / 0.2;
+        tStep = 1 - smooth01(u);
+        tLift = Math.sin(Math.PI * u) * 0.05;
+      }
       const lead = smooth01(p / 0.12) * (1 - smooth01((p - 0.86) / 0.14));
       const pb = p + 0.028 * lead;   // hips
       const pc = p - 0.012 * lead;   // chest twist
@@ -3017,8 +3052,20 @@ export class HeroRig {
       if (bladeMelee) {
         // Greatsword / blade: windup lifts the blade, a fast-in / slow-out snap swings it through the target,
         // follow-through overshoots in the keys and settles. Variant 0 diagonal cut, 1 overhead cleave, 2 rising
-        // backhand.
-        if (variant === 1) {
+        // backhand, 3 slash (one diagonal sweep high right to low left), 4 cross slash (upper left to lower right,
+        // then upper right to lower left). Variants 3 and 4 align their contact key with the game contact frame and
+        // use smoothstep on every segment for a clean, organic curve in wind-up, contact and recovery.
+        if (variant === 3) {
+          tRx = key(SL_T, SL_BL_RX, pa); tRz = key(SL_T, SL_BL_RZ, pa); tFx = key(SL_T, SL_BL_FX, pa);
+          tLax = key(SL_T, SL_BL_LA, pa); tLfx = key(SL_T, SL_BL_LF, pa);
+          tYaw = key(SL_T, SL_YAW, pc); tPitch = key(SL_T, SL_PITCH, pb); tBz = key(SL_T, SL_BZ, pb);
+          tStance = key(SL_T, SL_STANCE, pb);
+        } else if (variant === 4) {
+          tRx = key(CR_T, CR_BL_RX, pa); tRz = key(CR_T, CR_BL_RZ, pa); tFx = key(CR_T, CR_BL_FX, pa);
+          tLax = key(CR_T, CR_BL_LA, pa); tLfx = key(CR_T, CR_BL_LF, pa);
+          tYaw = key(CR_T, CR_YAW, pc); tPitch = key(CR_T, CR_PITCH, pb); tBz = key(CR_T, CR_BZ, pb);
+          tStance = key(CR_T, CR_STANCE, pb);
+        } else if (variant === 1) {
           tRx = key(ATK_T, SW1_BL_RX, pa, 2); tRz = key(ATK_T, SW1_BL_RZ, pa, 2); tFx = key(ATK_T, SW1_BL_FX, pa, 2);
           tLax = key(ATK_T, SW1_BL_LA, pa, 2); tLfx = key(ATK_T, SW1_BL_LF, pa, 2);
           tYaw = key(ATK_T, SW1_YAW, pc, 2); tPitch = key(ATK_T, SW1_PITCH, pb, 2); tBz = key(ATK_T, SW1_BZ, pb, 2);
@@ -3037,7 +3084,8 @@ export class HeroRig {
       } else if (!this.ranged) {
         // Melee chop: the arm lifts back and overhead, then swings down to the guard in front. Variant 1 is a flatter
         // diagonal sweep, variant 2 rises across the other way. Chained envelopes all return to zero at the end.
-        const lift = variant === 1 ? 0.82 : 1, yawK = variant === 2 ? -0.85 : 1;
+        const chopVariant = variant === 3 ? 1 : variant === 4 ? 2 : variant;
+        const lift = chopVariant === 1 ? 0.82 : 1, yawK = chopVariant === 2 ? -0.85 : 1;
         const e1 = smooth01(pa / 0.28), e2 = easeOut3((pa - 0.28) / 0.24), e3 = smooth01((pa - 0.52) / 0.2), e4 = smooth01((pa - 0.72) / 0.28);
         const gx = -0.2 - rest.ax, gf = -0.82 - rest.fx;
         tRz = 0.22 * e1 - 0.22 * e2;

@@ -28,7 +28,7 @@ const ctx2d: any = new Proxy({}, {
 import * as THREE from 'three';
 import {
   ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, BLEND_IN, BLEND_OUT,
-  HITSTOP, swingVariant, inActive, reachedContact, poseBlendK, mobSwingAngle, contactTime, easeOut3
+  HITSTOP, SWING_CLIPS, swingVariant, swingClip, inActive, reachedContact, poseBlendK, mobSwingAngle, contactTime, easeOut3
 } from '../shared/anim';
 import { HeroRig, type RigAnim } from '../src/entities/rig';
 
@@ -63,9 +63,10 @@ test('phase model: every clip has ordered windup, active, contact, recovery and 
   // Wiring: the game reads the phase table instead of hard-coded guesses.
   const gm = src('../src/core/game.ts');
   assert.ok(/prev < ph\.contact && this\.attackAnim >= ph\.contact\) this\.resolveBasicStrike\(\)/.test(gm), 'basic attack lands on the contact frame');
-  assert.ok(/this\.attackAnim >= \(this\.attackMelee \? ATTACK_PHASES\.chain : RANGED_PHASES\.chain\)/.test(gm), 'chain point read from the phase table');
-  assert.ok(/inActive\(this\.attackAnim, this\.attackKind === 'basic' && !this\.attackMelee \? RANGED_PHASES : ATTACK_PHASES\)\) return false/.test(gm), 'dodge uses the active window');
-  assert.ok(/inActive\(this\.attackAnim, this\.attackKind === 'basic' && !this\.attackMelee \? RANGED_PHASES : ATTACK_PHASES\)/.test(gm.slice(gm.indexOf('updateBladeTrail'))), 'blade trail follows the active window');
+  assert.ok(/this\.attackVariant = swingVariant\(this\.comboCount\+\+\);[\s\S]{0,320}const clip = swingClip\(this\.attackVariant\); this\.attackPhases = clip\.phases; this\.attackDur = clip\.dur;/.test(gm), 'basic swing picks the clip and phase table of its shape');
+  assert.ok(/this\.attackAnim >= this\.attackPhases\.chain/.test(gm), 'chain point read from the phase table');
+  assert.ok(/inActive\(this\.attackAnim, this\.attackPhases\)\) return false/.test(gm), 'dodge uses the active window');
+  assert.ok(/inActive\(this\.attackAnim, this\.attackPhases\)/.test(gm.slice(gm.indexOf('updateBladeTrail'))), 'blade trail follows the active window');
   assert.ok(/contactTime\(CAST_DUR, CAST_PHASES\), \(\) => \{[\s\S]{0,600}HITSTOP\.heavy/.test(gm), 'heavy skill impact and hit-stop at the cast contact frame');
   assert.ok(/contactTime\(MOB_ATTACK_DUR, ATTACK_PHASES\)/.test(gm), 'monster strike resolves on the contact frame');
   assert.ok(/HITSTOP\.finisher/.test(gm), 'boss slam uses the finisher hit-stop');
@@ -100,17 +101,17 @@ test('blending: fast ease-in, slower release, frame-rate independent', () => {
   assert.ok(/this\.relT = sdt > 0 \? Math\.min\(1, this\.relT \+ sdt \/ BLEND_OUT\) : 1/.test(rig), 'release is a fixed BLEND_OUT blend, driven by the game clock');
 });
 
-test('swing variants cycle diagonal, overhead, backhand and stay inside human limits', () => {
-  assert.deepEqual([0, 1, 2, 3, 4, 5].map(swingVariant), [0, 1, 2, 0, 1, 2]);
+test('swing variants cycle slash, cross slash and the three classic cuts and stay inside human limits', () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(swingVariant), [3, 4, 0, 1, 2, 3, 4, 0]);
   assert.equal(swingVariant(-1), 2, 'negative chain counts wrap safely');
-  // Three distinguishable swing shapes, each safe for the joints and each ending exactly on the idle pose.
+  // Five distinguishable swing shapes, each safe for the joints and each ending exactly on the idle pose.
   const sample = (rig: HeroRig, p: number, variant: number): THREE.Vector3 => {
-    rig.update(DT, p * 0.44, { state: 'attack', move: 0, attack: p, cast: -1, variant });
+    rig.update(DT, p * swingClip(variant).dur, { state: 'attack', move: 0, attack: p, cast: -1, variant });
     rig.root.updateMatrixWorld(true);
     return rig.sockets.handR.getWorldPosition(new THREE.Vector3());
   };
   const contactPos: THREE.Vector3[][] = [];
-  for (const variant of [0, 1, 2]) {
+  for (const variant of [0, 1, 2, 3, 4]) {
     const rig = mk();
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= 30; i++) {
@@ -126,7 +127,8 @@ test('swing variants cycle diagonal, overhead, backhand and stay inside human li
       lim(rig.torso.rotation.x, -0.6, 0.8, 'torso.x'); lim(rig.torso.rotation.y, -0.95, 0.95, 'torso.y'); lim(rig.torso.rotation.z, -0.25, 0.25, 'torso.z');
       lim(rig.head.rotation.x, -0.5, 0.5, 'head.x'); lim(rig.head.rotation.y, -0.4, 0.4, 'head.y');
     }
-    contactPos.push([pts[13], pts[14]]); // around the contact frame (p = 0.43-0.47)
+    const ci = Math.round(swingClip(variant).phases.contact * 30);
+    contactPos.push([pts[ci], pts[Math.min(30, ci + 1)]]); // around the contact frame of this shape
     // Start and end: on the idle pose (fresh rigs, zero step, exact).
     const a = mk(); a.update(0, 0, IDLE);
     const basePts: number[] = [];
@@ -142,11 +144,14 @@ test('swing variants cycle diagonal, overhead, backhand and stay inside human li
       assert.ok(d < 1e-3, `variant ${variant} at progress ${p} differs from idle by ${d.toFixed(5)}`);
     }
   }
-  // The three variants really move the sword hand differently at contact: no two swings look copied.
-  for (let i = 0; i < 3; i++) for (let j = i + 1; j < 3; j++) {
+  // The five shapes really move the sword hand differently at contact: no two swings look copied.
+  for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) {
     const d = Math.min(contactPos[i][0].distanceTo(contactPos[j][0]), contactPos[i][1].distanceTo(contactPos[j][1]));
     assert.ok(d > 0.12, `variants ${i} and ${j} hand positions differ at contact (${d.toFixed(3)} m)`);
   }
+  // Clip lengths differ between shapes, so repeated swings do not share one fixed tempo.
+  const durs = SWING_CLIPS.map((c) => c.dur);
+  assert.ok(new Set(durs).size >= 4, `swing clip lengths vary (${durs.join(', ')})`);
 });
 
 test('a cancelled or chained swing blends out instead of cutting, and settles on the idle pose', () => {
@@ -219,11 +224,12 @@ test('monster swing helper: raise, fast slam, ease back; input buffer and hit-st
   assert.ok(/this\.attackBuffer = Math\.max\(0, this\.attackBuffer - dt\)/.test(gm), 'buffer counts down on real time, not animation time');
   assert.ok(/private startBasicSwing\(basic: BasicAttack\)/.test(gm) && /this\.atkCd = 0\.72 \/ Math\.min\(2\.5, haste\)/.test(gm), 'cooldown rule unchanged');
   assert.ok(/this\.attackVariant = swingVariant\(this\.comboCount\+\+\)/.test(gm), 'chained swings cycle the variant');
+  assert.ok(/this\.attackAnim \+= adt \/ this\.attackDur/.test(gm), 'swing clock runs with the shape clip length');
   // Hit-stop freezes visuals only: the simulation step no longer slows for it, and animDt feeds the animation clocks.
   assert.ok(!/this\.hitStop > 0\) \{ this\.hitStop = Math\.max\(0, this\.hitStop - dt\); sdt = dt \* 0\.08; \}/.test(gm), 'hit-stop no longer slows the gameplay step');
   assert.ok(/if \(this\.hitStop > 0\) this\.hitStop = Math\.max\(0, this\.hitStop - dt\);\n\s*else if \(sm < 1\) sdt = dt \* sm;\n\s*this\.animDt = this\.hitStop > 0 \? 0 : sdt;/.test(gm), 'hit-stop only zeroes the animation step');
   assert.ok(/this\.rig\.update\(this\.animDt, this\.animTime, ra\)/.test(gm), 'hero rig runs on the frozen-able animation clock');
-  assert.ok(/this\.attackAnim \+= adt \/ ATTACK_DUR/.test(gm) && /this\.heroHitAnim \+= adt \/ 0\.32/.test(gm), 'clip clocks run on animDt');
+  assert.ok(/this\.attackAnim \+= adt \/ this\.attackDur/.test(gm) && /this\.heroHitAnim \+= adt \/ 0\.32/.test(gm), 'clip clocks run on animDt');
   assert.ok(/m\.attackAnim \+= this\.animDt \/ MOB_ATTACK_DUR/.test(gm) && /m\.hitT = Math\.max\(0, m\.hitT - this\.animDt\)/.test(gm), 'monster swing and flinch hold during hit-stop');
   assert.ok(/mobSwingAngle\(m\.attackAnim\)/.test(gm), 'monster arms use the shared phase swing');
   assert.ok(/a\.attackAnim \+= this\.animDt \/ ATTACK_DUR/.test(gm), 'party allies use the same clip and blend');
