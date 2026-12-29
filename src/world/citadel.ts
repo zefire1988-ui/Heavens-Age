@@ -20,6 +20,7 @@ import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, worldHeight } from '../../shared/world-data';
 import { CITADEL_SPEC, CITADEL_APRON_END, citadelSurfaceTop } from '../../shared/citadelSpec';
 import { groundProp, auditGroundProps } from './townGround';
+import { addTeleportCrystal } from './teleportCrystal';
 import { applyCamFade } from './camFade';
 import {
   mergeCitadel, towerRound, towerSquare, gateBlock, keepTower, chapel, timberHouse, kasbahHouse,
@@ -675,5 +676,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   g.traverse((o: any) => {
     if (o.isMesh && o.userData.merged && o.material && o.material.isMeshStandardMaterial) applyCamFade(o.material);
   });
+  // Teleport crystal in the grand court: a decor group, so the merge pass leaves it on its own. It uses the shared
+  // geometry and materials, so the crystal looks identical in all nine citadels.
+  g.add(addTeleportCrystal());
   g.userData.citadel = { id, name: CITADEL_DESIGNS[id].citadel, landmark: CITADEL_DESIGNS[id].landmark, sourceMeshes: stats.source, drawBuckets: stats.buckets, tris: stats.tris };
 }

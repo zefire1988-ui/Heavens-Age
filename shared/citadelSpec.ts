@@ -144,6 +144,13 @@ export const COURT_PROPS = {
   ],
   well: { x: -20, z: -24, r: 1.6 },
   waystone: { x: 20, z: 24, r: 1.1 },
+  /**
+   * Teleport crystal in the open north-east quarter of the grand court: clear of the well, the four market stalls,
+   * the waystone, the corner braziers/banners and the avenue lanes. `r` is the solid footprint radius (blocks
+   * walking); `arrivalDx`/`arrivalDz` is the hero landing spot beside it, facing the crystal at `arrivalYaw`;
+   * `height` is the crystal body height in metres.
+   */
+  teleportCrystal: { x: 19.5, z: -20.5, r: 1.05, interactRadius: 5.5, arrivalDx: -3.6, arrivalDz: 0, arrivalYaw: Math.PI / 2, height: 3.8 },
   /** Central monument footprint blocked for walking (the plinth of the continent monument). */
   monument: { hx: 14, hz: 11 }
 } as const;

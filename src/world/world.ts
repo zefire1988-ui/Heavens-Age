@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, type QualityName } from '../../shared/constants';
 import { TOWN_FLATS, CAPITAL_PLATEAU, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
-import { CITADEL_SPEC } from '../../shared/citadelSpec';
+import { CITADEL_SPEC, COURT_PROPS } from '../../shared/citadelSpec';
 import { anyBlockerContains, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
 import type { ContinentDef } from '../../shared/types-extra';
@@ -23,6 +23,8 @@ import { buildCitadelField } from './citadelField';
 import { collectCamBlockers, pickTownArrivalIn, type TownArrival } from './townClear';
 import { safeZoneRadius, inTownTreeClear } from '../core/spawnRules';
 import { ensureTownTexLoad, townTexTierFor } from '../core/townTex4k';
+import { ensureCrystalTexLoad, crystalTexTierFor } from '../core/crystalTex4k';
+import { animateTeleportCrystal, CRYSTAL_NODE } from './teleportCrystal';
 import { applyGateOpenings, fieldHalfForTown } from './townGates';
 import { buildTownWilds } from './wildsBuild';
 
@@ -636,6 +638,9 @@ export class World {
   private portalGroup = new THREE.Group();
   private backdrop = new THREE.Group();
   private spin: { obj: THREE.Object3D; sx: number; sy: number; sz: number; baseY: number; bob: number }[] = [];
+  /** Citadel teleport crystals on the current continent (one per capital) and their animated groups. */
+  private crystals: { townId: string; x: number; z: number }[] = [];
+  private crystalGroups: THREE.Group[] = [];
   npcs: NpcInfo[] = [];
   portals: PortalInfo[] = [];
   townInfos: TownInfo[] = [];
@@ -1502,6 +1507,8 @@ export class World {
     this.disposeGroup(this.townGroup);
     this.npcs = [];
     this.townInfos = [];
+    this.crystals = [];
+    this.crystalGroups = [];
     const towns = this.content.towns.filter((t) => t.continent === c.id);
     for (const t of towns) {
       if (t.capital) {
@@ -1511,6 +1518,10 @@ export class World {
         this.townGroup.add(g);
         this.townInfos.push({ id: t.id, name: t.name, x: t.x, z: t.z, y: t.y, capital: true });
         buildCitadel(g, t, c, { helpers: { mat, glowSprite, box, cyl, sphere }, spin: this.spin, npcs: this.npcs, ownedTownId: this.ownedTownId, owner: this.citadelOwners[c.id] ?? null, event: this.holidayEvent, lamps: this.lamps, npcDetail: this.quality === 'low' ? 'low' : 'high' });
+        const crystal = g.getObjectByName(CRYSTAL_NODE);
+        if (crystal) this.crystalGroups.push(crystal as THREE.Group);
+        const cc = COURT_PROPS.teleportCrystal;
+        this.crystals.push({ townId: t.id, x: t.x + cc.x, z: t.z + cc.z });
         g.add(buildSafeZoneRing(t));
         g.add(buildTownWilds(t));
       } else this.buildTown(t, c);
@@ -2121,7 +2132,10 @@ export class World {
   private updateTownLook(dt: number, px: number, pz: number): void {
     const target = this.inCitadelSquare(px, pz) ? 1 : 0;
     this.townLook += (target - this.townLook) * Math.min(1, dt * 3.5);
-    if (this.nearCapital(px, pz, CAPITAL_PLATEAU.r1)) ensureTownTexLoad(townTexTierFor(this.quality));
+    if (this.nearCapital(px, pz, CAPITAL_PLATEAU.r1)) {
+      ensureTownTexLoad(townTexTierFor(this.quality));
+      ensureCrystalTexLoad(crystalTexTierFor(this.quality));
+    }
   }
 
   update(dt: number, time: number, px: number, py: number, pz: number, playerContin: number): void {
@@ -2167,6 +2181,8 @@ export class World {
       s.obj.rotation.x += s.sx * dt; s.obj.rotation.y += s.sy * dt; s.obj.rotation.z += s.sz * dt;
       if (s.bob > 0) s.obj.position.y = s.baseY + Math.sin(time * 0.8 + i) * s.bob;
     }
+    // Citadel teleport crystals: slow turn, slow float and a soft light pulse (scalars only, no allocations).
+    for (let i = 0; i < this.crystalGroups.length; i++) animateTeleportCrystal(this.crystalGroups[i], time);
     // Service NPCs: gentle idle and turn to face the hero when close; far figures skip the work.
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
@@ -2191,6 +2207,25 @@ export class World {
     let best: PortalInfo | null = null; let bd = maxDist * maxDist;
     for (let i = 0; i < this.portals.length; i++) { const n = this.portals[i]; const dx = n.x - x, dz = n.z - z; const d = dx * dx + dz * dz; if (d < bd) { bd = d; best = n; } }
     return best;
+  }
+  /** Nearest citadel teleport crystal on the current continent, or null when the hero is not close to one. */
+  nearestCrystal(x: number, z: number, maxDist = 5.5): { townId: string; x: number; z: number } | null {
+    let best: { townId: string; x: number; z: number } | null = null; let bd = maxDist * maxDist;
+    for (let i = 0; i < this.crystals.length; i++) {
+      const c = this.crystals[i]; const dx = c.x - x, dz = c.z - z; const d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+  /**
+   * Landing spot beside the citadel crystal of `townId` (world coordinates and facing yaw), or null. Reads the
+   * shared town flats, so a crystal on any continent can be the destination before that continent is built.
+   */
+  crystalArrival(townId: string): { x: number; z: number; yaw: number } | null {
+    const flat = TOWN_FLATS.find((t) => t.id === townId && t.capital);
+    if (!flat) return null;
+    const cc = COURT_PROPS.teleportCrystal;
+    return { x: flat.x + cc.x + cc.arrivalDx, z: flat.z + cc.z + cc.arrivalDz, yaw: cc.arrivalYaw };
   }
   nearestTown(x: number, z: number, maxDist = 46): TownInfo | null {
     let best: TownInfo | null = null; let bd = maxDist * maxDist;

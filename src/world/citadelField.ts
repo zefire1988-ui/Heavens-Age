@@ -163,6 +163,8 @@ function interiorSample(dx: number, dz: number, floor: number, baseY: number, ou
   if (Math.hypot(dx - well.x, dz - well.z) <= well.r) { out.height = floor + 0.8; out.standable = false; return true; }
   const way = COURT_PROPS.waystone;
   if (Math.hypot(dx - way.x, dz - way.z) <= way.r) { out.height = floor + 1.0; out.standable = false; return true; }
+  const cr = COURT_PROPS.teleportCrystal;
+  if (Math.hypot(dx - cr.x, dz - cr.z) <= cr.r) { out.height = floor + 1.0; out.standable = false; return true; }
   return false;
 }
 

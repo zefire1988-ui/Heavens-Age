@@ -22,6 +22,7 @@ import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
 import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
+import { COURT_PROPS } from '../../shared/citadelSpec';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
 import { FASHION_SETS, findFashion } from '../../shared/fashion';
@@ -66,7 +67,7 @@ export interface GameUi {
   wakeHud(): void;
 }
 export interface PerfMetrics { frameMs: number; avgFrameMs: number; fps: number; loadMs: number; quality: QualityName; drawCalls: number; triangles: number; chunks: number; }
-export interface InteractTarget { type: 'npc' | 'portal' | 'exit'; label: string; npcType?: string; npcName?: string; townId?: string; portal?: DungeonDef; }
+export interface InteractTarget { type: 'npc' | 'portal' | 'exit' | 'crystal'; label: string; npcType?: string; npcName?: string; townId?: string; portal?: DungeonDef; }
 
 interface MobAbility { name: string; kind: string; pct: number; cd: number; range: number; radius: number; color: number; vfx: string; }
 interface Mob {
@@ -3045,11 +3046,15 @@ export class Game {
         const ex = this.dungeon.rt.exitPos; const dx = ex.x - this.pos.x, dz = ex.z - this.pos.z;
         if (dx * dx + dz * dz < 5.5 * 5.5) target = { type: 'exit', label: 'Leave Dungeon' };
       } else if (!this.arena) {
-        const npc = this.world.nearestNpc(this.pos.x, this.pos.z, 4.0);
-        if (npc) target = { type: 'npc', label: `Talk to ${npc.name}`, npcType: npc.type, npcName: npc.name, townId: npc.townId };
+        const crystal = this.world.nearestCrystal(this.pos.x, this.pos.z, COURT_PROPS.teleportCrystal.interactRadius);
+        if (crystal) target = { type: 'crystal', label: 'Use Teleport Crystal', townId: crystal.townId };
         if (!target) {
-          const portal = this.world.nearestPortal(this.pos.x, this.pos.z, 5.5);
-          if (portal) target = { type: 'portal', label: `Enter ${portal.name}`, portal: portal.def };
+          const npc = this.world.nearestNpc(this.pos.x, this.pos.z, 4.0);
+          if (npc) target = { type: 'npc', label: `Talk to ${npc.name}`, npcType: npc.type, npcName: npc.name, townId: npc.townId };
+          if (!target) {
+            const portal = this.world.nearestPortal(this.pos.x, this.pos.z, 5.5);
+            if (portal) target = { type: 'portal', label: `Enter ${portal.name}`, portal: portal.def };
+          }
         }
       }
     }
@@ -3060,6 +3065,7 @@ export class Game {
   interact(): void {
     const t = this.interactTarget; if (!t) return;
     if (t.type === 'exit') { this.exitDungeon(); return; }
+    if (t.type === 'crystal') { this.ui?.openService('teleport', 'Teleport Crystal', ''); return; }
     if (t.type === 'portal' && t.portal) { this.ui?.openDungeonPortal(t.portal); return; }
     if (t.type === 'npc' && t.npcType) {
       if (t.npcType === 'job') this.openJobMaster(t.npcName ?? 'Job Master');
@@ -3077,6 +3083,21 @@ export class Game {
     this.teleport(arrival ? arrival.x : t.x, arrival ? arrival.z : t.z + 34, t.continent);
     this.audio.play('portal');
     return { ok: true, message: `Travelled to ${t.name}.` };
+  }
+  /** Citadel crystal travel: opens all nine crystals and lands the hero beside the chosen one. */
+  teleportToCrystal(townId: string): { ok: boolean; message: string } {
+    const t = this.content.townsById.get(townId);
+    if (!t || !t.capital) return { ok: false, message: 'Unknown citadel crystal.' };
+    if (this.arena) return { ok: false, message: 'You cannot use a teleport crystal from the arena.' };
+    if (this.dungeon) return { ok: false, message: 'You cannot use a teleport crystal in a dungeon.' };
+    if (this.inCombat) return { ok: false, message: 'You cannot use a teleport crystal in combat.' };
+    const arrival = this.world.crystalArrival(t.id);
+    if (!arrival) return { ok: false, message: 'That citadel crystal is not lit.' };
+    if (!this.save.visitedTowns.includes(t.id)) this.save.visitedTowns.push(t.id);
+    this.yaw = arrival.yaw; this.camYaw = arrival.yaw;
+    this.teleport(arrival.x, arrival.z, t.continent);
+    this.audio.play('portal');
+    return { ok: true, message: `The crystal carries you to ${t.name}.` };
   }
   buyGuildhouse(): { ok: boolean; message: string } {
     if (this.save.guildhouse.owned) return { ok: false, message: 'You already own a guildhouse.' };
