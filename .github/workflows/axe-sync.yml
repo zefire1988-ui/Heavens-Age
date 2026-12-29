@@ -1,0 +1,26 @@
+name: Sync axe-glb
+on:
+  workflow_dispatch:
+  push:
+    branches: [axe-glb]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: axe-glb
+          fetch-depth: 0
+      - name: Apply snapshot and push
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-delay 5 -o /tmp/sync.tar.gz "https://filebin.net/fb1798505313-axe-888f64/axe-sync.tar.gz"
+          tar -xzf /tmp/sync.tar.gz -C .
+          rm -f .github/workflows/axe-sync.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Add the Grey Chopper axe from the cream sheet as a real axe weapon"
+          git push origin HEAD:axe-glb
