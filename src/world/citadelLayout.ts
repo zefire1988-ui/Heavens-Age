@@ -58,7 +58,7 @@ function bench(H: MonHelpers, M: KitMats, parent: THREE.Object3D, x: number, z: 
 }
 
 /** Paved avenues (24 m wide), octagonal grand court and open-ground plazas/gardens. Tops sit 1 mm proud of the floor. */
-export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, inlayM: THREE.Material, stoneM: THREE.Material): void {
+export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, inlayM: THREE.Material, stoneM: THREE.Material, id: number): void {
   // Paving top = CITADEL_PAVING_TOP (1 mm proud of the main stone slab). Every prop below stands on the surface
   // height at its own position (citadelSurfaceTop), never on the bare plateau (y = 0).
   const top = CITADEL_PAVING_TOP - 0.025;
@@ -134,7 +134,8 @@ export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, 
   for (const sx of [-1, 1]) planter(H, M, g, gx + sx * 20, gz, 22, true);
   bench(H, M, g, gx, gz - 4, false); bench(H, M, g, gx, gz + 4, false);
 
-  // Training yard in the north-east quarter: low fenced sand pad, weapon racks and training dummies.
+  // Training yard in the north-east quarter: low fenced sand pad. The first citadel (Vardfjell) keeps only
+  // the peg fence and the sand pad; the round-topped target posts are gone there. Other citadels keep them.
   const Y = CITADEL_SPEC.trainingYard;
   H.box(g, stoneM, Y.x1 - Y.x0, 0.04, Y.z1 - Y.z0, (Y.x0 + Y.x1) / 2, CITADEL_PAVING_TOP - 0.02, (Y.z0 + Y.z1) / 2, 0, 0, 0, false);
   const fence = new THREE.Group(); fence.position.set((Y.x0 + Y.x1) / 2, 0, (Y.z0 + Y.z1) / 2); groundProp(fence, 'training-fence'); g.add(fence);
@@ -147,13 +148,15 @@ export function buildAvenuesAndCourt(H: MonHelpers, M: KitMats, g: THREE.Group, 
     const pz = Y.z0 + 4 + i * (Y.z1 - Y.z0 - 8) / 4 - (Y.z0 + Y.z1) / 2;
     for (const px of [Y.x0, Y.x1]) H.cyl(fence, M.timber, 0.11, 0.14, 0.9, px - (Y.x0 + Y.x1) / 2, fenceBase + 0.45, pz, 5);
   }
-  for (const [dx, dz] of [[-12, -12], [0, -10], [12, 8]] as [number, number][]) {
-    const px = (Y.x0 + Y.x1) / 2 + dx, pz = (Y.z0 + Y.z1) / 2 + dz;
-    const base = citadelSurfaceTop(px, pz);
-    const dm = new THREE.Group(); dm.position.set(px, base, pz); groundProp(dm, 'training-dummy'); g.add(dm);
-    H.cyl(dm, M.timber, 0.14, 0.18, 1.8, 0, 0.9, 0, 6);
-    H.cyl(dm, M.timber, 0.5, 0.3, 0.8, 0, 1.35, 0, 7);
-    H.cyl(dm, M.banner, 0.56, 0.56, 0.12, 0, 1.55, 0, 7);
+  if (id !== 0) {
+    for (const [dx, dz] of [[-12, -12], [0, -10], [12, 8]] as [number, number][]) {
+      const px = (Y.x0 + Y.x1) / 2 + dx, pz = (Y.z0 + Y.z1) / 2 + dz;
+      const base = citadelSurfaceTop(px, pz);
+      const dm = new THREE.Group(); dm.position.set(px, base, pz); groundProp(dm, 'training-dummy'); g.add(dm);
+      H.cyl(dm, M.timber, 0.14, 0.18, 1.8, 0, 0.9, 0, 6);
+      H.cyl(dm, M.timber, 0.5, 0.3, 0.8, 0, 1.35, 0, 7);
+      H.cyl(dm, M.banner, 0.56, 0.56, 0.12, 0, 1.55, 0, 7);
+    }
   }
 
   // Outer bailey in the south-east corner: open gravel court with benches and low planted borders.
@@ -562,7 +565,7 @@ export function buildCitadelLayout(H: MonHelpers, M: KitMats, house: BuildMats, 
   roofKind: any; snowMat?: THREE.Material; glow: number; id: number;
 }): NpcPlacement[] {
   void t;
-  buildAvenuesAndCourt(H, M, g, o.inlayM, o.stoneM);
+  buildAvenuesAndCourt(H, M, g, o.inlayM, o.stoneM, o.id);
   buildTerraces(H, M, g, o.stoneM, o.wallM, o.snowMat);
   // Walk-in role buildings and their keepers.
   const out: NpcPlacement[] = [];
