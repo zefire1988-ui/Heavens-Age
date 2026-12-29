@@ -654,7 +654,7 @@ export class UI implements GameUi {
       this.flash(0x9cffb0, 0.22); this.toast(`${npcName} restores you to full health and mana.`, 'good');
       return;
     }
-    const map: Record<string, string> = { job: 'job', forge: 'forge', bank: 'bank', shop: 'shop', equipment: 'shop', stones: 'stones', mailbox: 'mailbox', quest: 'quests', daily: 'quests', guild: 'guild', arena: 'arena', holiday: 'holiday' };
+    const map: Record<string, string> = { job: 'job', forge: 'forge', bank: 'bank', shop: 'shop', equipment: 'shop', stones: 'stones', mailbox: 'mailbox', quest: 'quests', daily: 'quests', guild: 'guild', arena: 'arena', holiday: 'holiday', teleport: 'teleport' };
     const kind = map[npcType]; if (!kind) return;
     this.openPanel(kind, npcType === 'daily' ? { npcName, townId, tab: 'daily' } : { npcName, townId });
   }

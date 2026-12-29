@@ -10,6 +10,7 @@
     "content": "tsx scripts/generate-content.ts && tsx scripts/validate-content.ts",
     "content:validate": "tsx scripts/validate-content.ts",
     "town4k:build": "tsx scripts/build-town4k.ts",
+    "crystal4k:build": "tsx scripts/build-crystal4k.ts",
     "sword:build": "tsx scripts/build-sword-glb.ts",
     "armor:build": "tsx scripts/build-armor-glb.ts",
     "balance": "tsx scripts/balance-sim.ts",

@@ -292,6 +292,7 @@ export class Panels {
     else if (k === 'skills') html = this.renderSkills();
     else if (k === 'quests') html = this.renderQuests();
     else if (k === 'map') html = this.renderMap();
+    else if (k === 'teleport') html = this.renderTeleportCrystal();
     else if (k === 'dungeon') html = this.renderDungeon();
     else if (k === 'job') html = this.renderJob();
     else if (k === 'forge') html = this.renderForge();
@@ -622,6 +623,20 @@ export class Panels {
         </div>
       </div>`;
     return this.wrap({ title: 'World Map', sub: 'Pick a continent, then fast travel to any town you have visited on foot.', size: 'wide', body });
+  }
+  // ============================================================ TELEPORT CRYSTALS
+  private renderTeleportCrystal(): string {
+    const g = this.game;
+    const caps = g.content.towns.filter((t) => t.capital).sort((a, b) => a.continent - b.continent);
+    const rows = caps.map((t) => {
+      const c = CONTINENTS[t.continent];
+      const here = t.continent === g.continentId;
+      return `<div class="town-row"><span>✦ ${escapeHtml(t.name)} <span class="muted small">${escapeHtml(c.name)} · Lv ${c.levels[0]}–${c.levels[1]}</span>${here ? ' <span class="pill-note">Here</span>' : ''}</span>
+        <button class="btn tiny ${here ? '' : 'primary'}" data-a="crystalGo" data-town="${t.id}">${here ? 'Return' : 'Teleport'}</button></div>`;
+    }).join('');
+    const body = `<div class="card"><div class="small muted" style="line-height:1.5">One crystal stands in every citadel. Pick a crystal and the light carries you to the paving beside it. You land next to the crystal with the prompt in reach.</div></div>
+      <div class="card"><h3>Citadel Crystals</h3><div class="town-list">${rows}</div></div>`;
+    return this.wrap({ title: 'Teleport Crystal', sub: `${caps.length} citadel crystals`, body });
   }
   private paintBigMap(): void {
     const cv = this.backdrop.querySelector('#bigmap') as HTMLCanvasElement | null; if (!cv) return;
@@ -1351,6 +1366,7 @@ export class Panels {
       // Map
       case 'mapCont': this.mapCont = Number(d.c) || 0; this.rerender(); return;
       case 'travel': { const r = g.travelToTown(d.town!); this.ui.toast(r.message, r.ok ? 'good' : 'warn'); if (r.ok) void this.ui.closePanel(); return; }
+      case 'crystalGo': { const r = g.teleportToCrystal(d.town!); this.ui.toast(r.message, r.ok ? 'good' : 'warn'); if (r.ok) void this.ui.closePanel(); return; }
 
       // Dungeon
       case 'enterDungeon': { const def = this.data?.def as DungeonDef | undefined; void this.ui.closePanel().then(() => { if (def) g.enterDungeon(def); }); return; }
