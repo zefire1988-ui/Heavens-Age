@@ -9,7 +9,7 @@ import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { swordGeometries, swordTriangleCount, SWORD_MAT_KEYS, type SwordMatKey } from '../src/entities/heroSword';
-import { SWORD_COLLECTION, swordGlbPath, type SwordDef } from '../shared/swordCollection';
+import { ALL_COLLECTION_WEAPONS, swordGlbPath, type SwordDef } from '../shared/swordCollection';
 import { COLLECTION_MAT_KEYS, COLLECTION_MAT_NAMES, collectionSwordGeometries, collectionSwordTriangleCount, collectionSwordBounds } from '../src/entities/swordBuilder';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../public/models/sword_hero.glb');
@@ -346,7 +346,7 @@ function buildCollectionGLB(def: SwordDef): { buffer: Buffer; tris: number; size
 }
 
 let built = 0;
-for (const def of SWORD_COLLECTION) {
+for (const def of ALL_COLLECTION_WEAPONS) {
   const { buffer, tris } = buildCollectionGLB(def);
   if (tris !== collectionSwordTriangleCount(def)) throw new Error(`${def.id}: triangle mismatch ${tris}`);
   if (tris < 1500 || tris > 4000) throw new Error(`${def.id}: ${tris} tris outside the 1,500-4,000 budget`);
@@ -358,6 +358,6 @@ for (const def of SWORD_COLLECTION) {
   built++;
   if (def.rarity === 'legendary' || def.sheetNo <= 2) console.log(`${def.id}.glb: ${(buffer.length / 1024).toFixed(1)} KB, ${tris} tris, length ${bounds.length.toFixed(3)} m`);
 }
-const sizes = SWORD_COLLECTION.map((d) => readFileSync(resolve(PUBLIC, '.' + swordGlbPath(d.id))).length);
-const trisAll = SWORD_COLLECTION.map((d) => collectionSwordTriangleCount(d));
-console.log(`sword collection: ${built} GLBs in public/models/swords/ · tris ${Math.min(...trisAll)}..${Math.max(...trisAll)} · avg ${Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024)} KB`);
+const sizes = ALL_COLLECTION_WEAPONS.map((d) => readFileSync(resolve(PUBLIC, '.' + swordGlbPath(d.id))).length);
+const trisAll = ALL_COLLECTION_WEAPONS.map((d) => collectionSwordTriangleCount(d));
+console.log(`weapon collection: ${built} GLBs in public/models/swords/ · tris ${Math.min(...trisAll)}..${Math.max(...trisAll)} · avg ${Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length / 1024)} KB`);

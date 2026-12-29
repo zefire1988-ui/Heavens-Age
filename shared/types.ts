@@ -28,7 +28,7 @@ export interface ItemBase {
   line?: string;
   tier?: number;
   setId?: string;
-  weaponType?: 'greatsword' | 'staff' | 'bow' | 'scepter' | 'orb';
+  weaponType?: 'greatsword' | 'axe' | 'staff' | 'bow' | 'scepter' | 'orb';
   stats: Partial<StatBlock>;
   price: number;
   stack: boolean;

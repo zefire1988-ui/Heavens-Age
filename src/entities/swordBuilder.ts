@@ -104,9 +104,16 @@ function profileAt(def: SwordDef, t: number): { x: number; w: number; z: number 
     case 'tech':
       w *= t < 0.86 ? 0.94 - 0.08 * t : 0.86 - ((t - 0.86) / 0.14) * 0.6;
       break;
+    case 'axe':
+      // Thin neck from the socket, then a broad chopper cheek for the top of the head.
+      w *= 0.34 + 0.94 * Math.min(1, Math.pow(t / 0.72, 1.9));
+      break;
   }
-  // Tip taper: a clean point at t = 1 for every shape.
-  const tip = t > 0.9 ? Math.pow(Math.max(0, 1 - (t - 0.9) / 0.1), 0.85) : 1;
+  // Tip taper: a clean point at t = 1 for every shape. The axe closes only in the last 5% of its length so the
+  // top stays a broad chopper edge instead of a spike.
+  const tip = def.shape === 'axe'
+    ? (t > 0.95 ? Math.pow(Math.max(0, 1 - (t - 0.95) / 0.05), 0.5) : 1)
+    : (t > 0.9 ? Math.pow(Math.max(0, 1 - (t - 0.9) / 0.1), 0.85) : 1);
   w = Math.max(0.003, w * tip);
   let cx = 0;
   if (def.shape === 'curved') cx = def.curve * Math.pow(t, 1.55);
@@ -237,6 +244,11 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
         }
         out.push(plate(sx === 1 ? [[0.08, 0.38], [g * 0.9, 0.46], [g, 0.40], [g * 0.8, 0.37], [0.1, 0.35]] : [[-0.08, 0.38], [-g * 0.9, 0.46], [-g, 0.40], [-g * 0.8, 0.37], [-0.1, 0.35]], zGuard * 0.8, 0.009, 0));
       }
+    } else if (style === 'socket') {
+      // Square socket loop round the handle top under the axe head (a frame of four flat bars).
+      const hw = g * 0.72, hh = g * 0.56, cy = guardY - 0.045, bar = 0.03;
+      for (const sx of [-1, 1]) out.push(place(new THREE.BoxGeometry(bar, hh * 2 + bar, zGuard * 1.25), sx * hw, cy, 0));
+      for (const sy of [-1, 1]) out.push(place(new THREE.BoxGeometry(hw * 2 + bar, bar, zGuard * 1.25), 0, cy + sy * hh, 0));
     } else { // coral
       for (const sx of [-1, 1]) {
         for (let i = 0; i < 4; i++) {
@@ -273,12 +285,14 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
       const chev: Pt[] = [[-rw, y + rh], [0, y], [rw, y + rh], [rw * 0.62, y + rh], [0, y + rh * 0.42], [-rw * 0.62, y + rh]];
       out.push(...bothFaces(chev.map(([x, yy]) => [p.x + x, yy] as Pt), p.z * 0.9 + 0.004, 0.007));
     }
-    // Decorative studs: bring the triangle count into the 1,500-4,000 budget.
-    const studGeo = new THREE.SphereGeometry(0.014, 6, 4);
-    const studs = 6 + (def.sheetNo % 5);
-    for (let i = 0; i < studs; i++) {
-      const a = (i / studs) * Math.PI * 2;
-      out.push(place(studGeo.clone(), Math.cos(a) * g * 0.55, guardY + 0.015 + Math.sin(a) * 0.028, 0.032));
+    // Decorative studs: bring the triangle count into the 1,500-4,000 budget. The square socket frame has none.
+    if (style !== 'socket') {
+      const studGeo = new THREE.SphereGeometry(0.014, 6, 4);
+      const studs = 6 + (def.sheetNo % 5);
+      for (let i = 0; i < studs; i++) {
+        const a = (i / studs) * Math.PI * 2;
+        out.push(place(studGeo.clone(), Math.cos(a) * g * 0.55, guardY + 0.015 + Math.sin(a) * 0.028, 0.032));
+      }
     }
   } else if (key === 'gem') {
     // Heart gem at the guard centre + optional gems in the guard wings / pommel.
@@ -307,8 +321,8 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
     // Wrap ridge along the grip (subtle spiral).
     out.push(place(new THREE.CylinderGeometry(0.031, 0.031, 0.022, 8), 0, 0.333, 0));
   } else {
-    // Edge material: small bright accents on the guard tips and pommel point.
-    for (const sx of [-1, 1]) out.push(place(new THREE.ConeGeometry(0.016, 0.08, 5), sx * g * 0.98, guardY + 0.004, 0, 0, 0, sx * -Math.PI / 2));
+    // Edge material: small bright accents on the guard tips and pommel point (the axe socket has no guard spikes).
+    if (def.guardStyle !== 'socket') for (const sx of [-1, 1]) out.push(place(new THREE.ConeGeometry(0.016, 0.08, 5), sx * g * 0.98, guardY + 0.004, 0, 0, 0, sx * -Math.PI / 2));
   }
   return out;
 }
