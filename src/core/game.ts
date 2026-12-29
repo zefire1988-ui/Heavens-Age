@@ -37,6 +37,7 @@ import { activeEvent } from '../../shared/events';
 import { mergeGuestDaily, progressGuestDaily, takeGuestDaily, utcDayKey, type GuestDailyKind, type GuestDailyStore } from './guestDaily';
 import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
 import { SWORD_BY_ID } from '../../shared/swordCollection';
+import { ARMOR_BY_ID } from '../../shared/armorSets';
 import { getHolidayTemplate } from '../entities/holidayBosses';
 import { lockReach, lockEndReason, stepLockChase, type ChaseStep } from './attackLock';
 
@@ -302,6 +303,7 @@ export class Game {
     this.rig.root.rotation.y = this.yaw;
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z; this.heroRigSpd = 0;
     this.rig.setEquippedSword(this.equippedSwordId());
+    this.rig.setEquippedArmor(this.equippedArmorId());
     this.applyWeaponGlow();
     this.ensureHeroRim();
     // Soft contact darkening under the hero (a second, wider blob on the ground under the rig's own contact shadow).
@@ -383,6 +385,16 @@ export class Game {
     if (!this.rig) return;
     this.rig.setEquippedSword(this.equippedSwordId());
     this.applyWeaponGlow();
+  }
+  /** Equipped armor set id (arm_...), or null when the hero wears the class outfit. */
+  private equippedArmorId(): string | null {
+    const c = this.save.equipment.chest;
+    return c && ARMOR_BY_ID.has(c.baseId) ? c.baseId : null;
+  }
+  /** Shows the equipped armor set look on the body, or restores the class outfit. */
+  applyEquippedArmor(): void {
+    if (!this.rig) return;
+    this.rig.setEquippedArmor(this.equippedArmorId());
   }
   recomputeStats(keepRatio = true): void {
     const oldHp = this.stats?.maxHp ?? 1, oldMp = this.stats?.maxMp ?? 1;
@@ -475,12 +487,14 @@ export class Game {
     if (!s) return;
     const oldFashion = this.save.activeFashion, oldLine = this.save.lineId, oldTier = this.save.tier;
     const oldWeapon = this.save.equipment.weapon?.baseId ?? null;
+    const oldArmor = this.save.equipment.chest?.baseId ?? null;
     const keys = ['inventory', 'equipment', 'bank', 'coins', 'diamonds', 'pets', 'mounts', 'activePet', 'activeMount', 'mountActive', 'fashions', 'activeFashion', 'trial', 'itemAmpUntil', 'guildhouse', 'mail', 'quests', 'questExt', 'walletCents', 'guildId', 'guild', 'citadels', 'siege', 'role'];
     for (const k of keys) if (s[k] !== undefined) (this.save as any)[k] = s[k];
     if (s.trial) this.save.trial = { petId: null, fashionId: null, until: 0, ...s.trial };
     if (oldFashion !== this.save.activeFashion) this.rebuildRig();
     if (oldLine !== this.save.lineId || oldTier !== this.save.tier) this.rebuildRig();
     if (oldWeapon !== (this.save.equipment.weapon?.baseId ?? null)) this.applyEquippedSword();
+    if (oldArmor !== (this.save.equipment.chest?.baseId ?? null)) this.applyEquippedArmor();
     if (s.xp !== undefined && Number.isFinite(Number(s.xp))) { this.save.xp = Math.max(0, Math.floor(Number(s.xp))); this.save.level = levelOf(this.save); }
     if (s.lineId !== undefined) this.save.lineId = s.lineId;
     if (s.tier !== undefined) this.save.tier = Number(s.tier) || 0;
@@ -708,6 +722,7 @@ export class Game {
     const res = equipFromInventory(this.save, uid, this.content.items, preferredSlot);
     if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot equip.', 'bad'); this.audio.play('error'); return false; }
     this.applyEquippedSword();
+    this.applyEquippedArmor();
     this.recomputeStats(true); this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
     this.fireIntent({ type: 'equip', uid, preferredSlot: preferredSlot ?? null });
     return true;
@@ -716,6 +731,7 @@ export class Game {
     const res = unequipToInventory(this.save, slot);
     if (!res.ok) { this.ui?.toast(res.reason ?? 'Cannot unequip.', 'bad'); return false; }
     this.applyEquippedSword();
+    this.applyEquippedArmor();
     this.recomputeStats(true); this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
     this.fireIntent({ type: 'unequip', slot });
     return true;

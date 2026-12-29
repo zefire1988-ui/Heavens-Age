@@ -9,6 +9,7 @@ import { xpRewardForLevel } from '../shared/formulas';
 import type { AbilityDef, BossDef, DungeonDef, ItemBase, LandmarkDef, MonsterDef, QuestDef, SetBonus, SetDef, ShopStock, Slot, StatBlock, TownDef, WorldBossDef } from '../shared/types';
 import { GEAR_SLOTS } from '../shared/types';
 import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
+import { ARMOR_SETS, armorDefense, armorPrice, rarityForArmorLevel, armorDropsForMonsterLevel, armorDropsForBossLevel, monsterArmorChance, bossArmorChance } from '../shared/armorSets';
 import { SWORD_COLLECTION, AXE_COLLECTION, ALL_COLLECTION_WEAPONS, swordAttack, monsterSwordChance, bossSwordChance, swordDropsForMonsterLevel, swordDropsForBossLevel, rarityForSwordLevel, type SwordRarity } from '../shared/swordCollection';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../src/data/generated');
@@ -145,6 +146,17 @@ for (const a of AXE_COLLECTION) {
   });
 }
 addItem({ id: 'adv_armor', name: 'Wayfarer\'s Plate', kind: 'armor', slot: 'chest', rarity: 'common', level: 1, stats: { defense: 6 }, price: 0, stack: false, icon: '🛡', desc: 'A simple steel breastplate for a new wayfarer.' });
+// Armor batch 1: six full-body armor sets (GLBs under public/models/armor/). None are legendary; the sword
+// collection keeps its exactly three legendary weapons. Defense and price scale with item level and rarity; drops
+// are added to the monster and boss tables below.
+for (const a of ARMOR_SETS) {
+  addItem({
+    id: a.id, name: a.name, kind: 'armor', slot: 'chest', rarity: a.rarity, level: a.level,
+    stats: { defense: armorDefense(a.level, a.rarity) }, price: armorPrice(a.level, a.rarity), stack: false,
+    icon: '🛡', glow: a.glow,
+    desc: `${a.desc} Item level ${a.level} ${a.rarity} full-body armor set. Drops from monsters and bosses.`
+  });
+}
 
 // Regular gear (sold in shops, dropped by normal monsters).
 const regGearByTier: string[][] = [[], [], []];
@@ -529,6 +541,47 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
   }
   // Sanity: non-legendary rarity must follow the item level band.
   for (const s of ALL_COLLECTION_WEAPONS) if (s.rarity !== 'legendary' && rarityForSwordLevel(s.level) !== s.rarity) throw new Error(`weapon ${s.id} rarity ${s.rarity} does not fit level ${s.level}`);
+}
+
+// ============ ARMOR DROPS (monsters and bosses, levels 1-100) ============
+// Same handling as the non-legendary swords: every armor set has a drop entry in the monster tables for levels 1-100
+// and in the boss tables in that band. Item level and chance suit the source level; none of the sets are legendary.
+{
+  const usedMonster = new Set<string>();
+  for (const m of monsters) {
+    if (m.level < 1 || m.level > 100) continue;
+    const pool = armorDropsForMonsterLevel(m.level);
+    if (pool.length === 0) continue;
+    const pick = pool.find((a) => !usedMonster.has(a.id)) ?? pool[(m.level + m.continent) % pool.length];
+    usedMonster.add(pick.id);
+    if (!m.drops.some((d) => d.baseId === pick.id)) m.drops.push({ baseId: pick.id, chance: monsterArmorChance(m.level, pick.rarity) });
+  }
+  for (const a of ARMOR_SETS) {
+    if (usedMonster.has(a.id)) continue;
+    const cand = monsters.filter((m) => m.level >= a.level && m.level <= 100).sort((x, y) => Math.abs(x.level - a.level) - Math.abs(y.level - a.level))[0];
+    if (cand && !cand.drops.some((d) => d.baseId === a.id)) { cand.drops.push({ baseId: a.id, chance: monsterArmorChance(cand.level, a.rarity) }); usedMonster.add(a.id); }
+  }
+
+  const usedBoss = new Set<string>();
+  for (const b of worldBosses) {
+    if (b.level < 1 || b.level > 100) continue;
+    const eligible = armorDropsForBossLevel(b.level).filter((a) => a.level <= b.level);
+    const picks = eligible.filter((a) => !usedBoss.has(a.id)).slice(0, 2);
+    if (picks.length === 0 && eligible.length > 0) picks.push(eligible[eligible.length - 1]);
+    for (const a of picks) {
+      usedBoss.add(a.id);
+      if (!b.loot.some((l) => l.baseId === a.id)) b.loot.push({ baseId: a.id, chance: bossArmorChance(b.level, a.rarity), count: 1 });
+    }
+  }
+  for (const a of ARMOR_SETS) {
+    if (usedBoss.has(a.id)) continue;
+    const cand = worldBosses.filter((b) => b.level >= a.level && b.level <= 100).sort((x, y) => Math.abs(x.level - a.level) - Math.abs(y.level - a.level))[0];
+    if (cand && !cand.loot.some((l) => l.baseId === a.id)) { cand.loot.push({ baseId: a.id, chance: bossArmorChance(cand.level, a.rarity), count: 1 }); usedBoss.add(a.id); }
+  }
+  for (const a of ARMOR_SETS) {
+    if (rarityForArmorLevel(a.level) !== a.rarity) throw new Error(`armor ${a.id} rarity ${a.rarity} does not fit level ${a.level}`);
+    // Armor sets are never legendary: ArmorRarity has only common, uncommon and rare.
+  }
 }
 
 // ============ DUNGEONS (110) ============

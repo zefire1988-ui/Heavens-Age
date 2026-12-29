@@ -23,6 +23,8 @@ import {
   collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
 } from './swordCollection';
 import { poseBlendK, BLEND_OUT } from '../../shared/anim';
+import { ARMOR_BY_ID, type ArmorPiece } from '../../shared/armorSets';
+import { armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
 export const HERO_DETAILS: readonly HeroDetail[] = ['low', 'medium', 'high'];
@@ -1553,6 +1555,14 @@ export class HeroRig {
   equippedSwordId: string | null = null;
   collectionSwordMats: CollectionSwordMaterialSet | null = null;
   private collectionSwordGroup: THREE.Group | null = null;
+  /** Equipped armor batch 1 set id (arm_...), or null when the hero wears the class outfit. */
+  equippedArmorId: string | null = null;
+  /** Meshes of the class outfit hidden while an armor set is equipped (restored on unequip). */
+  readonly armorCover: { mesh: THREE.Mesh; visible: boolean }[] = [];
+  /** Armor meshes currently bound to the rig groups (fallback or loaded GLB). */
+  armorMeshes: THREE.Mesh[] = [];
+  private armorLoadSeq = 0;
+  private headCoreGroup: THREE.Group | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
   /** Upper eyelids (one merged mesh for both eyes); rotate down around the eye centres for the blink. */
@@ -1871,6 +1881,7 @@ export class HeroRig {
     this.head.position.set(0, 0.9, 0.012);
     this.torso.add(this.head);
     const headCore = new THREE.Group();
+    this.headCoreGroup = headCore;
     headCore.position.set(0, 0.07, 0.0);
     headCore.scale.setScalar(0.72);
     this.head.add(headCore);
@@ -2675,6 +2686,26 @@ export class HeroRig {
     // Slightly taller, a touch leaner: 5.5% taller and 3.5% wider than the base rig, scaled about the soles.
     this.root.scale.set(1.035, 1.055, 1.035);
 
+    // Armor look swaps: remember which class-outfit meshes are hidden while an armor set is worn. The kept pieces
+    // (head, face, hair, hands, gloves, forearm sleeve, under-skin, sword, shield, aura) are never listed.
+    {
+      const coverMats = new Set<THREE.Material>([m.cloth, m.pants, m.matte, m.armor, m.gem, m.leather, m.fur, m.cape]);
+      const coverGroup = (g: THREE.Object3D): void => {
+        for (const c of g.children) {
+          const mesh = c as THREE.Mesh;
+          if (mesh.isMesh && coverMats.has(mesh.material as THREE.Material)) this.armorCover.push({ mesh, visible: mesh.visible });
+        }
+      };
+      coverGroup(this.body);     // pelvis clothes (jogger seat, belt, pocket)
+      coverGroup(this.torso);    // jacket, hood/mantle/tails, chest trims (the m.skin under-body stays)
+      coverGroup(this.armL); coverGroup(this.armR);
+      coverGroup(this.legL); coverGroup(this.legR);
+      coverGroup(this.shinL); coverGroup(this.shinR);
+      coverGroup(this.head);     // class headgear (crown, tiara, antlers, hood, beanie)
+      if (this.headCoreGroup) coverGroup(this.headCoreGroup); // circlet on the brow
+      coverGroup(this.cape);     // cloak and clasp
+      // Forearm sleeves and gloves are kept: the armor bracers are shaped to enclose the sleeve and stop at the wrist.
+    }
     // Budget report (walk the finished graph once).
     let tris = 0, meshes = 0, sprites = 0; const mats = new Set<string>();
     const walk = (o: any): void => {
@@ -2718,6 +2749,68 @@ export class HeroRig {
         this.collectionSwordMats = materialsFromParts(def, parts);
       });
     }
+  }
+
+  /** Rig group an armor part binds to (same local frame as the builder used). */
+  private armorGroupFor(part: ArmorPiece): THREE.Object3D {
+    switch (part) {
+      case 'body': return this.body;
+      case 'torso': return this.torso;
+      case 'head': return this.head;
+      case 'arm_l': return this.armL;
+      case 'arm_r': return this.armR;
+      case 'fore_l': return this.foreL;
+      case 'fore_r': return this.foreR;
+      case 'leg_l': return this.legL;
+      case 'leg_r': return this.legR;
+      case 'shin_l': return this.shinL;
+      default: return this.shinR;
+    }
+  }
+
+  private clearArmorMeshes(): void {
+    for (const mesh of this.armorMeshes) mesh.removeFromParent();
+    this.armorMeshes = [];
+  }
+
+  private bindArmorParts(parts: ArmorMeshPart[]): void {
+    this.clearArmorMeshes();
+    for (const part of parts) {
+      const mesh = makeArmorMesh(part);
+      mesh.userData.armorPart = part.part;
+      this.armorGroupFor(part.part).add(mesh);
+      this.armorMeshes.push(mesh);
+    }
+  }
+
+  /**
+   * Equips an armor batch 1 set (or null to go back to the class outfit). Hides the skater jacket, joggers, leg cloth,
+   * class headgear and cloak, then binds the set's parts onto the rig groups (body, torso, head, arms, forearms, legs,
+   * shins) so the armor moves with the same skeleton. Fallback meshes show at once; the set's GLB replaces them when it
+   * has loaded. Hands, face, hair, under-skin, the greatsword and the shield are untouched.
+   */
+  setEquippedArmor(armorId: string | null): void {
+    const def = armorId ? ARMOR_BY_ID.get(armorId) ?? null : null;
+    const want = def ? def.id : null;
+    if (this.equippedArmorId === want && (want === null || this.armorMeshes.length > 0)) return;
+    const seq = ++this.armorLoadSeq;
+    this.clearArmorMeshes();
+    const worn = def !== null;
+    for (const c of this.armorCover) c.mesh.visible = worn ? false : c.visible;
+    this.equippedArmorId = want;
+    if (!def) return;
+    this.bindArmorParts(armorFallbackParts(def));
+    if (typeof window !== 'undefined') {
+      void loadArmorGLB(def).then((parts) => {
+        if (!parts || this.armorLoadSeq !== seq || this.equippedArmorId !== def.id) return;
+        this.bindArmorParts(parts);
+      });
+    }
+  }
+
+  /** True when every part of the equipped set is currently mounted on its rig group. */
+  armorEquipped(): boolean {
+    return this.equippedArmorId !== null && this.armorMeshes.length > 0;
   }
 
   setWeaponGlow(plus: number, celestial: boolean): void {

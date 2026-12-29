@@ -10,10 +10,11 @@
     "content": "tsx scripts/generate-content.ts && tsx scripts/validate-content.ts",
     "content:validate": "tsx scripts/validate-content.ts",
     "sword:build": "tsx scripts/build-sword-glb.ts",
+    "armor:build": "tsx scripts/build-armor-glb.ts",
     "balance": "tsx scripts/balance-sim.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "build": "npm run content && npm run sword:build && vite build",
+    "build": "npm run content && npm run sword:build && npm run armor:build && vite build",
     "start": "npm run build && NODE_ENV=production tsx server/index.ts"
   },
   "dependencies": {
