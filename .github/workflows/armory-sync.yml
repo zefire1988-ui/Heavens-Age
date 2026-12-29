@@ -1,0 +1,31 @@
+name: armory-sync
+on:
+  push:
+    branches: [armory-gallery]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, 'Armory gallery: in-game gallery files')"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: armory-gallery
+          fetch-depth: 0
+      - name: Download archive
+        run: curl -sSL --retry 3 -H "Accept: application/octet-stream" -o /tmp/armory-sync.tar.gz "https://filebin.net/armory-gallery-7a51831/armory-sync.tar.gz"
+      - name: Verify archive
+        run: echo "fed31cf2008c15dba1226f96d91ecfe1f4c02e4904a26c1faddbe47bab52cb76  /tmp/armory-sync.tar.gz" | sha256sum -c -
+      - name: Extract archive
+        run: |
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          tar -xzf /tmp/armory-sync.tar.gz -C .
+          rm -f .github/workflows/armory-sync.yml
+      - name: Commit and push
+        run: |
+          git config user.name "armory-sync"
+          git config user.email "armory-sync@users.noreply.github.com"
+          git add -A
+          git commit -m "Armory gallery: in-game gallery files, tests and phone screenshots"
+          git push origin HEAD:armory-gallery
