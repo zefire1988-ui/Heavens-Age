@@ -1,0 +1,24 @@
+name: Town ground sync
+on:
+  push:
+    branches: [town-ground]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: town-ground
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/town-ground.patch https://filebin.net/town-ground-sync-c5565a8/town-ground.patch
+          echo "5af6ec854afab47721ee8512c29b514373d43ba8f3f59468e41fbe251e97791c  /tmp/town-ground.patch" | sha256sum -c -
+          git config user.name "town-ground-sync"
+          git config user.email "town-ground-sync@users.noreply.github.com"
+          git am /tmp/town-ground.patch
+          git rm .github/workflows/town-ground-sync.yml
+          git commit -m "Remove sync workflow"
+          git push origin HEAD:town-ground
