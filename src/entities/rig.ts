@@ -704,14 +704,15 @@ function handGeo(relaxed = false, grip: { cy: number; cz: number } = HAND_GRIP, 
         [new V(0.048, 0.056, -0.022), new V(0.044, 0.082, -0.020), 0.0110, 0.0094, true]
       ]
     : blade ? [
-        // Sword hold: the thumb rises from the thenar up the thumb side beside the index knuckle, rounds the grip
-        // above the index finger, then turns over the front of the fist and lies across the index finger, its pad on
-        // the finger and the nail facing forward (+Y local, away from the palm). It never crosses the back of the hand.
-        [T0, new V(0.050, 0.040, 0.002), 0.0155, 0.0145, false],
-        [new V(0.050, 0.040, 0.002), new V(0.053, 0.066, 0.012), 0.0145, 0.0130, false],
-        [new V(0.053, 0.066, 0.012), new V(0.055, 0.0875, -0.0085), 0.0130, 0.0120, false],
-        [new V(0.055, 0.0875, -0.0085), new V(0.046, 0.1088, -0.0388), 0.0120, 0.0116, false],
-        [new V(0.046, 0.1088, -0.0388), new V(0.029, 0.1060, -0.0578), 0.0116, 0.0086, true]
+        // Sword hold: the fingers wrap the hilt from the knuckles round the +Y side to the front (-Z). The thumb
+        // wraps the other way: it leaves the thenar, swings out along the thumb side, goes round the wrist side of
+        // the grip and across the front, so the pad presses on the index fingertip and the thumb opposes the fingers.
+        // It stays on the palm/front side (z < 0 local) and never lies over the back of the hand.
+        [T0, new V(0.050, 0.012, -0.024), 0.0155, 0.0142, false],
+        [new V(0.050, 0.012, -0.024), new V(0.054, 0.006, -0.042), 0.0142, 0.0128, false],
+        [new V(0.054, 0.006, -0.042), new V(0.053, 0.008, -0.067), 0.0128, 0.0118, false],
+        [new V(0.053, 0.008, -0.067), new V(0.042, 0.023, -0.091), 0.0118, 0.0106, false],
+        [new V(0.042, 0.023, -0.091), new V(0.036, 0.055, -0.098), 0.0106, 0.0084, true]
       ] : [
         [T0, new V(0.030, 0.056, -0.020), 0.0155, 0.0150, false],
         [new V(0.030, 0.056, -0.020), new V(0.048, 0.070, 0.006), 0.0150, 0.0122, false],
