@@ -1,0 +1,140 @@
+// Sword collection from the two sword picture sheets (cream sheet: 14 swords; dark sheet: 20 swords).
+// Shared by the content generator, the GLB builder, the rig loader and the tests.
+// Each sword is a normal weapon item (kind 'weapon', slot 'weapon', weaponType 'greatsword') with its own
+// GLB under public/models/swords/<id>.glb.
+
+export type SwordRarity = 'common' | 'uncommon' | 'rare' | 'legendary';
+export type SwordShape = 'greatsword' | 'straight' | 'curved' | 'thin' | 'cleaver' | 'leaf' | 'crystal' | 'flame' | 'spiked' | 'tech';
+export type SwordGuardStyle = 'cross' | 'wing' | 'ring' | 'crystal' | 'flame' | 'coral';
+
+export interface SwordDef {
+  id: string;
+  name: string;
+  rarity: SwordRarity;
+  level: number;
+  sheet: 'cream' | 'dark';
+  sheetNo: number;
+  shape: SwordShape;
+  blade: number;
+  edge: number;
+  trim: number;
+  grip: number;
+  gem: number;
+  glowEdge?: number;
+  glowGem?: number;
+  length: number;
+  width: number;
+  curve: number;
+  guard: number;
+  guardStyle: SwordGuardStyle;
+  spikes?: number;
+  runes?: number;
+  gems?: number;
+  desc: string;
+}
+
+const def = (s: SwordDef): SwordDef => s;
+
+export const SWORD_COLLECTION: readonly SwordDef[] = [
+  // ---------------- Sheet 1 (cream, 14 swords) ----------------
+  def({ id: 'sw_crimson_tide', name: 'Crimson Tide', rarity: 'rare', level: 100, sheet: 'cream', sheetNo: 1, shape: 'flame', blade: 0xc42a56, edge: 0xffa0c0, trim: 0x9fb4d8, grip: 0x6a2a6a, gem: 0x4fd8ff, glowEdge: 0xff6a9a, length: 1.32, width: 0.085, curve: 0.16, guard: 0.22, guardStyle: 'ring', runes: 2, desc: 'A wavy rose-red flame blade with a sky-blue heart gem.' }),
+  def({ id: 'sw_thornbone', name: 'Thornbone', rarity: 'common', level: 5, sheet: 'cream', sheetNo: 2, shape: 'spiked', blade: 0xb9bcc4, edge: 0xe8edf4, trim: 0x6b4a35, grip: 0x5a3d2c, gem: 0x9fe8d8, length: 1.38, width: 0.06, curve: 0.02, guard: 0.14, guardStyle: 'cross', spikes: 8, desc: 'A pale silver bone-spine blade wrapped in brown vines.' }),
+  def({ id: 'sw_rimeglass', name: 'Rimeglass', rarity: 'uncommon', level: 39, sheet: 'cream', sheetNo: 3, shape: 'crystal', blade: 0xbfecec, edge: 0xf0ffff, trim: 0x79c8ce, grip: 0x6db8c2, gem: 0x9dfcff, glowEdge: 0xaef5ff, glowGem: 0x9dfcff, length: 1.36, width: 0.085, curve: 0.01, guard: 0.30, guardStyle: 'crystal', runes: 2, desc: 'A pale cyan crystal blade with a fan of ice-blue guard spikes.' }),
+  def({ id: 'sw_wayfarers_edge', name: "Wayfarer's Edge", rarity: 'common', level: 1, sheet: 'cream', sheetNo: 4, shape: 'straight', blade: 0x6f8aa8, edge: 0xcfe6ff, trim: 0xaab4c2, grip: 0x55524e, gem: 0x6bc6e8, length: 1.22, width: 0.075, curve: 0, guard: 0.22, guardStyle: 'cross', desc: 'A plain blue-steel longsword with a silver crossguard.' }),
+  def({ id: 'sw_magma_shard', name: 'Magma Shard', rarity: 'uncommon', level: 45, sheet: 'cream', sheetNo: 5, shape: 'spiked', blade: 0x6a6470, edge: 0xff7fa6, trim: 0x9aa0ad, grip: 0x8a2f42, gem: 0xff5b8f, glowGem: 0xff5b8f, length: 1.30, width: 0.07, curve: 0.07, guard: 0.24, guardStyle: 'wing', spikes: 5, desc: 'A jagged grey shard blade with a glowing rose core gem.' }),
+  def({ id: 'sw_sovereigns_heart', name: "Sovereign's Heart", rarity: 'legendary', level: 80, sheet: 'cream', sheetNo: 6, shape: 'greatsword', blade: 0x2d4a9a, edge: 0xff6ab0, trim: 0xe0b03a, grip: 0x3a4a8a, gem: 0xff4f9a, glowEdge: 0xff5aa8, glowGem: 0xff4f9a, length: 1.44, width: 0.105, curve: 0, guard: 0.31, guardStyle: 'wing', runes: 4, gems: 3, desc: 'A gold-and-blue greatsword with a large pink heart gem in its winged guard.' }),
+  def({ id: 'sw_verdant_fang', name: 'Verdant Fang', rarity: 'common', level: 25, sheet: 'cream', sheetNo: 7, shape: 'flame', blade: 0xa8bd2f, edge: 0xf1ff8a, trim: 0x6c8f2a, grip: 0x4d4b3a, gem: 0xd6ff4d, length: 1.27, width: 0.075, curve: 0.10, guard: 0.19, guardStyle: 'wing', desc: 'A jagged yellow-green fang blade with gold-green leaves at the guard.' }),
+  def({ id: 'sw_voltcleaver', name: 'Voltcleaver', rarity: 'uncommon', level: 42, sheet: 'cream', sheetNo: 8, shape: 'tech', blade: 0x2c7e93, edge: 0x23f0ff, trim: 0x7a5aa8, grip: 0x3a3550, gem: 0x38f4ff, glowEdge: 0x25e8ff, glowGem: 0x38f4ff, length: 1.32, width: 0.085, curve: 0.02, guard: 0.18, guardStyle: 'ring', runes: 3, desc: 'A cyan-edged tech blade over purple-silver machinery.' }),
+  def({ id: 'sw_rune_reaver', name: 'Rune Reaver', rarity: 'rare', level: 72, sheet: 'cream', sheetNo: 9, shape: 'cleaver', blade: 0x8d9099, edge: 0xd8dee8, trim: 0x6b4a8f, grip: 0x3e3545, gem: 0xb46cff, glowGem: 0xb46cff, length: 1.30, width: 0.105, curve: 0.01, guard: 0.16, guardStyle: 'ring', runes: 5, desc: 'A broad grey cleaver engraved with violet runes and a plum gem.' }),
+  def({ id: 'sw_emberwhip', name: 'Emberwhip', rarity: 'common', level: 15, sheet: 'cream', sheetNo: 10, shape: 'curved', blade: 0xf28a2e, edge: 0xffd18a, trim: 0xd96a1f, grip: 0x5d4a3a, gem: 0xffb347, length: 1.28, width: 0.05, curve: 0.14, guard: 0.15, guardStyle: 'flame', desc: 'A long thin orange curved blade with ember hooks at the guard.' }),
+  def({ id: 'sw_coral_thorn', name: 'Coral Thorn', rarity: 'rare', level: 87, sheet: 'cream', sheetNo: 11, shape: 'spiked', blade: 0xbd2d7a, edge: 0xff8ad0, trim: 0x2f9aa8, grip: 0x5a3a4a, gem: 0x6bf0ff, glowGem: 0x6bf0ff, length: 1.30, width: 0.075, curve: 0.05, guard: 0.25, guardStyle: 'coral', spikes: 7, gems: 2, desc: 'A magenta coral-spined sword with teal-gold reef branches at the guard.' }),
+  def({ id: 'sw_pale_oath', name: 'Pale Oath', rarity: 'rare', level: 78, sheet: 'cream', sheetNo: 12, shape: 'greatsword', blade: 0xd4d8e0, edge: 0xffffff, trim: 0xaab0bc, grip: 0x555a62, gem: 0xdff6ff, length: 1.37, width: 0.09, curve: 0, guard: 0.30, guardStyle: 'cross', runes: 2, desc: 'A silver-white broadsword with a carved silver guard.' }),
+  def({ id: 'sw_tidefyre', name: 'Tidefyre', rarity: 'rare', level: 69, sheet: 'cream', sheetNo: 13, shape: 'flame', blade: 0x1f8f9c, edge: 0xff8a3a, trim: 0xe0662a, grip: 0x4a3a33, gem: 0xffc04a, glowEdge: 0xff7a2a, glowGem: 0xffc04a, length: 1.30, width: 0.07, curve: 0.15, guard: 0.22, guardStyle: 'coral', spikes: 4, desc: 'A teal blade wreathed in orange flame with a dragon-hook guard.' }),
+  def({ id: 'sw_rosewind', name: 'Rosewind', rarity: 'common', level: 10, sheet: 'cream', sheetNo: 14, shape: 'thin', blade: 0xd6506a, edge: 0xffc2d2, trim: 0xd9b06b, grip: 0x5b3a4a, gem: 0xff7fa8, length: 1.30, width: 0.04, curve: 0.08, guard: 0.13, guardStyle: 'ring', desc: 'A slender rose-red katana with a small pink guard gem.' }),
+
+  // ---------------- Sheet 2 (dark, 20 swords) ----------------
+  def({ id: 'sw_duskfang', name: 'Duskfang', rarity: 'rare', level: 63, sheet: 'dark', sheetNo: 1, shape: 'spiked', blade: 0x5a2c52, edge: 0xff4a5a, trim: 0x3a2438, grip: 0x3b2535, gem: 0xff3850, glowEdge: 0xff4a5a, glowGem: 0xff3850, length: 1.30, width: 0.07, curve: 0.10, guard: 0.22, guardStyle: 'wing', spikes: 6, runes: 3, desc: 'A dark plum serrated blade traced with burning red runes.' }),
+  def({ id: 'sw_scarlet_warden', name: 'Scarlet Warden', rarity: 'uncommon', level: 36, sheet: 'dark', sheetNo: 2, shape: 'greatsword', blade: 0x8a8f9a, edge: 0xff5a48, trim: 0xcfd6e0, grip: 0x403d45, gem: 0xff3b2f, glowGem: 0xff3b2f, length: 1.35, width: 0.095, curve: 0, guard: 0.27, guardStyle: 'cross', runes: 3, desc: 'A silver broadsword with red-hot channel runes and a scarlet gem.' }),
+  def({ id: 'sw_frostspine', name: 'Frostspine', rarity: 'legendary', level: 90, sheet: 'dark', sheetNo: 3, shape: 'spiked', blade: 0x9fd8f0, edge: 0x7fe8ff, trim: 0xb8c8d8, grip: 0x4a6a86, gem: 0x4fe0ff, glowEdge: 0x6fe4ff, glowGem: 0x4fe0ff, length: 1.42, width: 0.075, curve: 0.01, guard: 0.26, guardStyle: 'crystal', spikes: 9, runes: 2, desc: 'An icy blue greatsword with frost spikes along the spine and a glacial jewel.' }),
+  def({ id: 'sw_violet_pyre', name: 'Violet Pyre', rarity: 'rare', level: 66, sheet: 'dark', sheetNo: 4, shape: 'flame', blade: 0xb23b52, edge: 0xffb04a, trim: 0x5f2f7a, grip: 0x4a2a60, gem: 0xff8a3d, glowEdge: 0xff8a3d, length: 1.29, width: 0.05, curve: 0.06, guard: 0.24, guardStyle: 'flame', runes: 2, desc: 'A narrow red-violet blade under a purple antler guard.' }),
+  def({ id: 'sw_gloomsteel', name: 'Gloomsteel', rarity: 'uncommon', level: 57, sheet: 'dark', sheetNo: 5, shape: 'greatsword', blade: 0x4b4d57, edge: 0xc7ccd6, trim: 0xd9a441, grip: 0x2f3037, gem: 0xffc24d, length: 1.33, width: 0.08, curve: 0, guard: 0.20, guardStyle: 'ring', runes: 2, desc: 'A dark grey broad blade with a gold ring guard.' }),
+  def({ id: 'sw_emberlight', name: 'Emberlight', rarity: 'common', level: 30, sheet: 'dark', sheetNo: 6, shape: 'straight', blade: 0xf0a23a, edge: 0xffe3a0, trim: 0xe4b85a, grip: 0x7b4a2a, gem: 0xffc24d, glowEdge: 0xffd18a, length: 1.30, width: 0.055, curve: 0, guard: 0.18, guardStyle: 'flame', desc: 'A slender gold-orange sword with a coral-flame guard.' }),
+  def({ id: 'sw_seaglass', name: 'Seaglass', rarity: 'common', level: 20, sheet: 'dark', sheetNo: 7, shape: 'thin', blade: 0x3daaa8, edge: 0xc8fff2, trim: 0x2f6f7a, grip: 0x31535c, gem: 0x66ffe0, glowGem: 0x66ffe0, length: 1.25, width: 0.05, curve: 0.02, guard: 0.16, guardStyle: 'ring', desc: 'A teal glass blade with a spiral-wrapped guard.' }),
+  def({ id: 'sw_starspike', name: 'Starspike', rarity: 'rare', level: 93, sheet: 'dark', sheetNo: 8, shape: 'crystal', blade: 0x9bb4d0, edge: 0xf0f8ff, trim: 0xd9a441, grip: 0x3a4a62, gem: 0xff5a6a, glowGem: 0xff5a6a, length: 1.37, width: 0.06, curve: 0.01, guard: 0.25, guardStyle: 'wing', runes: 2, desc: 'A pale blue spear-point blade with a gold guard and red gem.' }),
+  def({ id: 'sw_gilded_ray', name: 'Gilded Ray', rarity: 'uncommon', level: 33, sheet: 'dark', sheetNo: 9, shape: 'flame', blade: 0x9ca4b0, edge: 0xf4f7ff, trim: 0xd9a441, grip: 0x4d3f33, gem: 0xffcf66, length: 1.30, width: 0.05, curve: 0.06, guard: 0.20, guardStyle: 'wing', runes: 2, desc: 'A wavy grey rapier with a swept gold guard.' }),
+  def({ id: 'sw_jadefire', name: 'Jadefire', rarity: 'uncommon', level: 54, sheet: 'dark', sheetNo: 10, shape: 'thin', blade: 0x2d8f86, edge: 0xb9ffe9, trim: 0xd9a441, grip: 0x24514f, gem: 0x4df0cf, glowGem: 0x4df0cf, length: 1.30, width: 0.05, curve: 0.01, guard: 0.20, guardStyle: 'crystal', gems: 3, desc: 'A slender jade blade with gold guard wings and blue gems.' }),
+  def({ id: 'sw_gilded_spire', name: 'Gilded Spire', rarity: 'rare', level: 90, sheet: 'dark', sheetNo: 11, shape: 'greatsword', blade: 0x7ea88a, edge: 0xe0f2e8, trim: 0xb9c4c2, grip: 0x3f5a4a, gem: 0x5fffa8, glowGem: 0x5fffa8, length: 1.35, width: 0.085, curve: 0, guard: 0.27, guardStyle: 'crystal', runes: 3, gems: 2, desc: 'An ornate green-silver greatsword with a jade crest stone.' }),
+  def({ id: 'sw_dawnbreak', name: 'Dawnbreak', rarity: 'rare', level: 81, sheet: 'dark', sheetNo: 12, shape: 'greatsword', blade: 0xe0e2e8, edge: 0xfff3c4, trim: 0xd9a441, grip: 0x5a5148, gem: 0xffd76a, glowEdge: 0xffe8a8, length: 1.34, width: 0.085, curve: 0, guard: 0.26, guardStyle: 'flame', runes: 2, desc: 'A white-silver sword with a radiant gold guard and amber gem.' }),
+  def({ id: 'sw_sunleaf', name: 'Sunleaf', rarity: 'uncommon', level: 60, sheet: 'dark', sheetNo: 13, shape: 'leaf', blade: 0x6f9a3a, edge: 0xd9f28a, trim: 0xd9a441, grip: 0x4a3d2a, gem: 0xffb437, glowGem: 0xffb437, length: 1.31, width: 0.075, curve: 0.05, guard: 0.18, guardStyle: 'wing', gems: 3, desc: 'A green leaf-bladed sword set with three sun gems along the spine.' }),
+  def({ id: 'sw_cinder_curve', name: 'Cinder Curve', rarity: 'rare', level: 84, sheet: 'dark', sheetNo: 14, shape: 'curved', blade: 0x7a2228, edge: 0xe8edf2, trim: 0xd9a441, grip: 0x3f2a2c, gem: 0xff7a3a, glowGem: 0xff7a3a, length: 1.32, width: 0.08, curve: 0.14, guard: 0.26, guardStyle: 'cross', desc: 'A red-gold curved blade under a broad silver guard.' }),
+  def({ id: 'sw_nightbloom', name: 'Nightbloom', rarity: 'uncommon', level: 48, sheet: 'dark', sheetNo: 15, shape: 'curved', blade: 0x8f4fa8, edge: 0xff9edb, trim: 0x3b2a52, grip: 0x4a2c5e, gem: 0xff6ad5, glowGem: 0xff6ad5, length: 1.28, width: 0.065, curve: 0.12, guard: 0.23, guardStyle: 'wing', desc: 'A violet curved blade with a dark bat-wing guard.' }),
+  def({ id: 'sw_crimson_oath', name: 'Crimson Oath', rarity: 'uncommon', level: 51, sheet: 'dark', sheetNo: 16, shape: 'curved', blade: 0xb42f2f, edge: 0xffc24a, trim: 0xd9a441, grip: 0x7a1f24, gem: 0xffcf5c, length: 1.29, width: 0.07, curve: 0.11, guard: 0.22, guardStyle: 'flame', desc: 'A red-gold curved saber with a crimson grip.' }),
+  def({ id: 'sw_stormcleaver', name: 'Stormcleaver', rarity: 'rare', level: 96, sheet: 'dark', sheetNo: 17, shape: 'curved', blade: 0xe8e4d8, edge: 0xfff6d0, trim: 0xd9a441, grip: 0xb08a3a, gem: 0xffd76a, glowEdge: 0xfff0b0, length: 1.31, width: 0.075, curve: 0.13, guard: 0.23, guardStyle: 'flame', desc: 'A pale gold-white curved saber with a sun-gold guard.' }),
+  def({ id: 'sw_rosefire', name: 'Rosefire', rarity: 'rare', level: 98, sheet: 'dark', sheetNo: 18, shape: 'curved', blade: 0xc85a6a, edge: 0xffc2a0, trim: 0xd9a441, grip: 0x5c3a3a, gem: 0xff8a8a, glowGem: 0xff8a8a, length: 1.30, width: 0.065, curve: 0.12, guard: 0.22, guardStyle: 'cross', desc: 'A rose-red curved blade with a gold and silver guard.' }),
+  def({ id: 'sw_galecrest', name: 'Galecrest', rarity: 'rare', level: 75, sheet: 'dark', sheetNo: 19, shape: 'curved', blade: 0x8fa8c2, edge: 0xe8f4ff, trim: 0xd9a441, grip: 0x4a4032, gem: 0xffd166, length: 1.30, width: 0.06, curve: 0.12, guard: 0.22, guardStyle: 'wing', runes: 2, desc: 'A silver-blue curved blade with an ornate bronze-gold guard.' }),
+  def({ id: 'sw_pyreheart', name: 'Pyreheart', rarity: 'legendary', level: 100, sheet: 'dark', sheetNo: 20, shape: 'flame', blade: 0xb32828, edge: 0xffb03a, trim: 0xe0a23a, grip: 0x6a2424, gem: 0xff7a2a, glowEdge: 0xff7a2a, glowGem: 0xff7a2a, length: 1.45, width: 0.095, curve: 0.02, guard: 0.28, guardStyle: 'flame', runes: 4, gems: 2, desc: 'A red-gold flame greatsword with a burning heart gem and flame crown.' }),
+];
+
+export const SWORD_BY_ID = new Map<string, SwordDef>(SWORD_COLLECTION.map((s) => [s.id, s]));
+export const SWORD_RARITIES: readonly SwordRarity[] = ['common', 'uncommon', 'rare', 'legendary'];
+export const LEGENDARY_SWORDS: readonly SwordDef[] = SWORD_COLLECTION.filter((s) => s.rarity === 'legendary');
+
+export const swordGlbPath = (id: string): string => `/models/swords/${id}.glb`;
+export const SWORD_MODELS_DIR = 'models/swords';
+
+/** Rarity expected from the item level for all non-legendary swords. */
+export function rarityForSwordLevel(level: number): Exclude<SwordRarity, 'legendary'> {
+  if (level <= 30) return 'common';
+  if (level <= 60) return 'uncommon';
+  return 'rare';
+}
+
+export const SWORD_RARITY_MULT: Record<SwordRarity, number> = {
+  common: 1.0, uncommon: 1.12, rare: 1.26, legendary: 1.55
+};
+
+/** Attack power of a collection sword at its item level. Scales linearly with item level and rarity. */
+export function swordAttack(level: number, rarity: SwordRarity): number {
+  return Math.round((10 + level * 1.28) * SWORD_RARITY_MULT[rarity]);
+}
+
+/** Drop chance for a sword from a normal monster. Suits the level (higher level = slightly higher chance). */
+export function monsterSwordChance(level: number, rarity: SwordRarity): number {
+  const base = rarity === 'common' ? 0.045 : rarity === 'uncommon' ? 0.03 : rarity === 'rare' ? 0.016 : 0;
+  if (base === 0) return 0;
+  return Math.round(base * (0.75 + Math.min(100, Math.max(1, level)) / 200) * 10000) / 10000;
+}
+
+/** Drop chance for a sword from a boss. Bosses have a higher chance and carry the higher rarities. */
+export function bossSwordChance(level: number, rarity: SwordRarity): number {
+  const base = rarity === 'legendary' ? 0.06 : rarity === 'rare' ? 0.30 : 0.36;
+  return Math.round(Math.min(0.5, base * (0.8 + Math.min(150, Math.max(1, level)) / 250)) * 10000) / 10000;
+}
+
+/** All swords that can drop from a monster of this level: item level at most level + 6, matching rarity band. */
+export function swordDropsForMonsterLevel(level: number): SwordDef[] {
+  if (level < 1 || level > 100) return [];
+  const band = rarityForSwordLevel(level);
+  const list = SWORD_COLLECTION.filter((s) => s.rarity === band && s.level <= Math.min(100, level + 6));
+  return list.length > 0 ? list : SWORD_COLLECTION.filter((s) => s.rarity === band).slice(0, 1);
+}
+
+/** All swords that can drop from a boss of this level: best matching swords plus any legendary at or under the level. */
+export function swordDropsForBossLevel(level: number): SwordDef[] {
+  if (level < 1) return [];
+  const out: SwordDef[] = [];
+  const capped = Math.min(100, level);
+  const band = rarityForSwordLevel(capped);
+  const normal = SWORD_COLLECTION.filter((s) => s.rarity === band && s.level <= capped + 6);
+  const pool = normal.length > 0 ? normal : SWORD_COLLECTION.filter((s) => s.rarity === band);
+  // Two highest-level non-legendary swords for the band at or under the boss level.
+  out.push(...pool.slice(-2));
+  for (const s of LEGENDARY_SWORDS) if (s.level <= level) out.push(s);
+  return out;
+}
+
+/** Server-side style roll: does this kill drop the given sword? `rand` returns [0, 1). */
+export function rollSwordDropChance(level: number, rarity: SwordRarity, source: 'monster' | 'boss', rand: () => number): boolean {
+  const chance = source === 'boss' ? bossSwordChance(level, rarity) : monsterSwordChance(level, rarity);
+  return chance > 0 && rand() < chance;
+}

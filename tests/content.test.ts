@@ -59,8 +59,8 @@ test('set gear exists only as dungeon boss drops; world bosses do not drop set g
   assert.ok(items.sets.every((s: any) => s.pieces.length === 6), 'each set has six pieces');
 });
 
-test('items.json keeps all 11 holiday trophies and 420 items; the generator refuses to shrink it', () => {
-  assert.equal(items.items.length, 420, 'items.json must keep its 420 items (incl. 11 holiday trophies)');
+test('items.json keeps all 11 holiday trophies, 420 base items and 34 sword collection items; the generator refuses to shrink it', () => {
+  assert.equal(items.items.length, 454, 'items.json must keep its 454 items (420 + 34 collection swords)');
   for (const hb of HOLIDAY_BOSSES) {
     const it = items.items.find((i: any) => i.id === hb.drop.baseId);
     assert.ok(it, `missing holiday trophy ${hb.drop.baseId}`);
@@ -72,9 +72,9 @@ test('items.json keeps all 11 holiday trophies and 420 items; the generator refu
   }
   const gen = fs.readFileSync(path.resolve('scripts/generate-content.ts'), 'utf8');
   assert.ok(/for \(const hb of HOLIDAY_BOSSES\)/.test(gen), 'generator emits the holiday trophies');
-  assert.ok(/previousItemCount !== items\.length/.test(gen), 'generator checks the item count before and after');
+  assert.ok(/items\.length < previousItemCount/.test(gen), 'generator checks the item count before and after and refuses to shrink it');
   const before = items.items.length;
-  assert.equal(before, 420, 'count before matches the guard check');
+  assert.equal(before, 454, 'count before matches the guard check');
 });
 
 test('ring items use the ring1 base slot (ring2 is chosen on equip)', () => {
