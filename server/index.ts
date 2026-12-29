@@ -205,7 +205,12 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse, url: U
   const target = fs.existsSync(file) && fs.statSync(file).isFile() ? file : path.join(DIST, 'index.html');
   const ext = path.extname(target).toLowerCase();
   const isAsset = target.includes(`${path.sep}assets${path.sep}`);
-  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache' });
+  // index.html must never be reused from a phone browser or proxy cache: it names the current hashed bundle, so a
+  // cached copy would keep a phone on an old build. Hashed assets stay immutable.
+  const headers: Record<string, string> = isAsset
+    ? { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'public, max-age=31536000, immutable' }
+    : { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store, max-age=0', 'Pragma': 'no-cache', 'Expires': '0' };
+  res.writeHead(200, headers);
   if (req.method === 'HEAD') { res.end(); return; }
   fs.createReadStream(target).pipe(res);
 }

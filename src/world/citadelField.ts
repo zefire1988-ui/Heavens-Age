@@ -14,9 +14,44 @@ import {
 export interface CitadelFloorOrigin { x: number; z: number; y: number; }
 
 const PASSAGE_HALF = CITADEL_SPEC.gatePassageHalf;
-const INNER_HALF = CITADEL_SPEC.innerHalf;
 const HALF = CITADEL_SPEC.half;
 const STEPS_END = CITADEL_APRON_END + CITADEL_SPEC.stepCount * CITADEL_SPEC.stepRun;
+// Drawn footprints that the drawn floor and walls have but the wall spec does not: the gate aprons are 14 m wide
+// and the outer steps 10 m wide (the passage is 8 m); the curtain-wall base course is 1.1 m thicker than the wall
+// body; the corner towers and the south gatehouse towers have wider plinths that overlap the walkable square.
+// The walk rules below use these drawn sizes so the hero never sinks into the apron, the steps or the wall bases.
+const APRON_HALF = 7;
+const STEP_HALF = 5;
+const WALL_BASE_INNER = CITADEL_SPEC.wallCenter - (CITADEL_SPEC.wallThickness + 1.1) / 2; // 243.85 m
+const WALL_BASE_OUTER = CITADEL_SPEC.wallCenter + (CITADEL_SPEC.wallThickness + 1.1) / 2; // 250.55 m
+const CORNER_INNER = CITADEL_SPEC.wallCenter - 4.6; // 242.6 m: inner edge of the widest corner-tower plinth
+const CORNER_SQ = 4.6; // corner-tower plinth half-size (square towers: w/2 + 0.6)
+const CORNER_R = 5.4; // corner-tower plinth radius (round towers: r 4.3 x 1.24 plinth)
+const SOUTH_TOWER_X1 = 17, SOUTH_TOWER_Z0 = 241.9, SOUTH_TOWER_Z1 = 253.3; // south gatehouse tower plinths
+const PARAPET_Z0 = 0.48, PARAPET_Z1 = 0.08; // terrace back-edge parapet / trim strip around z1
+
+/** True inside a corner-tower plinth (square or round, with the base batter). */
+function inCornerTower(ax: number, az: number): boolean {
+  const dx = Math.abs(ax - CITADEL_SPEC.wallCenter), dz = Math.abs(az - CITADEL_SPEC.wallCenter);
+  return (dx <= CORNER_SQ && dz <= CORNER_SQ) || Math.hypot(dx, dz) <= CORNER_R;
+}
+
+/** True inside the two south gatehouse tower plinths (square or round, with the base plinth). They reach into the
+ *  interior and over the apron flanks. */
+function inSouthGateTower(ax: number, dz: number): boolean {
+  return ax > PASSAGE_HALF && ax <= SOUTH_TOWER_X1 && dz >= SOUTH_TOWER_Z0 && dz <= SOUTH_TOWER_Z1;
+}
+
+/** Outer gate steps at radial distance r past the apron: step k is r in [apron + (k-1)*run, apron + k*run], top floor - k*rise. */
+function outerStepHeight(r: number, floor: number, apronEnd: number): number {
+  const k = Math.min(CITADEL_SPEC.stepCount, Math.floor((r - apronEnd) / CITADEL_SPEC.stepRun) + 1);
+  return floor - k * CITADEL_SPEC.stepRise;
+}
+
+/** Terrace back-edge parapet / kerb strip: drawn stone above the terrace top, so it blocks instead of sinking. */
+function onBackParapet(T: TerraceSpec, gapHalf: number, dx: number, dz: number): boolean {
+  return dz >= T.z1 - PARAPET_Z0 && dz <= T.z1 + PARAPET_Z1 && dx >= T.x0 && dx <= T.x1 && Math.abs(dx - T.stair.center) >= gapHalf;
+}
 
 type Sample = FloorSample;
 
@@ -72,6 +107,12 @@ function stairHeight(T: TerraceSpec, baseTop: number, dx: number, dz: number): n
 
 /** Samples the fixed citadel layout obstacles and terraces. Returns true when the point was handled. */
 function interiorSample(dx: number, dz: number, floor: number, baseY: number, out: Sample): boolean {
+  // Terrace back-edge parapets and edge trim are drawn stone above the terrace top; block instead of sinking in.
+  if (
+    onBackParapet(TERRACES.guild, TERRACES.guild.stair.width / 2, dx, dz) ||
+    onBackParapet(TERRACES.templeLow, TERRACES.templeLow.stair.width / 2, dx, dz) ||
+    onBackParapet(TERRACES.templeHigh, 0, dx, dz)
+  ) { out.height = floor + 6; out.standable = false; return true; }
   // Elevation terraces (upper before lower so the upper rect wins where they overlap).
   for (const id of ['templeHigh', 'templeLow', 'guild'] as const) {
     const T = TERRACES[id];
@@ -153,27 +194,50 @@ export class CitadelFloorField extends FloorField {
     const dx = x - this.tx, dz = z - this.tz;
     const floor = this.ty + CITADEL_SPEC.floorY;
     const ax = Math.abs(dx), az = Math.abs(dz);
-    // Gate corridors: the four cardinal exits, clear 8 m wide through the wall, apron and steps.
-    const alongZ = ax <= PASSAGE_HALF && az > INNER_HALF;
-    const alongX = az <= PASSAGE_HALF && ax > INNER_HALF;
-    if (alongZ || alongX) {
-      const r = alongZ ? az : ax;
-      if (r <= HALF + CITADEL_SPEC.apronLength) { out.height = floor; out.standable = true; return out; }
-      if (r <= STEPS_END) {
-        const k = Math.min(CITADEL_SPEC.stepCount, Math.floor((r - (HALF + CITADEL_SPEC.apronLength)) / CITADEL_SPEC.stepRun) + 1);
-        out.height = floor - k * CITADEL_SPEC.stepRise; out.standable = true; return out;
+    const apronEnd = HALF + CITADEL_SPEC.apronLength;
+    // South gatehouse tower plinths stand on the floor inside the wall and on the apron flanks outside it: solid.
+    if (inSouthGateTower(ax, dz)) { out.height = floor + 6; out.standable = false; return out; }
+    // Curtain-wall base course and gate foundation band: from the inner base face to the outer base face is solid,
+    // except for the gate passages (checked first below).
+    // Gate corridors and outer platforms. Through the wall the passage is 8 m wide; past the outer wall face the
+    // drawn apron is 14 m wide and the drawn steps are 10 m wide, so the walkable platform matches the drawn stone.
+    if (az > WALL_BASE_INNER) {
+      if (ax <= PASSAGE_HALF) {
+        if (az <= apronEnd) { out.height = floor; out.standable = true; return out; }
+        if (az <= STEPS_END) { out.height = outerStepHeight(az, floor, apronEnd); out.standable = true; return out; }
+        out.height = groundHeight(x, z); out.standable = true; return out;
       }
-      out.height = groundHeight(x, z); out.standable = true; return out;
+      if (az <= WALL_BASE_OUTER) { out.height = floor + 6; out.standable = false; return out; }
+      if (az > HALF) {
+        if (ax <= APRON_HALF && az <= apronEnd) { out.height = floor; out.standable = true; return out; }
+        if (ax <= STEP_HALF && az <= STEPS_END) { out.height = outerStepHeight(az, floor, apronEnd); out.standable = true; return out; }
+      }
     }
-    // Paved interior square.
-    if (ax <= INNER_HALF && az <= INNER_HALF) {
+    if (ax > WALL_BASE_INNER) {
+      if (az <= PASSAGE_HALF) {
+        if (ax <= apronEnd) { out.height = floor; out.standable = true; return out; }
+        if (ax <= STEPS_END) { out.height = outerStepHeight(ax, floor, apronEnd); out.standable = true; return out; }
+        out.height = groundHeight(x, z); out.standable = true; return out;
+      }
+      if (ax <= WALL_BASE_OUTER) { out.height = floor + 6; out.standable = false; return out; }
+      if (ax > HALF) {
+        if (az <= APRON_HALF && ax <= apronEnd) { out.height = floor; out.standable = true; return out; }
+        if (az <= STEP_HALF && ax <= STEPS_END) { out.height = outerStepHeight(ax, floor, apronEnd); out.standable = true; return out; }
+      }
+    }
+    // Paved interior square, up to the inner face of the drawn curtain-wall base course.
+    if (ax <= WALL_BASE_INNER && az <= WALL_BASE_INNER) {
+      // Corner-tower plinths overlap the inner corners of the interior square: solid stone, not floor.
+      if (ax > CORNER_INNER && az > CORNER_INNER) { out.height = floor + 6; out.standable = false; return out; }
       if (interiorSample(dx, dz, floor, this.ty, out)) return out;
       out.height = floor; out.standable = true; return out;
     }
-    // Curtain wall band (inside the outer face but outside the inner room, not a gate passage): solid.
-    if (ax <= HALF && az <= HALF) {
+    // Curtain wall and its drawn base course (inside the outer base face, not a gate platform): solid.
+    if (ax <= WALL_BASE_OUTER && az <= WALL_BASE_OUTER) {
       out.height = floor + 6; out.standable = false; return out;
     }
+    // Corner-tower plinths outside the walls: solid stone, not open floor.
+    if (inCornerTower(ax, az)) { out.height = floor + 6; out.standable = false; return out; }
     // Outside the walls: open terrain.
     out.height = groundHeight(x, z); out.standable = true; return out;
   }

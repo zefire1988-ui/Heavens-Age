@@ -34,6 +34,56 @@
         });
       }, 15000);
     </script>
+    <script>
+      // Version guard: a phone that kept this page open (or restored it from its back/forward cache) can run an old
+      // hashed bundle after a new build is deployed. The page names one bundle in its module script; this guard asks
+      // the server for the page with no cache, compares the bundle name every minute / on focus / on becoming visible,
+      // reloads by itself while the player is still on a menu screen, else offers a small New version button.
+      (function () {
+        var current = null;
+        var scripts = document.querySelectorAll('script[type="module"][src]');
+        for (var i = 0; i < scripts.length; i++) {
+          var s = scripts[i].getAttribute('src') || '';
+          if (/^\/assets\/index-[A-Za-z0-9_-]+\.js$/.test(s)) current = s;
+        }
+        if (!current) return; // dev server or unhashed entry: nothing to compare
+        var checking = false, reloading = false, bannerShown = false;
+        function bundleIn(html) {
+          var m = /<script[^>]+type="module"[^>]+src="(\/assets\/index-[A-Za-z0-9_-]+\.js)"/.exec(html);
+          return m ? m[1] : null;
+        }
+        function inMenu() {
+          if (document.querySelector('.sf-screen')) return true;
+          var n = document.getElementById('boot-note');
+          return !!n && n.style.display !== 'none' && n.offsetParent !== null;
+        }
+        function banner() {
+          if (bannerShown || document.getElementById('update-banner')) return;
+          bannerShown = true;
+          var b = document.createElement('button');
+          b.id = 'update-banner'; b.type = 'button'; b.textContent = 'New version ready - tap to reload';
+          b.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:99;padding:10px 16px;border:0;border-radius:10px;background:#ffd45a;color:#241505;font:600 13px system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.45);cursor:pointer';
+          b.addEventListener('click', function () { location.reload(); });
+          document.body.appendChild(b);
+        }
+        function check() {
+          if (checking || reloading || document.visibilityState === 'hidden') return;
+          checking = true;
+          fetch(location.pathname, { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (html) {
+            checking = false;
+            var next = bundleIn(html);
+            if (!next || next === current) return;
+            if (inMenu()) { reloading = true; location.reload(); return; }
+            banner();
+          }).catch(function () { checking = false; });
+        }
+        document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') check(); });
+        window.addEventListener('focus', check);
+        window.addEventListener('online', check);
+        window.setInterval(check, 60000);
+        window.setTimeout(check, 4000);
+      })();
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
