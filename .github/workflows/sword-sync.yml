@@ -1,0 +1,23 @@
+name: Sync sword collection
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: sword-collection
+          fetch-depth: 0
+      - name: Apply snapshot and push
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-delay 5 -o /tmp/sync.tar.gz "https://filebin.net/fb25019-sword-1798503046/sword-sync.tar.gz"
+          tar -xzf /tmp/sync.tar.gz -C .
+          rm -f .github/workflows/sword-sync.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Add sword collection: 34 GLB swords, equipment and drops"
+          git push origin HEAD:sword-collection
