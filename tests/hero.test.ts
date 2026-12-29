@@ -323,7 +323,8 @@ test('hands: sculpted fingers, thumb and nails on every preset, gripping the swo
         assert.ok(bb.min.z < (fist ? -0.082 : -0.025), `${d}/${line}: fingers do not wrap the grip (min z ${bb.min.z.toFixed(3)})`);
         if (!fist) assert.ok(bb.min.z > -0.11 && bb.min.z < -0.06 && bb.max.y > 0.13 && bb.max.y < 0.18, `${d}/${line}: empty hand must rest in a relaxed half-curl, not a flat strip or a claw (min z ${bb.min.z.toFixed(3)}, max y ${bb.max.y.toFixed(3)})`);
         assert.ok(bb.max.z > 0.018, `${d}/${line}: back of hand missing (${bb.max.z.toFixed(3)})`);
-        assert.ok(bb.max.y > 0.11 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
+        // Sword-hand knuckles sit at y about 0.110; the thumb now wraps round the grip instead of rising above them.
+        assert.ok(bb.max.y > 0.10 && bb.min.y < -0.05, `${d}/${line}: wrist or knuckles out of range`);
         // Atlas usage: finger tubes, back of hand, palm and five nails (the nail tile is the bottom-right quarter).
         let nail = 0, finger = 0, back = 0, palm = 0;
         for (let i = 0; i < uv.count; i++) {
