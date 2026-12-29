@@ -62,8 +62,8 @@ function parseGLB(file: string): { magic: string; version: number; length: numbe
 test('armor batch 2: fifteen unique sets, item levels 130-200, five per rarity, none legendary', () => {
   assert.equal(ARMOR_SETS_B2.length, 15, 'fifteen armor sets in batch 2');
   assert.equal(ARMOR_SETS.length, 6, 'batch 1 keeps its six sets');
-  assert.equal(ALL_ARMOR_SETS.length, 37, '37 armor sets in total');
-  assert.equal(ARMOR_BY_ID.size, 37);
+  assert.equal(ALL_ARMOR_SETS.length, 39, '39 armor sets in total');
+  assert.equal(ARMOR_BY_ID.size, 39);
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.id)).size, 15, 'unique ids');
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.name)).size, 15, 'unique names');
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.style)).size, 15, 'each set has its own style');
@@ -133,7 +133,7 @@ test('batch 2 armor items exist in items.json as real chest armor with level-sca
     assert.ok(it.icon && it.glow === a.glow, `${a.id}: has an icon and glow colour`);
     assert.ok(String(it.desc).includes('Item level') && String(it.desc).includes('Drops from monsters and bosses'), `${a.id}: desc mentions item level and drops`);
   }
-  assert.equal((itemsRaw.items as any[]).length, 492, 'items.json keeps 492 items (476 + 16 batch 3 armor sets)');
+  assert.equal((itemsRaw.items as any[]).length, 494, 'items.json keeps 494 items (476 + 18 batch 3 armor sets)');
   for (const a of ARMOR_SETS) {
     const it: any = itemMap.get(a.id);
     assert.ok(it && it.stats.defense === armorDefense(a.level, a.rarity) && it.price === armorPrice(a.level, a.rarity), `${a.id}: batch 1 item unchanged`);

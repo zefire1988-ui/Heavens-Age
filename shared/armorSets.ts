@@ -14,7 +14,9 @@ export type ArmorStyle =
   // batch 3 (levels 230-350)
   | 'stormfang' | 'crimsonherald' | 'dragonscale' | 'prismfeather' | 'tidegold'
   | 'amethystrobe' | 'bronzeleaf' | 'gloomcowl' | 'fathomlight' | 'dawnrobe'
-  | 'squallfeather' | 'bloodmoon' | 'sunforged' | 'duskglass' | 'twilightmasque' | 'thunderwrack';
+  | 'squallfeather' | 'bloodmoon' | 'sunforged' | 'duskglass' | 'twilightmasque' | 'thunderwrack'
+  // batch 3b (the last two pictures of batch 3)
+  | 'emberplume' | 'crimsonsigil';
 export type ArmorPiece = 'body' | 'torso' | 'arm_l' | 'arm_r' | 'fore_l' | 'fore_r' | 'leg_l' | 'leg_r' | 'shin_l' | 'shin_r' | 'head';
 
 export interface ArmorDef {
@@ -245,8 +247,22 @@ export const ARMOR_SETS_B3: readonly ArmorDef[] = [
   })
 ];
 
-/** Every armor set from every batch (batch 1, batch 2 then batch 3). */
-export const ALL_ARMOR_SETS: readonly ArmorDef[] = [...ARMOR_SETS, ...ARMOR_SETS_B2, ...ARMOR_SETS_B3];
+/** Batch 3 (second part): the last two pictures, two more heavy plate sets in the same level band. */
+export const ARMOR_SETS_B3B: readonly ArmorDef[] = [
+  def({
+    id: 'arm_emberplume_aegis', name: 'Emberplume Aegis', rarity: 'common', level: 264, style: 'emberplume', picture: 1,
+    cloth: 0xa82020, clothDark: 0x721414, metal: 0xcc9a38, trim: 0xf0cc64, accent: 0xf2eee2, gem: 0xff3222, glow: 0xff5a30,
+    desc: 'Gold and white heavy plate with red accents, red trousers, a red plume crest and red plumes on the big gold pauldrons.'
+  }),
+  def({
+    id: 'arm_crimsonsigil_bulwark', name: 'Crimsonsigil Bulwark', rarity: 'rare', level: 318, style: 'crimsonsigil', picture: 2,
+    cloth: 0x2c3146, clothDark: 0x1c2030, metal: 0xb4b9c4, trim: 0xe8ecf2, accent: 0x7a8194, gem: 0xff2a2a, glow: 0xff3a34,
+    desc: 'Silver-white plate over dark blue-grey cloth, with red skull sigils on the shoulders, red plumes on the pauldrons and a red brow gem.'
+  })
+];
+
+/** Every armor set from every batch (batch 1, batch 2 then batch 3 parts a and b). */
+export const ALL_ARMOR_SETS: readonly ArmorDef[] = [...ARMOR_SETS, ...ARMOR_SETS_B2, ...ARMOR_SETS_B3, ...ARMOR_SETS_B3B];
 export const ARMOR_BY_ID = new Map<string, ArmorDef>(ALL_ARMOR_SETS.map((a) => [a.id, a]));
 export const ARMOR_RARITIES: readonly ArmorRarity[] = ['common', 'uncommon', 'rare'];
 export const ARMOR_MODELS_DIR = 'models/armor';
