@@ -1,0 +1,24 @@
+name: Remove town posts sync
+on:
+  push:
+    branches: [remove-town-posts]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: remove-town-posts
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 6 --retry-delay 3 -o /tmp/posts.patch "https://filebin.net/remove-town-posts-91827-bin/remove-town-posts.patch"
+          echo "bab6214afc46754d444ce78f2666298e26cde2b5dbd17b5ec69274d81f0329b4  /tmp/posts.patch" | sha256sum -c -
+          git config user.name "Freebuff Sync"
+          git config user.email "noreply@freebuff.local"
+          git am --3way /tmp/posts.patch
+          git rm .github/workflows/remove-town-posts-sync.yml
+          git commit -m "Remove sync workflow"
+          git push origin HEAD:remove-town-posts
