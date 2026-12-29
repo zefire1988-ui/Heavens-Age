@@ -60,7 +60,7 @@ test('set gear exists only as dungeon boss drops; world bosses do not drop set g
 });
 
 test('items.json keeps all 11 holiday trophies, 420 base items, 34 sword collection items, 1 axe and 6 armor sets; the generator refuses to shrink it', () => {
-  assert.equal(items.items.length, 461, 'items.json must keep its 461 items (420 + 34 collection swords + 1 axe + 6 armor sets)');
+  assert.equal(items.items.length, 476, 'items.json must keep its 476 items (420 + 34 collection swords + 1 axe + 6 armor sets)');
   for (const hb of HOLIDAY_BOSSES) {
     const it = items.items.find((i: any) => i.id === hb.drop.baseId);
     assert.ok(it, `missing holiday trophy ${hb.drop.baseId}`);
@@ -74,7 +74,7 @@ test('items.json keeps all 11 holiday trophies, 420 base items, 34 sword collect
   assert.ok(/for \(const hb of HOLIDAY_BOSSES\)/.test(gen), 'generator emits the holiday trophies');
   assert.ok(/items\.length < previousItemCount/.test(gen), 'generator checks the item count before and after and refuses to shrink it');
   const before = items.items.length;
-  assert.equal(before, 461, 'count before matches the guard check');
+  assert.equal(before, 476, 'count before matches the guard check');
 });
 
 test('ring items use the ring1 base slot (ring2 is chosen on equip)', () => {

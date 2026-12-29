@@ -62,7 +62,7 @@ test('armor batch 1: six unique sets, levels 1-100, rarity spread, none legendar
   assert.equal(ARMOR_SETS.length, 6, 'six armor sets in batch 1');
   assert.equal(new Set(ARMOR_SETS.map((a) => a.id)).size, 6, 'unique ids');
   assert.equal(new Set(ARMOR_SETS.map((a) => a.name)).size, 6, 'unique names');
-  assert.equal(ARMOR_BY_ID.size, 6);
+  assert.equal(ARMOR_BY_ID.size, 21); // batch 1 (6) + batch 2 (15)
   for (const a of ARMOR_SETS) {
     assert.ok(a.id.startsWith('arm_'), `${a.id} uses the arm_ item id`);
     assert.notEqual(a.rarity as string, 'legendary', `${a.id} must not be legendary`);
@@ -110,7 +110,7 @@ test('armor items exist in items.json as real chest armor with level-scaled defe
     assert.ok(it.icon && it.glow !== undefined, `${a.id}: has an icon and glow colour`);
     assert.ok(String(it.desc).includes('Item level') && String(it.desc).includes('Drops from monsters and bosses'), `${a.id}: desc mentions item level and drops`);
   }
-  assert.equal((itemsRaw.items as any[]).length, 461, 'items.json keeps 461 items (420 + 34 swords + 1 axe + 6 armor sets)');
+  assert.equal((itemsRaw.items as any[]).length, 476, 'items.json keeps 476 items (420 + 34 swords + 1 axe + 6 batch 1 armor sets + 15 batch 2 armor sets)');
   const legendary = (itemsRaw.items as any[]).filter((i) => i.rarity === 'legendary');
   assert.equal(legendary.length, 74, 'existing legendary items are unchanged (no armor set is legendary)');
   assert.ok(ARMOR_SETS.every((a) => !legendary.some((i: any) => i.id === a.id)), 'no armor set is in the legendary pool');
@@ -187,7 +187,7 @@ test('server-side armor roll helper: deterministic odds, eligible sets only, no 
   assert.ok(boss.every((e) => e.chance > 0 && e.chance <= 0.5), 'server-side boss rates are bounded');
   assert.ok(boss.every((e) => e.rarity !== ('legendary' as any)), 'no legendary armor exists');
   assert.equal(rollArmorDrop(0, 'monster', () => 0), null, 'invalid level drops nothing');
-  assert.equal(rollArmorDrop(150, 'monster', () => 0), null, 'batch 1 armor does not roll above level 100');
+  assert.equal(rollArmorDrop(101, 'monster', () => 0), null, 'batch 1 armor does not roll above level 100');
   // Deterministic roll over the boss table: find the index of the target entry and make only that roll succeed.
   const idx = boss.findIndex((e) => e.baseId === 'arm_thornwarden');
   let i = 0;
