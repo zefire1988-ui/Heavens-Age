@@ -11,6 +11,7 @@ import { hudScaleFor, type HudScaleName } from '../../shared/hudScale';
 import { hudModeFor, layoutCssVars } from '../../shared/hudLayout';
 import { setLabelScale } from '../core/labels';
 import { promptText } from '../../shared/npcPrompt';
+import { clearChunkReloadMark, isChunkLoadError, recoverChunkLoad } from '../core/chunkReload';
 import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
 import { safeZoneRadius } from '../core/spawnRules';
 
@@ -687,10 +688,17 @@ export class UI implements GameUi {
     g.paused = true; g.input.enabled = false;
     this.activePanel = kind;
     if (!this.panels) {
-      if (!this.panelsLoading) this.panelsLoading = import('./panels').then((m) => { this.panels = new m.Panels(this, g); }).catch((err) => {
+      if (!this.panelsLoading) this.panelsLoading = import('./panels').then((m) => { clearChunkReloadMark(); this.panels = new m.Panels(this, g); }).catch((err) => {
         // Reset so the next attempt retries the load instead of silently doing nothing until a page reload.
         this.panelsLoading = null;
-        this.toast('Could not load menu: ' + String(err), 'bad');
+        // Undo the pause so the game is not stuck behind a menu that did not open.
+        if (this.activePanel === kind) {
+          this.activePanel = null;
+          if (!wasPaused) { g.paused = false; g.input.enabled = true; }
+        }
+        // After an update the old chunk files are gone: reload once; a second failure asks for a manual reload.
+        if (isChunkLoadError(err)) recoverChunkLoad((text, k) => this.toast(text, k));
+        else this.toast('Could not load menu: ' + String(err), 'bad');
       });
       await this.panelsLoading;
     }

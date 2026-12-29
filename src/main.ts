@@ -16,6 +16,7 @@ import { getPlayerToken, saveGame } from './systems/save';
 import { getSessionToken, progressFromSave, sendAction, setSessionToken, snapshotToSave, syncProgress } from './net/account';
 import { bootTarget } from './core/bootRoutes';
 import { hideFallbackLogin, showFallbackLogin } from './core/fallback';
+import { clearChunkReloadMark, isChunkLoadError, recoverChunkLoad } from './core/chunkReload';
 import type { StartFlow as StartFlowHandle } from './core/startflow';
 import type { PlayerSave } from '../shared/types';
 import type { ServerMessage } from '../shared/protocol';
@@ -64,6 +65,7 @@ async function boot(): Promise<void> {
   try {
     // Start flow (lazy chunk): Login -> Character -> World. enterWorld is called when a character is chosen.
     const { StartFlow } = await import('./core/startflow');
+    clearChunkReloadMark();
     if (startFlow) return;
     const flow = new StartFlow({ enterWorld: (save, o) => { void enterWorld(save, o); } });
     startFlow = flow;
@@ -75,7 +77,9 @@ async function boot(): Promise<void> {
   } catch (e) {
     console.error(e);
     window.clearTimeout(bootWatch);
-    showFallbackLogin('The game menu could not load. Check your connection, then press Try again.');
+    // Old chunk: reload once, then fall back.
+    if (isChunkLoadError(e)) recoverChunkLoad((text) => showFallbackLogin(text));
+    else showFallbackLogin('The game menu could not load. Check your connection, then press Try again.');
   }
 }
 
@@ -89,7 +93,11 @@ async function enterWorld(save: PlayerSave, opts: { fresh: boolean; authToken: s
     // Keep a local copy so a reload on a slow connection can fall back to it; the server stays the source of truth when signed in.
     await saveGame(save);
     runGame(save, content, t0, opts.fresh, opts.authToken);
-  } catch (e) { fatal(e); }
+  } catch (e) {
+    // A content chunk can be missing after an update too: reload once; a second failure shows the error as before.
+    if (isChunkLoadError(e)) recoverChunkLoad((text, k) => ui.toast(text, k));
+    else fatal(e);
+  }
 }
 
 function runGame(save: PlayerSave, content: Awaited<ReturnType<typeof loadContent>>, t0: number, fresh: boolean, authToken: string | null = null): void {

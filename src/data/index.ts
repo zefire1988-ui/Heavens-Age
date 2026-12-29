@@ -1,5 +1,6 @@
 // Lazy-loads the generated content pack and builds fast lookup indexes.
 import type { DungeonDef, ItemBase, LandmarkDef, MonsterDef, QuestDef, SetDef, ShopStock, TownDef, WorldBossDef } from '../../shared/types';
+import { clearChunkReloadMark } from '../core/chunkReload';
 
 export interface Content {
   items: Map<string, ItemBase>;
@@ -35,6 +36,7 @@ export async function loadContent(): Promise<Content> {
     import('./generated/dungeons.json'),
     import('./generated/world.json')
   ]);
+  clearChunkReloadMark();
   const itemsRaw = (itemsJ.default ?? itemsJ) as { items: ItemBase[]; sets: SetDef[] };
   const monstersRaw = (monstersJ.default ?? monstersJ) as { monsters: MonsterDef[] };
   const dungeonsRaw = (dungeonsJ.default ?? dungeonsJ) as { dungeons: DungeonDef[] };
