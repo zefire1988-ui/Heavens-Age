@@ -18,7 +18,8 @@ import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, banne
 import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
 import { CITADEL_FLOOR_Y, worldHeight } from '../../shared/world-data';
-import { CITADEL_SPEC, CITADEL_APRON_END } from '../../shared/citadelSpec';
+import { CITADEL_SPEC, CITADEL_APRON_END, citadelSurfaceTop } from '../../shared/citadelSpec';
+import { groundProp, auditGroundProps } from './townGround';
 import { applyCamFade } from './camFade';
 import {
   mergeCitadel, towerRound, towerSquare, gateBlock, keepTower, chapel, timberHouse, kasbahHouse,
@@ -449,6 +450,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   for (const m of [house.wall, house.stone, house.roof, house.timber, house.door, house.iron, house.glass, trimM, darkM, rockM, snowM, tileM, crystalM, plazaM, inlayM]) applyCamFade(m);
   // Merged wooden props near the plaza edge: crates, barrels and fences (folded into the timber bucket).
   const props = new THREE.Mesh(woodPropGeo(CITADEL_FLOOR_Y, true), timberM); props.castShadow = true; props.receiveShadow = true; g.add(props);
+  groundProp(props, 'wood-props');
 
   // One flat paved interior plane: 496 m square (under the wall line), top exactly at CITADEL_FLOOR_Y.
   // No 500 x 500 m floor grid is sampled: the analytic citadel field (citadelField.ts) gives the height.
@@ -602,60 +604,71 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
       // Eight diagonal posts at 42 m: every post has both |x| and |z| > 12, so no avenue lane is blocked.
       const a = (i / 8) * Math.PI * 2 + Math.PI / 8; const r = 42;
       const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
+      // Each post stands on the real stone surface under its footing (not the plateau); local y = 0 is that surface.
+      const sy = citadelSurfaceTop(lx, lz);
+      const post = new THREE.Group(); post.position.set(lx, sy, lz); groundProp(post, 'festival-post'); eg.add(post);
       // Festival lanterns are real lantern posts: stone footing, slim iron post, bracket arm and the shared iron lantern
       // (framed lamp with a small warm core and a 1.9 m soft glow) hanging from the arm.
-      H.box(eg, M.stone, 0.78, 0.46, 0.78, lx, 0.23, lz);
-      H.box(eg, M.stone, 0.6, 0.34, 0.6, lx, 0.62, lz);
-      H.cyl(eg, M.iron, 0.075, 0.12, 2.9, lx, 0.78 + 1.45, lz, 8);
-      H.box(eg, M.iron, 0.66, 0.075, 0.075, lx, 0.78 + 2.9 - 0.08, lz + 0.3, 0, 0, 0, false);
-      H.box(eg, M.iron, 0.07, 0.3, 0.07, lx, 0.78 + 2.9 - 0.2, lz + 0.56, 0, 0, 0, false);
-      addLantern(eg, H, lx, 0.78 + 2.9 - 0.62, lz + 0.56, 1.0, 0xffc878);
+      H.box(post, M.stone, 0.78, 0.46, 0.78, 0, 0.23, 0);
+      H.box(post, M.stone, 0.6, 0.34, 0.6, 0, 0.62, 0);
+      H.cyl(post, M.iron, 0.075, 0.12, 2.9, 0, 0.78 + 1.45, 0, 8);
+      H.box(post, M.iron, 0.66, 0.075, 0.075, 0, 0.78 + 2.9 - 0.08, 0.3, 0, 0, 0, false);
+      H.box(post, M.iron, 0.07, 0.3, 0.07, 0, 0.78 + 2.9 - 0.2, 0.56, 0, 0, 0, false);
+      addLantern(eg, H, lx, sy + 0.78 + 2.9 - 0.62, lz + 0.56, 1.0, 0xffc878);
     }
-    // Event-specific topiary / centrepiece just north of the monument.
+    // Event-specific topiary / centrepiece just north of the monument. Local y = 0 of `cp` is the stone surface.
     const ex = 26, ez = -26, c1 = pal[0], c2 = pal[pal.length - 1];
+    const sy = citadelSurfaceTop(ex, ez);
+    const cp = new THREE.Group(); groundProp(cp, 'festival-centrepiece'); eg.add(cp);
     const matA = H.mat('hol_a_' + c1, c1, 0.5, 0.2, c1, 0.7), matB = H.mat('hol_b_' + c2, c2, 0.5, 0.2, c2, 0.7);
     if (ctx.event.id === 'winter' || ctx.event.id === 'newyear') {
       // Winter centrepiece with no tree (all citadels stay tree-free): stepped stone plinth, glowing ice crystal
       // cluster and a gold star lantern on top.
-      H.box(eg, M.stone, 5.6, 0.6, 5.6, ex, 0.3, ez);
-      H.box(eg, M.stone, 3.8, 0.6, 3.8, ex, 0.9, ez);
-      crystalCluster(H, M, eg, ex, 1.2, ez, 5.4, 1.25, 4, 0.5);
-      H.box(eg, trimM, 0.44, 0.44, 0.1, ex, 7.5, ez, 0, 0, Math.PI / 4, false);
-      addLantern(eg, H, ex, 8.1, ez, 1.1, 0xffd27a);
+      H.box(cp, M.stone, 5.6, 0.6, 5.6, ex, sy + 0.3, ez);
+      H.box(cp, M.stone, 3.8, 0.6, 3.8, ex, sy + 0.9, ez);
+      crystalCluster(H, M, cp, ex, sy + 1.2, ez, 5.4, 1.25, 4, 0.5);
+      H.box(cp, trimM, 0.44, 0.44, 0.1, ex, sy + 7.5, ez, 0, 0, Math.PI / 4, false);
+      addLantern(cp, H, ex, sy + 8.1, ez, 1.1, 0xffd27a);
     } else if (ctx.event.id === 'halloween') {
       for (let k = 0; k < 4; k++) {
         const a = k * 1.57 + 0.4; const px = ex + Math.cos(a) * 4.2, pz = ez + Math.sin(a) * 4.2, sz = 0.8 + (k % 2) * 0.3;
-        H.sphere(eg, H.mat('hol_pumpkin_' + k, 0xff7a22, 0.6, 0.1, 0xff5a10, 0.6), sz, px, 1.1 + sz * 0.4, pz, 1, 0.8, 1);
-        H.cyl(eg, H.mat('hol_stem', 0x3a5a2a, 0.9, 0.05), 0.14, 0.2, 0.5, px, 1.2 + sz * 1.3, pz, 6);
-        H.glowSprite(eg, 0xff9a3a, 1.8, px, 1.3 + sz, pz, 0.5);
+        H.sphere(cp, H.mat('hol_pumpkin_' + k, 0xff7a22, 0.6, 0.1, 0xff5a10, 0.6), sz, px, sy + 0.5 + sz * 0.4, pz, 1, 0.8, 1);
+        H.cyl(cp, H.mat('hol_stem', 0x3a5a2a, 0.9, 0.05), 0.14, 0.2, 0.5, px, sy + 0.6 + sz * 1.3, pz, 6);
+        H.glowSprite(cp, 0xff9a3a, 1.8, px, sy + 0.7 + sz, pz, 0.5);
       }
-      H.cyl(eg, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex - 4, 3.9, ez - 3, 8);
-      H.cyl(eg, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex + 4, 3.9, ez - 3, 8);
-      H.sphere(eg, matA, 0.6, ex, 8.0, ez - 3, 1, 0.9, 1); H.glowSprite(eg, c1, 2.4, ex, 8.0, ez - 3, 0.5);
+      H.cyl(cp, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex - 4, sy + 3.75, ez - 3, 8);
+      H.cyl(cp, H.mat('hol_arch', 0x2a2230, 0.85, 0.1), 0.5, 0.6, 7.5, ex + 4, sy + 3.75, ez - 3, 8);
+      H.sphere(cp, matA, 0.6, ex, sy + 7.4, ez - 3, 1, 0.9, 1); H.glowSprite(cp, c1, 2.4, ex, sy + 7.4, ez - 3, 0.5);
     } else if (ctx.event.id === 'valentine') {
       for (let k = 0; k < 3; k++) {
         const a = k * 2.1 + 0.5; const px = ex + Math.cos(a) * 5, pz = ez + Math.sin(a) * 5;
-        H.sphere(eg, matA, 1.5, px - 0.7, 2.2 + k, pz, 1, 1, 0.8); H.sphere(eg, matA, 1.5, px + 0.7, 2.2 + k, pz, 1, 1, 0.8);
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.6, 12), matA); cone.rotation.z = Math.PI; cone.position.set(px, 0.9 + k, pz); eg.add(cone);
-        H.glowSprite(eg, c1, 2.2, px, 2.2 + k, pz, 0.5);
+        // Heart: two round lobes and an upside-down cone whose tip rests on the stone surface.
+        const tipY = sy + 1.3 + k;
+        H.sphere(cp, matA, 1.5, px - 0.7, tipY + 1.3, pz, 1, 1, 0.8); H.sphere(cp, matA, 1.5, px + 0.7, tipY + 1.3, pz, 1, 1, 0.8);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(1.45, 2.6, 12), matA); cone.rotation.z = Math.PI; cone.position.set(px, tipY, pz); cp.add(cone);
+        H.glowSprite(cp, c1, 2.2, px, tipY + 1.3, pz, 0.5);
       }
     } else if (ctx.event.id === 'summer' || ctx.event.id === 'spring' || ctx.event.id === 'midyear') {
       for (let k = 0; k < 5; k++) {
         const a = k * 1.26; const px = ex + Math.cos(a) * 4.6, pz = ez + Math.sin(a) * 4.6;
-        H.cyl(eg, H.mat('hol_stemg', 0x3a7a3a, 0.8, 0.05), 0.16, 0.22, 3.2, px, 2.4, pz, 6);
-        H.sphere(eg, H.mat('hol_flower_' + (k % 2 ? c1 : c2), k % 2 ? c1 : c2, 0.5, 0.2, k % 2 ? c1 : c2, 0.6), 0.95, px, 4.2, pz, 1, 0.7, 1);
-        H.glowSprite(eg, k % 2 ? c1 : c2, 2.0, px, 4.2, pz, 0.5);
+        H.cyl(cp, H.mat('hol_stemg', 0x3a7a3a, 0.8, 0.05), 0.16, 0.22, 3.2, px, sy + 1.8, pz, 6);
+        H.sphere(cp, H.mat('hol_flower_' + (k % 2 ? c1 : c2), k % 2 ? c1 : c2, 0.5, 0.2, k % 2 ? c1 : c2, 0.6), 0.95, px, sy + 3.6, pz, 1, 0.7, 1);
+        H.glowSprite(cp, k % 2 ? c1 : c2, 2.0, px, sy + 3.6, pz, 0.5);
       }
-      H.cyl(eg, H.mat('hol_fountain', 0xbcd2e6, 0.6, 0.2), 3.6, 0.4, 0.9, ex, 1.0, ez, 14);
-      H.cyl(eg, H.mat('hol_water', 0x6fd8ff, 0.2, 0.1, 0x2a9aff, 0.8), 2.9, 2.9, 0.35, ex, 1.55, ez, 14);
-      H.glowSprite(eg, 0x8fe0ff, 2.2, ex, 2.2, ez, 0.5);
+      // Fountain basin rests on the stone; water surface sits inside the rim.
+      H.cyl(cp, H.mat('hol_fountain', 0xbcd2e6, 0.6, 0.2), 3.6, 0.4, 0.9, ex, sy + 0.45, ez, 14);
+      H.cyl(cp, H.mat('hol_water', 0x6fd8ff, 0.2, 0.1, 0x2a9aff, 0.8), 2.9, 2.9, 0.35, ex, sy + 1.0, ez, 14);
+      H.glowSprite(cp, 0x8fe0ff, 2.2, ex, sy + 1.6, ez, 0.5);
     } else {
-      H.cyl(eg, trimM, 0.5, 0.6, 6, ex, 3.6, ez, 8);
-      H.sphere(eg, matA, 1.4, ex, 7.4, ez, 1, 1, 1); H.glowSprite(eg, c1, 3.0, ex, 7.4, ez, 0.55);
-      H.sphere(eg, matB, 0.9, ex - 2.2, 6.4, ez + 0.5, 1, 1, 1); H.sphere(eg, matB, 0.9, ex + 2.2, 6.4, ez - 0.5, 1, 1, 1);
+      H.cyl(cp, trimM, 0.5, 0.6, 6, ex, sy + 3.0, ez, 8);
+      H.sphere(cp, matA, 1.4, ex, sy + 6.8, ez, 1, 1, 1); H.glowSprite(cp, c1, 3.0, ex, sy + 6.8, ez, 0.55);
+      H.sphere(cp, matB, 0.9, ex - 2.2, sy + 5.8, ez + 0.5, 1, 1, 1); H.sphere(cp, matB, 0.9, ex + 2.2, sy + 5.8, ez - 0.5, 1, 1, 1);
     }
   }
 
+  // Ground audit: measure every tagged prop's real mesh base against the stone/paving surface under it before the
+  // merge pass folds the pieces away. The result stays on the citadel root for the flush test.
+  g.userData.groundProps = auditGroundProps(g);
   // Speed rule: fold every static piece into one mesh per material (lamps into two shared buckets).
   const stats = mergeCitadel(g, ctx.spin);
   // Every merged solid mesh (including monument materials) carries the near-camera fade shader.

@@ -178,3 +178,44 @@ export function footprintGap(a: { x0: number; x1: number; z0: number; z1: number
 export function inCitadelSquare(dx: number, dz: number, half = CITADEL_SPEC.half): boolean {
   return Math.abs(dx) <= half && Math.abs(dz) <= half;
 }
+
+/** The paving inlay (court, avenues, open plazas, training yard, outer bailey) is drawn 1 mm proud of the main stone
+ *  slab so the two never z-fight. This is the single source for that lift. */
+export const CITADEL_PAVING_LIFT = 0.001;
+/** Local y of the top of the open paved floor (main stone slab + paving lift). */
+export const CITADEL_PAVING_TOP = CITADEL_SPEC.floorY + CITADEL_PAVING_LIFT;
+
+/** Open stone plazas drawn on the interior (see buildAvenuesAndCourt): centre and radius. */
+export const COURT_PLAZAS: readonly { x: number; z: number; r: number }[] = [
+  { x: 110, z: -100, r: 12 }, { x: 86, z: 68, r: 13 }, { x: -85, z: 100, r: 15 }, { x: -85, z: -58, r: 13 }
+] as const;
+
+/** Apex distance of the octagonal grand court (flat sides face the avenues and the diagonals). */
+const COURT_APOTHEM = COURT_RADIUS * Math.cos(Math.PI / 8);
+const AVENUE_START = COURT_RADIUS - 4;
+
+/**
+ * Local top of the drawn stone or paving surface at citadel-local (x, z) inside the walls: terrace tops, the 1 mm
+ * raised paving (octagonal court, 24 m avenues, plazas, training yard, bailey) and the main stone slab otherwise.
+ * Every citadel prop, lamp and decor piece is placed on this height, and the flush audit measures against it.
+ */
+export function citadelSurfaceTop(x: number, z: number): number {
+  // Raised terraces (the slab top is exactly T.top). Upper before lower: templeHigh sits inside templeLow.
+  for (const id of ['templeHigh', 'templeLow', 'guild'] as const) {
+    const T = TERRACES[id];
+    if (x >= T.x0 && x <= T.x1 && z >= T.z0 && z <= T.z1) return T.top;
+  }
+  // Octagonal grand court: |x| <= a, |z| <= a and |x| + |z| <= a * sqrt(2).
+  const ax = Math.abs(x), az = Math.abs(z);
+  if (ax <= COURT_APOTHEM && az <= COURT_APOTHEM && ax + az <= COURT_APOTHEM * Math.SQRT2) return CITADEL_PAVING_TOP;
+  // Four 24 m avenues from the court edge to the inner wall face.
+  const onAvenueX = ax <= AVENUE_HALF && az >= AVENUE_START && az <= CITADEL_SPEC.innerHalf;
+  const onAvenueZ = az <= AVENUE_HALF && ax >= AVENUE_START && ax <= CITADEL_SPEC.innerHalf;
+  if (onAvenueX || onAvenueZ) return CITADEL_PAVING_TOP;
+  // Open-ground plazas, training yard and outer bailey pads.
+  for (const p of COURT_PLAZAS) if (Math.hypot(x - p.x, z - p.z) <= p.r) return CITADEL_PAVING_TOP;
+  const Y = CITADEL_SPEC.trainingYard, B = CITADEL_SPEC.outerBailey;
+  if (x >= Y.x0 && x <= Y.x1 && z >= Y.z0 && z <= Y.z1) return CITADEL_PAVING_TOP;
+  if (x >= B.x0 && x <= B.x1 && z >= B.z0 && z <= B.z1) return CITADEL_PAVING_TOP;
+  return CITADEL_SPEC.floorY;
+}
