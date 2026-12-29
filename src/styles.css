@@ -375,6 +375,34 @@ body.touch .touch-layer { display: block; }
 .set-list { display: flex; flex-direction: column; gap: 6px; }
 .set-row { font-size: 11.5px; line-height: 1.45; padding: 6px 8px; border-radius: 8px; background: rgba(255, 200, 80, 0.06); border: 1px solid rgba(255, 200, 80, 0.14); }
 .set-row.active { background: rgba(255, 200, 80, 0.14); border-color: rgba(255, 200, 80, 0.4); }
+/* Armory panel (MENU -> Armory, V): one hero snapshot on demand, then the armor and weapon lists. */
+.col-layout { display: grid; grid-template-columns: minmax(0, 330px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.col-stage { position: relative; border-radius: 14px; overflow: hidden; border: 1px solid rgba(255, 210, 120, 0.28); background: radial-gradient(ellipse at 50% 78%, #1c2a44 0%, #0d1424 45%, #070b16 100%); aspect-ratio: 4 / 5; }
+.col-canvas { display: block; width: 100%; height: 100%; }
+.col-stage.loading .col-canvas { opacity: 0.12; }
+.col-loading { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: #ffe2a0; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; background: rgba(7, 11, 22, 0.55); }
+.col-loading.hidden { display: none; }
+.col-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+.col-nav .btn { min-height: 44px; padding: 0 16px; }
+.col-count { font-size: 12px; color: #9fb0c8; }
+.col-info h3 { font-family: var(--font-display); font-size: 22px; margin: 2px 0; }
+.col-kicker { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.12em; color: #8fd8ff; }
+.col-line { font-size: 12px; color: #a9bcd6; }
+.col-desc { font-size: 12px; color: #c9d5e6; line-height: 1.5; margin: 8px 0 4px; }
+.col-meta { font-size: 10.5px; color: #7f93ad; min-height: 14px; }
+.col-group-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--gold-soft); margin: 12px 0 6px; display: flex; justify-content: space-between; }
+.col-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 5px; max-height: 220px; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+.col-item { pointer-events: auto; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 44px; padding: 6px 9px; border-radius: 8px; border: 1px solid rgba(150, 180, 220, 0.16); background: rgba(12, 20, 34, 0.65); color: var(--text); font-size: 11.5px; text-align: left; }
+.col-item:hover { border-color: var(--gold); background: rgba(24, 30, 44, 0.9); }
+.col-item.active { border-color: var(--gold); background: rgba(70, 48, 18, 0.72); box-shadow: 0 0 0 1px rgba(255, 200, 60, 0.35); }
+.col-item .nm { min-width: 0; line-height: 1.2; overflow-wrap: anywhere; }
+.col-item .lv { flex: none; font-size: 10px; color: #8fa3bd; }
+@media (max-width: 760px) {
+  .col-layout { grid-template-columns: 1fr; gap: 12px; }
+  .col-view { max-width: 250px; margin: 0 auto; width: 100%; }
+  .col-list { max-height: 190px; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); }
+  .col-info h3 { font-size: 19px; }
+}
 
 /* ---------- MENU tab (bottom right), Helper panel (bottom left), duels, context menu, trade window ---------- */
 /* One slim style: thin dark glass, gold hairline, condensed capitals. MENU stays in the bottom-right corner. */
