@@ -13,8 +13,8 @@ const dungeons = JSON.parse(fs.readFileSync(path.join(dir, 'dungeons.json'), 'ut
 const world = JSON.parse(fs.readFileSync(path.join(dir, 'world.json'), 'utf8'));
 
 test('generated content counts match the design targets', () => {
-  assert.equal(monsters.monsters.length, 400);
-  assert.equal(world.worldBosses.length, 15);
+  assert.equal(monsters.monsters.length, 508, '400 base monsters + 108 high-tier monsters (levels 155-350)');
+  assert.equal(world.worldBosses.length, 33, '15 base world bosses + 18 high-tier world bosses (levels 155-350)');
   assert.equal(dungeons.dungeons.length, 110);
   assert.equal(items.sets.length, 30);
   assert.equal(CONTINENTS.length, 9);
@@ -59,8 +59,8 @@ test('set gear exists only as dungeon boss drops; world bosses do not drop set g
   assert.ok(items.sets.every((s: any) => s.pieces.length === 6), 'each set has six pieces');
 });
 
-test('items.json keeps all 11 holiday trophies, 420 base items, 34 sword collection items, 1 axe and 6 armor sets; the generator refuses to shrink it', () => {
-  assert.equal(items.items.length, 476, 'items.json must keep its 476 items (420 + 34 collection swords + 1 axe + 6 armor sets)');
+test('items.json keeps all 11 holiday trophies, 420 base items, 34 sword collection items, 1 axe and 37 armor sets; the generator refuses to shrink it', () => {
+  assert.equal(items.items.length, 492, 'items.json must keep its 492 items (420 + 34 collection swords + 1 axe + 6 batch 1, 15 batch 2 and 16 batch 3 armor sets)');
   for (const hb of HOLIDAY_BOSSES) {
     const it = items.items.find((i: any) => i.id === hb.drop.baseId);
     assert.ok(it, `missing holiday trophy ${hb.drop.baseId}`);
@@ -74,7 +74,7 @@ test('items.json keeps all 11 holiday trophies, 420 base items, 34 sword collect
   assert.ok(/for \(const hb of HOLIDAY_BOSSES\)/.test(gen), 'generator emits the holiday trophies');
   assert.ok(/items\.length < previousItemCount/.test(gen), 'generator checks the item count before and after and refuses to shrink it');
   const before = items.items.length;
-  assert.equal(before, 476, 'count before matches the guard check');
+  assert.equal(before, 492, 'count before matches the guard check');
 });
 
 test('ring items use the ring1 base slot (ring2 is chosen on equip)', () => {
@@ -84,10 +84,12 @@ test('ring items use the ring1 base slot (ring2 is chosen on equip)', () => {
   assert.ok(items.items.every((i: any) => i.slot !== 'ring'), 'no item still uses the old ring slot');
 });
 
-test('every monster level is inside its continent band', () => {
+test('every monster level is inside its continent band or the high tier (155-350)', () => {
   for (const m of monsters.monsters) {
     const band = CONTINENTS[m.continent].levels;
-    assert.ok(m.level >= band[0] && m.level <= band[1], `${m.id} ${m.name} level ${m.level} outside continent ${m.continent} band ${band[0]}-${band[1]}`);
+    const inBase = m.level >= band[0] && m.level <= band[1];
+    const inHigh = m.level >= 155 && m.level <= 350;
+    assert.ok(inBase || inHigh, `${m.id} ${m.name} level ${m.level} outside continent ${m.continent} band ${band[0]}-${band[1]} and the high tier 155-350`);
   }
 });
 

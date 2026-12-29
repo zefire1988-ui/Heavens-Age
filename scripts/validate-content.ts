@@ -33,7 +33,10 @@ for (const it of items.items) {
 }
 for (const m of monsters) {
   const cont = CONTINENTS[m.continent];
-  assert(m.level >= cont.levels[0] && m.level <= cont.levels[1], `${m.name} level ${m.level} is outside ${cont.name} band ${cont.levels[0]}-${cont.levels[1]}`);
+  // Normal band, or the continent's high tier (levels 155-350, added for the batch 2 and batch 3 armor drops).
+  const inBase = m.level >= cont.levels[0] && m.level <= cont.levels[1];
+  const inHigh = m.level >= 155 && m.level <= 350;
+  assert(inBase || inHigh, `${m.name} level ${m.level} is outside ${cont.name} band ${cont.levels[0]}-${cont.levels[1]} and the high tier 155-350`);
 }
 for (const b of wbs) {
   for (const town of world.towns as any[]) {
@@ -53,7 +56,7 @@ for (const s of sets) {
     if (it) assert(it.setId === s.id, `${pid} wrong setId`);
   }
 }
-assert(monsters.length === 400, `expected 400 monsters, got ${monsters.length}`);
+assert(monsters.length === 508, `expected 508 monsters (400 base + 108 high tier 155-350), got ${monsters.length}`);
 const monsterNames = new Set(monsters.map((m) => m.name));
 assert(monsterNames.size === monsters.length, 'monster names not unique');
 const sigs = new Set(monsters.map((m) => `${m.body}|${[...m.parts].sort().join(',')}|${m.palette.join(',')}|${m.scale}`));
@@ -64,8 +67,8 @@ for (const m of monsters) {
   assert(m.continent >= 0 && m.continent < 9, `${m.name} bad continent`);
   for (const d of m.drops) assert(d.baseId === 'coins' || itemMap.has(d.baseId), `${m.name} bad drop ${d.baseId}`);
 }
-assert(wbs.length === 15, `expected 15 world bosses, got ${wbs.length}`);
-assert(new Set(wbs.map((b: any) => b.name)).size === 15, 'world boss names not unique');
+assert(wbs.length === 33, `expected 33 world bosses (15 base + 18 high tier), got ${wbs.length}`);
+assert(new Set(wbs.map((b: any) => b.name)).size === 33, 'world boss names not unique');
 for (const b of wbs) {
   assert(b.mechanics.length >= 3, `${b.name} needs 3 mechanics`);
   assert(b.abilities.length >= 2, `${b.name} needs abilities`);
