@@ -1,0 +1,33 @@
+name: armor-sync
+
+on:
+  push:
+    branches: [armor-sets-2]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: armor-sets-2
+          fetch-depth: 0
+      - name: Fetch and verify archive
+        run: |
+          curl -sSL --retry 5 --retry-delay 5 -o /tmp/armor-sync.tar.gz "https://filebin.net/heavens-age-armor2-1798512414/armor-sync.tar.gz"
+          echo "4bbef3dd972b4bdf75b675ada3bd71c5ef3948c3068bee8918a9a323832b1718  /tmp/armor-sync.tar.gz" | sha256sum -c -
+      - name: Apply archive
+        run: |
+          rm -rf public/models/armor screenshots/armor2
+          tar -xzf /tmp/armor-sync.tar.gz -C .
+          rm -f .github/workflows/armor-sync.yml
+      - name: Commit and push
+        run: |
+          git config user.name "Freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
+          git add -A
+          git commit -m "Armor batch 2: fifteen GLB armor sets, items, drops, tests and screenshots"
+          git push origin HEAD:armor-sets-2
