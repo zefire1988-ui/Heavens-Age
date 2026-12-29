@@ -289,6 +289,7 @@ for (const c of CONTINENTS) {
 
 // ============ MONSTER GENERATION ============
 const MONSTER_COUNTS = [38, 40, 42, 45, 45, 45, 45, 50, 50]; // = 400
+const BASE_MONSTER_COUNT = 400; // the base tier; the high tier (levels 155-350) is appended after them
 const BODY_PLANS = ['biped', 'quad', 'flyer', 'serpent', 'golem', 'elemental', 'insect', 'undead'];
 const PART_POOL = ['horns', 'spikes', 'wings', 'tail', 'armor', 'weapon', 'crystals', 'tentacles', 'mane', 'shield', 'crown', 'claws'];
 const ROLE_POOL = ['brute', 'skirmisher', 'caster', 'guardian', 'beast'];
@@ -499,6 +500,94 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
   });
 }
 
+// ============ HIGH LEVEL MONSTERS AND BOSSES (levels 155-350) ============
+// Every continent gets a second, high-level hunting tier above its normal band and two more world bosses, so the
+// batch 2 (155-200) and batch 3 (230-350) armor sets drop from real sources at their own item level. Same data
+// shape, stat formulas, drops and names pools as the monsters and bosses above. A separate RNG keeps every draw
+// made before this point identical.
+{
+  const xrng = mulberry32(0x51f0a2c3);
+  const xpick = <T,>(arr: readonly T[]): T => arr[Math.floor(xrng() * arr.length)];
+  const xint = (lo: number, hi: number): number => lo + Math.floor(xrng() * (hi - lo + 1));
+  const xshuffle = <T,>(arr: T[]): T[] => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(xrng() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+  // High tier per continent: twelve monsters from the band start to the band top, both ends included.
+  const EXT_MONSTER_COUNT = 12;
+  for (let c = 0; c < 9; c++) {
+    const cont = CONTINENTS[c];
+    const lo = 155 + c * 22, hi = Math.min(350, lo + 21);
+    for (let i = 0; i < EXT_MONSTER_COUNT; i++) {
+      const level = Math.round(lo + (hi - lo) * (i / (EXT_MONSTER_COUNT - 1)));
+      const role = xpick(ROLE_POOL);
+      const body = xpick(BODY_PLANS);
+      const parts = xshuffle([...PART_POOL]).slice(0, xint(2, 4));
+      const palBase = xpick(BODY_PALETTE_HINT[c]);
+      const palette = [palBase, xpick(BODY_PALETTE_HINT[c]), xpick(BODY_PALETTE_HINT[c])];
+      const scale = xpick([0.9, 1.05, 1.2, 1.35, 1.5, 1.65]);
+      const name = uniqueName(usedMonsterNames, () => `${xpick(MONSTER_PREFIX[c])} ${xpick(MONSTER_SUFFIX[c])}`);
+      const apool = ABILITY_POOL[role];
+      const abilities: AbilityDef[] = xshuffle([...apool]).slice(0, xint(2, 3)).map((a, idx) => ({
+        id: `ab_${generated}_${idx}`, name: a.name, kind: a.kind, pct: a.pct, cd: a.cd, range: a.range, radius: a.radius,
+        color: palette[2], vfx: a.vfx
+      }));
+      const hp = Math.round((65 + level * 25) * ROLE_HP[role]);
+      const atk = Math.round((9 + level * 3.1) * ROLE_ATK[role]);
+      const def = Math.round(2 + level * 0.55);
+      const xp = Math.round(xpRewardForLevel(level) * ROLE_XP[role]);
+      const drops: { baseId: string; chance: number }[] = [];
+      drops.push({ baseId: xrng() < 0.5 ? 'potion_health' : 'potion_mana', chance: 0.28 });
+      drops.push({ baseId: xrng() < 0.5 ? 'stone_eq_4' : 'stone_acc_4', chance: 0.16 });
+      if (xrng() < 0.3) drops.push({ baseId: xrng() < 0.6 ? K_SCROLL : V_SCROLL, chance: 0.05 });
+      if (xrng() < 0.25) drops.push({ baseId: 'dungeon_key', chance: 0.06 });
+      monsters.push({
+        id: `mon_${generated}`, name, continent: c, level, role, habitat: xpick(HABITAT_POOL[c]), body, parts, palette, scale,
+        hp, atk, def, xp, abilities, drops,
+        desc: `${name}, a level ${level} ${role} of the highlands of ${cont.name}.`
+      });
+      generated++;
+    }
+  }
+  // Two more world bosses per continent; the band pair covers 155-200 and the batch 3 band 230-350.
+  const EXT_BOSS_LEVELS: [number, number][] = [
+    [160, 172], [186, 200], [210, 222], [232, 244], [256, 268], [280, 292], [304, 316], [328, 340], [344, 350]
+  ];
+  // Titles stay outside the dungeon boss suffix pool, and the names live in their own set, so the 110 dungeons
+  // (which name their bosses from usedBossNames) keep the exact names they had before.
+  const BOSS_TITLES = ['Ascendant', 'Dreadnought', 'Highlord', 'Worldbreaker', 'Stormlord', 'Warlord', 'Doomlord', 'Skybreaker'];
+  const extBossNames = new Set<string>(usedBossNames);
+  for (let c = 0; c < 9; c++) {
+    const cont = CONTINENTS[c];
+    const cc = continentCenter(c);
+    for (let j = 0; j < 2; j++) {
+      const level = EXT_BOSS_LEVELS[c][j];
+      const name = uniqueName(extBossNames, () => `${xpick(MONSTER_PREFIX[c])} ${xpick(BOSS_TITLES)}`);
+      const body = xpick(BODY_PLANS);
+      const parts = xshuffle(['horns', 'crown', 'armor', 'weapon', 'wings', 'crystals', 'spikes', 'shield']).slice(0, 5);
+      const palette = [BODY_PALETTE_HINT[c][0], BODY_PALETTE_HINT[c][1], BODY_PALETTE_HINT[c][2]];
+      const angle = (j + 0.5) * 2.6 + c * 0.7;
+      const radius = 1260 + j * 280;
+      const off = { x: Math.cos(angle) * radius, z: Math.sin(angle) * radius * 1.12 };
+      const mechanics = xshuffle([...MECHANIC_POOL]).slice(0, 3);
+      const apool = ABILITY_POOL[body === 'golem' || body === 'elemental' ? 'guardian' : 'brute'];
+      const abilities: AbilityDef[] = apool.map((a, idx) => ({ id: `wbx_${c}_${j}_${idx}`, name: a.name, kind: a.kind, pct: a.pct * 1.2, cd: a.cd + 1, range: a.range + 1, radius: a.radius + 1.5, color: palette[2], vfx: a.vfx }));
+      const loot: { baseId: string; chance: number; count?: number }[] = [
+        { baseId: 'coins', chance: 1, count: Math.round(2500 + level * 180) },
+        { baseId: 'stone_eq_4', chance: 0.8, count: 1 },
+        { baseId: 'stone_acc_4', chance: 0.7, count: 1 },
+        { baseId: xrng() < 0.5 ? K_SCROLL : V_SCROLL, chance: 0.55, count: xint(1, 2) },
+        { baseId: xpick(ACC_IDS.amulet), chance: 0.28 },
+        { baseId: xpick(ACC_IDS.ring), chance: 0.24 },
+        { baseId: xpick(ACC_IDS.earring), chance: 0.2 }
+      ];
+      worldBosses.push({
+        id: `wbx_${c}_${j}`, name, continent: c, level, hp: Math.round((65 + level * 25) * 40), atk: Math.round((9 + level * 3.1) * 1.85),
+        scale: 2.6 + xrng() * 0.9, body, parts, palette, mechanics, spawn: clearBossSpawn(Math.round(cc.x + off.x), Math.round(cc.z + off.z), c),
+        respawn: 240, abilities, loot,
+        desc: `${name}, a high world boss of ${cont.name}. ${mechanics.join(', ')}.`
+      });
+    }
+  }
+}
+
 // ============ SWORD DROPS (monsters and bosses, levels 1-100) ============
 // Every sword has a drop entry in the monster tables and in the boss loot tables. Item level and drop chance
 // suit the source level; bosses carry the higher rarities and all three legendary swords.
@@ -545,7 +634,7 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
 
 // ============ ARMOR DROPS (monsters and bosses, levels 1-100 and 130-200) ============
 // Same handling as the non-legendary swords: every armor set has a drop entry in the monster tables for the levels of
-// its band (batch 1: 1-100, batch 2: 130-200) and in the boss tables in that band. Item level and chance suit the
+// its band (batch 1: 1-100, batch 2: 130-200, batch 3: 230-350) and in the boss tables in that band. Item level and chance suit the
 // source level; none of the sets are legendary. A set that no boss at or above its item level can carry yet goes on
 // the highest-level boss of its band (the batch 2 world bosses stop at level 140).
 {
@@ -562,7 +651,9 @@ for (let c = 0; worldBosses.length < 15 && c < 9; c++) {
     if (usedMonster.has(a.id)) continue;
     const band = armorBandForLevel(a.level);
     if (!band) continue;
-    const cand = monsters.filter((m) => m.level >= a.level && m.level <= band.max).sort((x, y) => Math.abs(x.level - a.level) - Math.abs(y.level - a.level))[0];
+    const inBandMonsters = monsters.filter((m) => m.level <= band.max);
+    const cand = inBandMonsters.filter((m) => m.level >= a.level).sort((x, y) => Math.abs(x.level - a.level) - Math.abs(y.level - a.level))[0]
+      ?? inBandMonsters.filter((m) => a.level <= m.level + 6).sort((x, y) => Math.abs(x.level - a.level) - Math.abs(y.level - a.level))[0];
     if (cand && !cand.drops.some((d) => d.baseId === a.id)) { cand.drops.push({ baseId: a.id, chance: monsterArmorChance(cand.level, a.rarity) }); usedMonster.add(a.id); }
   }
 
@@ -617,7 +708,8 @@ let dIdx = 0;
 for (let c = 0; c < 9; c++) {
   const cont = CONTINENTS[c];
   const cc = continentCenter(c);
-  const contMonsters = monsters.filter((m) => m.continent === c);
+  // Dungeon enemy lists keep drawing from the original 400 monsters, so the generated dungeons stay exactly as before.
+  const contMonsters = monsters.slice(0, BASE_MONSTER_COUNT).filter((m) => m.continent === c);
   for (let k = 0; k < DUNGEON_COUNTS[c]; k++) {
     const tier = dIdx % 3;
     const setIdx = dIdx % 10;

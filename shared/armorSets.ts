@@ -1,5 +1,4 @@
-// Armor sets: batch 1 (levels 1-100, six sets) and batch 2 (levels 130-200, fifteen sets), plus the band table for
-// batch 3 (levels 230-350). Shared by the content generator, the GLB builder, the rig loader and the tests. Each set
+// Armor sets: batch 1 (levels 1-100, six sets), batch 2 (levels 130-200, fifteen sets) and batch 3 (levels 230-350). Shared by the content generator, the GLB builder, the rig loader and the tests. Each set
 // is one real armor item (kind 'armor', slot 'chest') that replaces the skater jacket and leg cloth with the set's
 // full-body GLB look. Every entry has its own GLB under public/models/armor/<id>.glb. None of the sets are legendary;
 // the sword collection keeps its exactly three legendary weapons.
@@ -11,7 +10,11 @@ export type ArmorStyle =
   | 'elderbough' | 'drake' | 'reaper'
   | 'seraph' | 'bastion' | 'crownwarden' | 'nightabbot' | 'vanguard'
   | 'wyrm' | 'oracle' | 'frostwing'
-  | 'cinderfang' | 'pyrechaplain' | 'cinderguard' | 'ashenveil';
+  | 'cinderfang' | 'pyrechaplain' | 'cinderguard' | 'ashenveil'
+  // batch 3 (levels 230-350)
+  | 'stormfang' | 'crimsonherald' | 'dragonscale' | 'prismfeather' | 'tidegold'
+  | 'amethystrobe' | 'bronzeleaf' | 'gloomcowl' | 'fathomlight' | 'dawnrobe'
+  | 'squallfeather' | 'bloodmoon' | 'sunforged' | 'duskglass' | 'twilightmasque' | 'thunderwrack';
 export type ArmorPiece = 'body' | 'torso' | 'arm_l' | 'arm_r' | 'fore_l' | 'fore_r' | 'leg_l' | 'leg_r' | 'shin_l' | 'shin_r' | 'head';
 
 export interface ArmorDef {
@@ -154,8 +157,96 @@ export const ARMOR_SETS_B2: readonly ArmorDef[] = [
   })
 ];
 
-/** Every armor set from every batch (batch 1 then batch 2). */
-export const ALL_ARMOR_SETS: readonly ArmorDef[] = [...ARMOR_SETS, ...ARMOR_SETS_B2];
+
+/** Batch 3 (first part): sixteen sets from the six line-up and single-figure pictures, levels 230-350. */
+export const ARMOR_SETS_B3: readonly ArmorDef[] = [
+  // common 230-270
+  def({
+    id: 'arm_stormfang_reaver', name: 'Stormfang Reaver', rarity: 'common', level: 230, style: 'stormfang', picture: 1,
+    cloth: 0x3a161c, clothDark: 0x220d12, metal: 0x22262e, trim: 0x8a2a2e, accent: 0x2a2228, gem: 0x9fd8ff, glow: 0x9fd8ff,
+    desc: 'Black and red spiked plate with a horned helm, blade-shaped pauldrons, a dark red skirt and blue lightning wisps.'
+  }),
+  def({
+    id: 'arm_crimson_herald', name: 'Crimson Herald Mantle', rarity: 'common', level: 240, style: 'crimsonherald', picture: 2,
+    cloth: 0x9a2422, clothDark: 0x641614, metal: 0xc8963c, trim: 0xe0b050, accent: 0xf0d8b0, gem: 0xffb347, glow: 0xffb347,
+    desc: 'A red high-collar mantle over gold plate, with an ember gem at the collar and gold shoulder crests.'
+  }),
+  def({
+    id: 'arm_verdant_scale', name: 'Verdant Scaleplate', rarity: 'common', level: 250, style: 'dragonscale', picture: 2,
+    cloth: 0x1f5230, clothDark: 0x153a22, metal: 0x2c6e3e, trim: 0xc09a3a, accent: 0x9ab86a, gem: 0x9dffb0, glow: 0x8aff9a,
+    desc: 'Green dragon-scale plate with rows of overlapping scales, bronze-gold trim and round scale pauldrons.'
+  }),
+  def({
+    id: 'arm_prismfeather', name: 'Prismfeather Cuirass', rarity: 'common', level: 260, style: 'prismfeather', picture: 2,
+    cloth: 0x6a2a8a, clothDark: 0x3a1a5a, metal: 0xb04a8a, trim: 0xe0c050, accent: 0x40b8c8, gem: 0xffe066, glow: 0xff8a4a,
+    desc: 'A rainbow feather breastplate: layered violet, teal, amber and rose feathers over a dark core with a prism gem.'
+  }),
+  def({
+    id: 'arm_tidegold_plate', name: 'Tidegold Breastplate', rarity: 'common', level: 270, style: 'tidegold', picture: 2,
+    cloth: 0x1a2a4a, clothDark: 0x101a30, metal: 0x21325a, trim: 0xd8a848, accent: 0xf0e0b8, gem: 0xffd870, glow: 0xffd870,
+    desc: 'Navy blue plate with rich gold engraving, layered gold pauldrons and a glowing gold crest on the breast.'
+  }),
+  // uncommon 271-310
+  def({
+    id: 'arm_amethyst_vigil', name: 'Amethyst Vigil Robe', rarity: 'uncommon', level: 276, style: 'amethystrobe', picture: 2,
+    cloth: 0x5a2a86, clothDark: 0x38185a, metal: 0x6a3a9a, trim: 0xd8b050, accent: 0xe8d8f8, gem: 0xc86aff, glow: 0xc86aff,
+    desc: 'A purple hooded robe lined with gold trim, with wide sleeves, a gold collar and an amethyst sigil.'
+  }),
+  def({
+    id: 'arm_bronzoak_plate', name: 'Bronzoak Brambleplate', rarity: 'uncommon', level: 284, style: 'bronzeleaf', picture: 2,
+    cloth: 0x4a3a26, clothDark: 0x2c2216, metal: 0x7a5a32, trim: 0xb88a4a, accent: 0xd8c08a, gem: 0xffc060, glow: 0xffc060,
+    desc: 'Bronze leaf and organic plate: overlapping leaf plates, bark-brown underlay and bronze leaf pauldrons.'
+  }),
+  def({
+    id: 'arm_gloomveil_cowl', name: 'Gloomveil Cowl', rarity: 'uncommon', level: 292, style: 'gloomcowl', picture: 2,
+    cloth: 0x1c1a22, clothDark: 0x101016, metal: 0x2a2836, trim: 0x8a6a3a, accent: 0x363440, gem: 0xb060ff, glow: 0xc47aff,
+    desc: 'A dark hooded cloak with ragged hem, gold clasps and a glowing purple sigil under the hood.'
+  }),
+  def({
+    id: 'arm_fathomlight_aegis', name: 'Fathomlight Aegis', rarity: 'uncommon', level: 300, style: 'fathomlight', picture: 2,
+    cloth: 0x143a3a, clothDark: 0x0c2424, metal: 0x1c6a68, trim: 0xd8a848, accent: 0xf0e6c8, gem: 0x5fffe0, glow: 0x5fffe0,
+    desc: 'Teal and gold plate with a glowing teal chest, gold wing-crest pauldrons and glowing eye-like side gems.'
+  }),
+  def({
+    id: 'arm_dawnveil_vestment', name: 'Dawnveil Vestment', rarity: 'uncommon', level: 308, style: 'dawnrobe', picture: 2,
+    cloth: 0xf2eee2, clothDark: 0xcfc8b6, metal: 0xe0b850, trim: 0xf0cc60, accent: 0xffffff, gem: 0xffd870, glow: 0xfff0b0,
+    desc: 'A white hooded robe with gold hems, a gold shoulder mantle and a glowing sun disc on the breast.'
+  }),
+  // rare 311-350
+  def({
+    id: 'arm_squallfeather_shroud', name: 'Squallfeather Shroud', rarity: 'rare', level: 315, style: 'squallfeather', picture: 1,
+    cloth: 0x5a5448, clothDark: 0x38342c, metal: 0x3a3a42, trim: 0x8a8478, accent: 0xe8ecf2, gem: 0xbfe4ff, glow: 0xbfe4ff,
+    desc: 'A brown-grey feathered cloak over grey fur plate, a glowing white-blue feather crown and a long white fur skirt.'
+  }),
+  def({
+    id: 'arm_bloodmoon_oath', name: 'Bloodmoon Oathplate', rarity: 'rare', level: 323, style: 'bloodmoon', picture: 3,
+    cloth: 0x1a1a1e, clothDark: 0x5a1216, metal: 0xe8e6e0, trim: 0x2a2a30, accent: 0xf4f2ec, gem: 0xd8202a, glow: 0xff4a4a,
+    desc: 'White and black plate with a white fur mantle, short black spiked helm, a long white cape with red lining and splatter.'
+  }),
+  def({
+    id: 'arm_sunforged_champion', name: 'Sunforged Champion', rarity: 'rare', level: 329, style: 'sunforged', picture: 4,
+    cloth: 0xb02020, clothDark: 0x7a1616, metal: 0xd8b050, trim: 0xf0d070, accent: 0xf4e8c8, gem: 0xff3020, glow: 0xff5a30,
+    desc: 'A gold plate knight with a red tabard, red cape, horned gold crown helm with a red gem and jagged gold pauldrons.'
+  }),
+  def({
+    id: 'arm_duskglass_vanguard', name: 'Duskglass Vanguard', rarity: 'rare', level: 334, style: 'duskglass', picture: 5,
+    cloth: 0x1a1c40, clothDark: 0x101230, metal: 0x4a4a9a, trim: 0x5a7aff, accent: 0x9a9ae8, gem: 0x4ab8ff, glow: 0x4ab8ff,
+    desc: 'Violet-blue plate with a horned helm, a glowing blue visor, glowing blue trim lines and a dark blue cloak.'
+  }),
+  def({
+    id: 'arm_twilight_masque', name: 'Twilight Masque Regalia', rarity: 'rare', level: 341, style: 'twilightmasque', picture: 6,
+    cloth: 0xa070e0, clothDark: 0x6a48a8, metal: 0xf0ece0, trim: 0xd8b050, accent: 0xf8f4e8, gem: 0xb040ff, glow: 0xb860ff,
+    desc: 'Gold and white plate over a purple cloth skirt, large purple gems and a gold mask helm with purple eyes.'
+  }),
+  def({
+    id: 'arm_thunderwrack_knight', name: 'Thunderwrack Knight', rarity: 'rare', level: 350, style: 'thunderwrack', picture: 1,
+    cloth: 0xe0cfa8, clothDark: 0x2a221e, metal: 0x2e2a2c, trim: 0x8a7a6a, accent: 0x3a3028, gem: 0xbfe4ff, glow: 0xbfe4ff,
+    desc: 'A dark brown-black horned knight with a pale cream tabard, huge spiked shoulders and blue lightning crackle.'
+  })
+];
+
+/** Every armor set from every batch (batch 1, batch 2 then batch 3). */
+export const ALL_ARMOR_SETS: readonly ArmorDef[] = [...ARMOR_SETS, ...ARMOR_SETS_B2, ...ARMOR_SETS_B3];
 export const ARMOR_BY_ID = new Map<string, ArmorDef>(ALL_ARMOR_SETS.map((a) => [a.id, a]));
 export const ARMOR_RARITIES: readonly ArmorRarity[] = ['common', 'uncommon', 'rare'];
 export const ARMOR_MODELS_DIR = 'models/armor';
@@ -174,13 +265,16 @@ export function armorBandForLevel(level: number): ArmorBand | null {
 
 export const ARMOR_RARITY_MULT: Record<ArmorRarity, number> = { common: 1.0, uncommon: 1.14, rare: 1.3 };
 
-/** Rarity band for every armor set: common 1-30 / 130-153, uncommon 31-60 / 154-176, rare 61-100 / 177-200. */
+/** Rarity band for every armor set: common 1-30 / 130-153 / 230-270, uncommon 31-60 / 154-176 / 271-310, rare 61-100 / 177-200 / 311-350. */
 export function rarityForArmorLevel(level: number): ArmorRarity {
   if (level <= 30) return 'common';
   if (level <= 60) return 'uncommon';
   if (level <= 100) return 'rare';
   if (level <= 153) return 'common';
   if (level <= 176) return 'uncommon';
+  if (level <= 200) return 'rare';
+  if (level <= 270) return 'common';
+  if (level <= 310) return 'uncommon';
   return 'rare';
 }
 

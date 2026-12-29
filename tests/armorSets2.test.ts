@@ -62,8 +62,8 @@ function parseGLB(file: string): { magic: string; version: number; length: numbe
 test('armor batch 2: fifteen unique sets, item levels 130-200, five per rarity, none legendary', () => {
   assert.equal(ARMOR_SETS_B2.length, 15, 'fifteen armor sets in batch 2');
   assert.equal(ARMOR_SETS.length, 6, 'batch 1 keeps its six sets');
-  assert.equal(ALL_ARMOR_SETS.length, 21, '21 armor sets in total');
-  assert.equal(ARMOR_BY_ID.size, 21);
+  assert.equal(ALL_ARMOR_SETS.length, 37, '37 armor sets in total');
+  assert.equal(ARMOR_BY_ID.size, 37);
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.id)).size, 15, 'unique ids');
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.name)).size, 15, 'unique names');
   assert.equal(new Set(ARMOR_SETS_B2.map((a) => a.style)).size, 15, 'each set has its own style');
@@ -103,7 +103,7 @@ test('armor batch 2: fifteen unique sets, item levels 130-200, five per rarity, 
     assert.ok(armorDropsForMonsterLevel(level).every((a) => B1_IDS.has(a.id)), `batch 1 band ${level}: unchanged, only batch 1 sets`);
     assert.ok(armorDropsForBossLevel(level).every((a) => B1_IDS.has(a.id)), `batch 1 boss band ${level}: unchanged, only batch 1 sets`);
   }
-  for (const level of [0, 101, 110, 129, 201, 250]) {
+  for (const level of [0, 101, 110, 129, 201, 229, 351]) {
     assert.equal(armorDropsForMonsterLevel(level).length, 0, `monster level ${level} has no armor candidates`);
     assert.equal(armorDropsForBossLevel(level).length, 0, `boss level ${level} has no armor candidates`);
   }
@@ -133,7 +133,7 @@ test('batch 2 armor items exist in items.json as real chest armor with level-sca
     assert.ok(it.icon && it.glow === a.glow, `${a.id}: has an icon and glow colour`);
     assert.ok(String(it.desc).includes('Item level') && String(it.desc).includes('Drops from monsters and bosses'), `${a.id}: desc mentions item level and drops`);
   }
-  assert.equal((itemsRaw.items as any[]).length, 476, 'items.json keeps 476 items (461 + 15 batch 2 armor sets)');
+  assert.equal((itemsRaw.items as any[]).length, 492, 'items.json keeps 492 items (476 + 16 batch 3 armor sets)');
   for (const a of ARMOR_SETS) {
     const it: any = itemMap.get(a.id);
     assert.ok(it && it.stats.defense === armorDefense(a.level, a.rarity) && it.price === armorPrice(a.level, a.rarity), `${a.id}: batch 1 item unchanged`);
@@ -166,26 +166,20 @@ test('drop tables: batch 2 armor drops from monsters level 130-200 and from boss
   }
   assert.equal(withArmor, bandMonsters.length, 'every monster in the 130-200 band has at least one batch 2 armor drop entry');
   for (const a of ARMOR_SETS_B2) {
+    // Batch 3 added high-tier monsters up to level 350, so every batch 2 set (130-200) drops from monsters at or
+    // above its item level inside the 130-200 band, and the drop helper offers it at its own level.
     const hits = monsterDrops.get(a.id);
-    if (a.rarity === 'common') {
-      // Common sets (130-150) are in the live monster tables: every set at or below the highest monster level (150)
-      // drops from a monster at or above its item level; the 150 set falls back to the top band monsters (146),
-      // inside the same six-level rule the helper uses.
-      assert.ok(hits, `${a.id} has a monster drop entry`);
-      assert.ok(a.level > 150 ? hits!.maxLevel >= a.level - 6 : hits!.maxLevel >= Math.min(a.level, 145), `${a.id}: drops from monsters near or above its item level`);
-      assert.ok(hits!.minLevel >= Math.min(a.level - 6, 130), `${a.id}: no monster far below its item level drops it`);
-    } else {
-      // The generated world has no monster at or above level 154 yet (highest monster is 150), so uncommon and rare
-      // sets get no monster entry; the drop helper still offers each one at its own level for future monsters.
-      assert.ok(!hits || hits.maxLevel < a.level, `${a.id}: only monsters below its item level exist so far`);
-      assert.ok(armorDropsForMonsterLevel(a.level).some((x) => x.id === a.id), `${a.id}: the drop helper offers it at level ${a.level}`);
-    }
+    assert.ok(hits, `${a.id} has a monster drop entry`);
+    // Common sets (130-150) share the 130-150 monsters; the 150 set falls back to the top common monsters (146), inside the
+    // six-level rule. Uncommon and rare sets (155-200) now drop from the high-tier monsters at or above their item level.
+    assert.ok(a.level <= 150 ? hits!.maxLevel >= Math.min(a.level, 145) : hits!.maxLevel >= a.level - 6, `${a.id}: drops from monsters at or above (or within six levels of) its item level`);
+    assert.ok(hits!.minLevel >= Math.min(a.level - 6, 130), `${a.id}: no monster far below its item level drops it`);
+    assert.ok(armorDropsForMonsterLevel(a.level).some((x) => x.id === a.id), `${a.id}: the drop helper offers it at level ${a.level}`);
   }
   assert.ok(monsters.filter((m: any) => !(m.level >= 130 && m.level <= 200)).every((m: any) => m.drops.every((d: any) => !B2_IDS.has(d.baseId))), 'no batch 2 armor outside the 130-200 band');
 
   const bandBosses = world.worldBosses.filter((b: any) => b.level >= 130 && b.level <= 200);
   assert.ok(bandBosses.length > 0, 'bosses exist in the 130-200 band');
-  const maxBandBossLevel = Math.max(...bandBosses.map((b: any) => b.level));
   const bossDrops = new Map<string, number[]>();
   for (const b of world.worldBosses) {
     for (const l of b.loot) {
@@ -195,8 +189,7 @@ test('drop tables: batch 2 armor drops from monsters level 130-200 and from boss
       assert.ok(Math.abs(l.chance - bossArmorChance(b.level, def.rarity)) < 1e-9, `${b.id}: boss chance suits level ${b.level}`);
       assert.ok(l.chance > 0 && l.chance <= 0.5, `${l.baseId} boss chance ${l.chance} is sensible`);
       assert.equal(l.count, 1);
-      if (def.level <= maxBandBossLevel) assert.ok(b.level >= def.level, `${b.id} level ${b.level} drops ${def.id} item level ${def.level}`);
-      else assert.equal(b.level, maxBandBossLevel, `${def.id} (level ${def.level}) sits on the highest band boss until higher bosses exist`);
+      assert.ok(b.level >= def.level, `${b.id} level ${b.level} drops ${def.id} item level ${def.level}`);
       bossDrops.set(def.id, [...(bossDrops.get(def.id) ?? []), b.level]);
     }
   }
@@ -225,7 +218,7 @@ test('server-side armor roll helper covers levels 130-200 and never rolls outsid
   assert.equal(armorDropEntries(129, 'monster').length, 0, 'no batch 2 armor below level 130');
   assert.equal(armorDropEntries(201, 'boss').length, 0, 'no batch 2 armor above level 200');
   assert.equal(rollArmorDrop(129, 'monster', () => 0), null, 'invalid band drops nothing');
-  assert.equal(rollArmorDrop(250, 'boss', () => 0), null, 'batch 2 armor does not roll above level 200');
+  assert.equal(rollArmorDrop(201, 'boss', () => 0), null, 'batch 2 armor does not roll above level 200');
   assert.equal(rollArmorDrop(170, 'monster', () => 0.99), null, 'a high roll drops no armor');
   const hit = rollArmorDrop(170, 'monster', () => 0);
   assert.ok(hit && B2_IDS.has(hit.baseId) && ARMOR_BY_ID.get(hit.baseId)!.level <= 176, 'a zero roll drops an eligible set');
