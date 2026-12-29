@@ -71,6 +71,26 @@ export function mergeCitadel(root: THREE.Group, spin: SpinItem[] = []): MergeSta
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
     if (!g.attributes.position || !g.attributes.normal || !g.attributes.uv || g.attributes.position.count === 0) { g.dispose(); return; }
     g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld));
+    // Town 4K look: box-project the UVs in citadel space (metres per tile from the material), so long wall, roof
+    // and floor faces keep a uniform texel density instead of stretching a 0..1 box face over 200 m.
+    const uvM = mat.userData && mat.userData.townUvMetres;
+    if (uvM > 0) {
+      const p = g.attributes.position as THREE.BufferAttribute, uv = g.attributes.uv as THREE.BufferAttribute;
+      const s = 1 / uvM, n = p.count;
+      for (let i = 0; i + 2 < n; i += 3) {
+        const ax = p.getX(i), ay = p.getY(i), az = p.getZ(i);
+        const e1x = p.getX(i + 1) - ax, e1y = p.getY(i + 1) - ay, e1z = p.getZ(i + 1) - az;
+        const e2x = p.getX(i + 2) - ax, e2y = p.getY(i + 2) - ay, e2z = p.getZ(i + 2) - az;
+        const nx = Math.abs(e1y * e2z - e1z * e2y), ny = Math.abs(e1z * e2x - e1x * e2z), nz = Math.abs(e1x * e2y - e1y * e2x);
+        for (let k = 0; k < 3; k++) {
+          const j = i + k, x = p.getX(j), y = p.getY(j), z = p.getZ(j);
+          if (ny >= nx && ny >= nz) uv.setXY(j, x * s, z * s);
+          else if (nx >= nz) uv.setXY(j, z * s, y * s);
+          else uv.setXY(j, x * s, y * s);
+        }
+      }
+      uv.needsUpdate = true;
+    }
     let b = buckets.get(mat);
     if (!b) { b = { geos: [], boxes: [] }; buckets.set(mat, b); }
     b.geos.push(g);

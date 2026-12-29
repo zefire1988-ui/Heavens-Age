@@ -13,6 +13,7 @@ import { addNpcFigure } from '../entities/npcRig';
 import { buildCitadelLayout, buildAvenueStatues } from './citadelLayout';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
+import { useTownTex } from '../core/townTex4k';
 import { addLantern, addBrazier, buildHouse, makeBuildingMats, surfaceMat, bannerMaterial, signBoardTexture, registerWindowGlass, type BuildMats } from './buildings';
 import { joinTitleName } from '../../shared/npcPrompt';
 import { woodPropGeo } from './props';
@@ -142,8 +143,6 @@ export interface CitadelCtx {
   event?: { id: string; name: string; icon: string; palette: number[] } | null;
   /** Warm glows that switch on at night (windows, braziers). */
   lamps?: THREE.Sprite[];
-  /** Real world conifer (needle texture, snow cap when cold) for the festival tree; the world passes makeTownConifer. */
-  conifer?: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => void;
   /** NPC figure detail: 'low' on the low graphics tier, 'high' otherwise. */
   npcDetail?: 'low' | 'high';
 }
@@ -408,6 +407,10 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   // Shared material set: house walls, stone, slate, timber and door carry the CC0 maps; trim, cloth, glass,
   // iron, embers, crystal and the magic glows stay colour-only. Everything is folded per material at the end.
   const house: BuildMats = makeBuildingMats(H, 'cit_h_' + id, { wall: S.wall, stone: S.stone, roof: S.roof, glassGlow: S.glow });
+  // 4K look: lime-plastered town houses and halls (textured as 'wall'), dressed stone on every curtain wall, tower,
+  // gate and keep (below). The plaster uses the same continent wall colour and the same 'wall' audit kind.
+  const plasterM = surfaceMat(H, 'cit_plaster_' + id, S.wall, 0.94, 0.02, 'wall', 4.0, 0.7);
+  house.wall = plasterM;
   const trimM = markPlain(H.mat('cit_trim_' + id, S.trim, 0.3, 0.9, 0x2a1a00, 0.2));
   const glowM = markPlain(H.mat('cit_glow_' + id, S.glow, 0.4, 0.1, S.glow, 2.2));
   // Woven cloth banner: generated weave map with a trim border and diamond emblem in the continent colours.
@@ -423,12 +426,24 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   const crystalM = markPlain(H.mat('cit_crystal_' + id, S.crystal ?? 0x9ad8ff, 0.15, 0.45, 0x6ac8ff, 1.4));
   const tileM = markPlain(H.mat('cit_tile_' + id, S.tile ?? 0x2e8a9a, 0.35, 0.35, S.tile ?? 0x2e8a9a, 0.25));
   const clothM = (S.cloth ?? [0xffd27a, 0xffffff, 0xc04a3a]).map((col, i) => markPlain(H.mat('cit_cloth_' + id + '_' + i, col, 0.85, 0.0)));
-  const M: KitMats = { house, wall: house.wall, stone: house.stone, roof: house.roof, timber: timberM, door: doorM, glass: glassM, iron: house.iron, trim: trimM, glow: glowM, banner: bannerM, fire: fireM, dark: darkM, crystal: crystalM, snow: snowM, rock: rockM, tile: tileM, cloth: clothM };
+  const M: KitMats = { house, wall: house.stone, stone: house.stone, roof: house.roof, timber: timberM, door: doorM, glass: glassM, iron: house.iron, trim: trimM, glow: glowM, banner: bannerM, fire: fireM, dark: darkM, crystal: crystalM, snow: snowM, rock: rockM, tile: tileM, cloth: clothM };
   const wallH = S.wallH ?? 11.5, roofKind = S.roofKind;
 
   // Floor materials: the 500 m interior is one flat paved plane, so it needs its own high repeat.
   const plazaM = H.mat('cit_plaza_' + id, S.stone, 0.9, 0.06); useSurface(plazaM, 'wall', 24, 0.9);
   const inlayM = H.mat('cit_inlay_' + id, new THREE.Color(S.stone).lerp(new THREE.Color(S.glow), 0.22).getHex(), 0.7, 0.15); useSurface(inlayM, 'cliff', 9, 0.8);
+  // Town 4K map set: plaster, stone, slate, timber, paving, forged iron, gold trim and woven banners.
+  useTownTex(house.wall, 'plaster', { normalScale: 0.6 });
+  useTownTex(house.stone, 'stone', { normalScale: 1.2 });
+  useTownTex(house.roof, 'roof', { normalScale: 1.0 });
+  useTownTex(timberM, 'wood', { normalScale: 0.95 });
+  useTownTex(doorM, 'wood', { normalScale: 0.8 });
+  useTownTex(plazaM, 'paving', { normalScale: 1.0 });
+  useTownTex(inlayM, 'paving', { normalScale: 1.0 });
+  useTownTex(rockM, 'stone', { normalScale: 1.2 });
+  useTownTex(house.iron, 'metal', { normalScale: 0.8 });
+  useTownTex(trimM, 'metal', { normalScale: 0.55 });
+  useTownTex(bannerM as THREE.MeshPhysicalMaterial, 'cloth', { keepColour: true, normalScale: 0.9 });
   // Near-camera fade (one shader test, no extra meshes/lights) on every solid citadel material: if the camera
   // gets inside a wall or roof, the near surfaces fade so the hero stays visible.
   for (const m of [house.wall, house.stone, house.roof, house.timber, house.door, house.iron, house.glass, trimM, darkM, rockM, snowM, tileM, crystalM, plazaM, inlayM]) applyCamFade(m);
@@ -508,7 +523,7 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     inlayM, plazaM, roofMat: M.roof, wallM: house.wall, stoneM: house.stone, roofKind, snowMat: S.snow ? snowM : undefined,
     glow: S.glow, id
   });
-  buildAvenueStatues(H, M, g, house.stone, house.wall, trimM);
+  buildAvenueStatues(H, M, g, house.stone, house.stone, trimM);
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {
@@ -600,14 +615,13 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     const ex = 26, ez = -26, c1 = pal[0], c2 = pal[pal.length - 1];
     const matA = H.mat('hol_a_' + c1, c1, 0.5, 0.2, c1, 0.7), matB = H.mat('hol_b_' + c2, c2, 0.5, 0.2, c2, 0.7);
     if (ctx.event.id === 'winter' || ctx.event.id === 'newyear') {
-      // The festival tree is the same real conifer as the world forest (bark trunk, four-tier needle crown with the
-      // needle texture, snow cap on cold continents) at festival size, with a small warm star lantern on top. No baubles.
-      const treeH = 13.5;
-      if (ctx.conifer) ctx.conifer(eg, ex, 0, ez, treeH, !!S.snow, 0x2c5a3c);
-      else { H.cyl(eg, M.timber, 0.28, 0.42, 3.2, ex, 1.6, ez, 8); H.cyl(eg, M.roof, 0.5, 2.6, 10.5, ex, 8.4, ez, 10); }
-      const topY = ctx.conifer ? treeH * 1.114 + 0.15 : 13.8;
-      H.box(eg, trimM, 0.44, 0.44, 0.1, ex, topY, ez, 0, 0, Math.PI / 4, false);
-      addLantern(eg, H, ex, topY + 0.62, ez, 1.0, 0xffd27a);
+      // Winter centrepiece with no tree (all citadels stay tree-free): stepped stone plinth, glowing ice crystal
+      // cluster and a gold star lantern on top.
+      H.box(eg, M.stone, 5.6, 0.6, 5.6, ex, 0.3, ez);
+      H.box(eg, M.stone, 3.8, 0.6, 3.8, ex, 0.9, ez);
+      crystalCluster(H, M, eg, ex, 1.2, ez, 5.4, 1.25, 4, 0.5);
+      H.box(eg, trimM, 0.44, 0.44, 0.1, ex, 7.5, ez, 0, 0, Math.PI / 4, false);
+      addLantern(eg, H, ex, 8.1, ez, 1.1, 0xffd27a);
     } else if (ctx.event.id === 'halloween') {
       for (let k = 0; k < 4; k++) {
         const a = k * 1.57 + 0.4; const px = ex + Math.cos(a) * 4.2, pz = ez + Math.sin(a) * 4.2, sz = 0.8 + (k % 2) * 0.3;

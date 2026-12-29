@@ -46,9 +46,10 @@ Nothing is hotlinked at runtime. Every map was downscaled to 512×512 WebP. Deta
 ### Generated in code for the world (no download)
 - Terrain splat weights per vertex: `src/world/terrain.worker.ts`.
 - Water ripple normal map, needle and leaf-card textures: `src/world/world.ts`.
-- Fractured rock, layered conifer, leaf-card crown and snow cap geometry: `src/world/world.ts`.
+- Fractured rock, layered conifer (wilderness trees only), leaf-card crown and snow cap geometry: `src/world/world.ts`.
 - Merged crate, barrel and fence geometry: `src/world/props.ts`.
-- Nine continent citadels (towers, curtain walls, gatehouses with portcullis, keeps, chapels, timber and kasbah houses, stalls, wells, waystones, minarets, pishtaqs, crystal clusters) and their static merge pass: `src/world/citadelKit.ts`, `src/world/citadel.ts`, art notes in `ART_DIRECTION.md`. No new texture or model files were added for them.
+- Nine continent citadels (towers, curtain walls, gatehouses with portcullis, keeps, chapels, timber and kasbah houses, stalls, wells, waystones, minarets, pishtaqs, crystal clusters) and their static merge pass: `src/world/citadelKit.ts`, `src/world/citadel.ts`, art notes in `ART_DIRECTION.md`.
+- Town texture set (original, generated in code, no download): seven tiling PBR map sets (stone, paving, roof, wood, plaster, metal, cloth; detail, normal and roughness) in `public/town4k/4k/` (4096 px) and `public/town4k/1k/` (1024 px, cloth light set 512 px). Generator `scripts/build-town4k.ts` (`npm run town4k:build`) writes the tiles and encodes WebP with ffmpeg; runtime loader and material hookup `src/core/townTex4k.ts`. Maps are shared per kind, loaded only near a capital, and the 1K set is used on low and medium (phone) tiers.
 - Low-poly lantern and brazier cores (`lampCore`, an 8×6 sphere) folded into the merged citadel buckets: `src/world/buildings.ts`.
 - Texture loading after boot and surface hookup: `src/core/worldTex.ts`.
 

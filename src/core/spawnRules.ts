@@ -1,6 +1,6 @@
 // Open-world monster rules shared by the game and its tests: town spawning, the town safe zone and the
 // boundary of that safe zone. All functions are pure distance checks and allocate nothing.
-import { TOWN_FLATS } from '../../shared/world-data';
+import { TOWN_FLATS, CAPITAL_PLATEAU } from '../../shared/world-data';
 import { CITADEL_EDGE_RADIUS as SPEC_CITADEL_EDGE } from '../../shared/citadelSpec';
 
 /** One foot in metres. 75 feet is the no-attack / no-kill ring width promised to the player: 22.86 m. */
@@ -36,6 +36,22 @@ export function townEdgeRadius(town: TownCentre): number {
 /** Outer radius of the protected zone around a town: built-up edge + 75 ft ring. */
 export function safeZoneRadius(town: TownCentre): number {
   return townEdgeRadius(town) + SAFE_ZONE_WIDTH;
+}
+
+/** Small-town tree keep-out radius. Capitals keep the whole plateau (CAPITAL_PLATEAU.r1) free of trees. */
+export const TOWN_TREE_CLEAR_RADIUS = 90;
+
+/**
+ * True when (x, z) is in the tree-free zone of a town: no scattered tree may grow inside a citadel, on its walls
+ * or on the open ground around them (the whole capital plateau), or inside the 90 m ring of a small town.
+ */
+export function inTownTreeClear(x: number, z: number, towns: readonly (TownCentre & { r1?: number })[] = TOWN_FLATS): boolean {
+  for (let i = 0; i < towns.length; i++) {
+    const t = towns[i]; const dx = x - t.x, dz = z - t.z;
+    const r = t.capital ? (t.r1 ?? CAPITAL_PLATEAU.r1) : TOWN_TREE_CLEAR_RADIUS;
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
 }
 
 /** True when (x, z) lies inside the no-spawn clear area (150 m from the built-up edge) around any town. */

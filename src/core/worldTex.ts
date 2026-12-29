@@ -138,6 +138,8 @@ function applyMaps(s: Surf, d0: THREE.Texture, n0: THREE.Texture, key: string): 
   s.m.needsUpdate = true;
 }
 function applySurf(s: Surf): void {
+  // A material upgraded by the 4K town set stays on its town maps.
+  if (s.m.userData.__townTex) return;
   const e = maps[s.kind];
   if (e && e.d && e.n) { applyMaps(s, e.d, e.n, s.kind + ':cc0'); return; }
   const fb = fallbackMaps(s.kind);

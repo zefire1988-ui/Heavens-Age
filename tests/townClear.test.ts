@@ -24,7 +24,6 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { buildCitadel } from '../src/world/citadel';
-import { makeTownConifer } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { NPC_MODEL_FEET_Y, seatNpcsOnFloor } from '../src/world/floorField';
 import { buildCitadelField } from '../src/world/citadelField';
@@ -46,9 +45,6 @@ function buildCapital(id: number): BuiltCitadel {
   const root = new THREE.Group(); root.position.set(t.x, t.y, t.z);
   const ctx: any = {
     helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null,
-    conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
-      const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
-    }
   };
   buildCitadel(root, t, CONTINENTS[id], ctx);
   root.updateMatrixWorld(true);

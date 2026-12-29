@@ -148,15 +148,19 @@ export function addBrazier(parent: THREE.Object3D, H: MonHelpers, x: number, y: 
 
 /** Woven cloth map for banners and pennants (generated in code, no download): base colour, weave, hanging folds, trim border and a diamond emblem. */
 export function bannerClothTexture(base: number, trim: number, seed = 0): THREE.CanvasTexture {
-  const S = 128; const cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d')!;
+  const S = 512; const cv = document.createElement('canvas'); cv.width = cv.height = S; const g = cv.getContext('2d')!;
   const b = new THREE.Color(base), t = new THREE.Color(trim);
   g.fillStyle = `#${b.getHexString()}`; g.fillRect(0, 0, S, S);
-  for (let y = 0; y < S; y += 2) { g.fillStyle = `rgba(0,0,0,${0.05 + 0.04 * ((y * 7 + seed) % 3 === 0 ? 1 : 0)})`; g.fillRect(0, y, S, 1); }
+  // Warp and weft threads in alternating bands, then soft hanging folds.
+  for (let y = 0; y < S; y += 2) { g.fillStyle = `rgba(0,0,0,${0.05 + 0.03 * ((y * 7 + seed) % 3 === 0 ? 1 : 0)})`; g.fillRect(0, y, S, 1); }
   for (let x = 0; x < S; x += 3) { g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(x, 0, 1, S); }
   for (let x = 0; x < S; x++) { const f = 0.5 + 0.5 * Math.sin((x / S) * Math.PI * 6 + seed * 1.7); g.fillStyle = `rgba(0,0,0,${(0.18 * (1 - f)).toFixed(3)})`; g.fillRect(x, 0, 1, S); }
-  g.strokeStyle = `#${t.getHexString()}`; g.lineWidth = 8; g.strokeRect(6, 6, S - 12, S - 12);
-  g.fillStyle = `#${t.getHexString()}`; g.beginPath(); g.moveTo(S / 2, 30); g.lineTo(S - 34, S / 2); g.lineTo(S / 2, S - 30); g.lineTo(34, S / 2); g.closePath(); g.fill();
-  g.fillStyle = `#${b.clone().multiplyScalar(0.72).getHexString()}`; g.beginPath(); g.moveTo(S / 2, 46); g.lineTo(S - 50, S / 2); g.lineTo(S / 2, S - 46); g.lineTo(50, S / 2); g.closePath(); g.fill();
+  // Fine embroidery border and woven diamond emblem.
+  g.strokeStyle = `#${t.getHexString()}`; g.lineWidth = 26; g.strokeRect(22, 22, S - 44, S - 44);
+  g.lineWidth = 5; g.strokeRect(42, 42, S - 84, S - 84);
+  g.fillStyle = `#${t.getHexString()}`; g.beginPath(); g.moveTo(S / 2, 116); g.lineTo(S - 132, S / 2); g.lineTo(S / 2, S - 116); g.lineTo(132, S / 2); g.closePath(); g.fill();
+  g.fillStyle = `#${b.clone().multiplyScalar(0.72).getHexString()}`; g.beginPath(); g.moveTo(S / 2, 180); g.lineTo(S - 196, S / 2); g.lineTo(S / 2, S - 180); g.lineTo(196, S / 2); g.closePath(); g.fill();
+  g.fillStyle = `#${t.getHexString()}`; g.beginPath(); g.arc(S / 2, S / 2, 38, 0, Math.PI * 2); g.fill();
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true; return tex;
 }
 

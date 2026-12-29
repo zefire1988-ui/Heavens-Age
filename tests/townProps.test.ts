@@ -1,6 +1,6 @@
 // Regression tests for the Vardfjell prop report and the talk prompt bug.
-// 1. No town prop is oversized: service signs, notice boards and festival lantern posts stay near hero height, and the
-//    festival tree is a real world conifer (needle texture, snow cap on cold continents) with no ornaments.
+// 1. No town prop is oversized: service signs, notice boards and festival lantern posts stay near hero height
+//    (all citadels are tree-free; the no-tree checks live in townTrees.test.ts).
 // 2. No lamp glow mesh or sprite is over 2 m, and the hero's celestial aura glow is a small soft halo.
 // 3. The old placeholder shapes are gone: no plain-colour sign board above the NPC's head, no plain navy lantern
 //    cylinder, no plain-colour banner cloth (banners now carry a generated weave map).
@@ -25,7 +25,6 @@ const ctx2d: any = new Proxy({}, {
 
 import * as THREE from 'three';
 import { buildCitadel } from '../src/world/citadel';
-import { makeTownConifer } from '../src/world/world';
 import { CONTINENTS } from '../shared/constants';
 import { makeHelpers } from '../src/world/buildings';
 import { promptText, joinTitleName, dedupeWords, promptBoxAt, promptMaxWidth, PROMPT_MAX_WIDTH } from '../shared/npcPrompt';
@@ -36,11 +35,7 @@ function build(id: number) {
   const g = new THREE.Group();
   const t = { id: 'test_cap_' + id, name: 'Testhold', continent: id, capital: true, x: 0, y: 0, z: 0, desc: '' } as any;
   const ctx: any = {
-    helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: WINTER,
-    conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
-      const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
-      ctx.lastConifer = { height, snowy, tint };
-    }
+    helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: WINTER
   };
   buildCitadel(g, t, CONTINENTS[id], ctx);
   g.updateMatrixWorld(true);
@@ -137,32 +132,7 @@ test('no lamp glow mesh or sprite is over 2 m anywhere in a citadel, and the her
   assert.ok(Number(pulse[1]) + Number(pulse[2]) <= 1.5, `hero aura glow pulses up to ${(Number(pulse[1]) + Number(pulse[2])).toFixed(2)} m`);
 });
 
-test('the festival tree is the real world conifer: needle texture, snow cap on cold continents, no baubles', () => {
-  for (let id = 0; id < 9; id++) {
-    const { g, ctx } = build(id);
-    const ev = g.children.find((o: any) => o.userData.decor && o.position.length() < 0.01) as THREE.Group;
-    const tree = ev.children.find((o: any) => o.userData.conifer) as THREE.Group;
-    assert.ok(tree, `continent ${id}: festival tree missing`);
-    assert.ok(ctx.lastConifer.height >= 11, `continent ${id}: festival tree is only ${ctx.lastConifer.height} m`);
-    assert.equal(tree.userData.conifer.needleTexture, true, `continent ${id}: festival tree has no needle texture`);
-    const cold = id === 0 || id === 4;
-    assert.equal(tree.userData.conifer.snowCap, cold, `continent ${id}: snow cap should be ${cold}`);
-    let meshes = 0, mapped = 0;
-    tree.traverse((o: any) => { if (o.isMesh) { meshes++; if (o.material.map) mapped++; } });
-    assert.ok(meshes >= (cold ? 3 : 2), `continent ${id}: conifer needs trunk, crown${cold ? ' and snow cap' : ''}`);
-    assert.ok(mapped >= 1, 'conifer crown needs an image map');
-    // No ornament balls from the old cartoon pine (plain colour spheres of about 0.3 m) inside the festival group.
-    let ornaments = 0;
-    ev.traverse((o: any) => {
-      if (!o.isMesh || o.geometry.type !== 'SphereGeometry') return;
-      // lamp cores (inside lantern groups) and the conifer itself are not ornaments
-      for (let p: any = o.parent; p && p !== ev; p = p.parent) if (p.userData && (p.userData.conifer || p.userData.lantern)) return;
-      const s = sizeOf(o);
-      if (s.x > 0.2 && s.x < 0.9) ornaments++;
-    });
-    assert.equal(ornaments, 0, `continent ${id}: ${ornaments} ornament balls left on the festival tree`);
-  }
-});
+// The festival tree was removed from every citadel (no town trees); the no-tree checks live in townTrees.test.ts.
 
 test('banners carry a woven cloth map and are no longer plain colour boxes', () => {
   for (let id = 0; id < 9; id++) {

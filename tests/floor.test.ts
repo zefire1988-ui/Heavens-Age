@@ -33,7 +33,7 @@ const ctx2d: any = new Proxy({}, {
 import * as THREE from 'three';
 import { HeroRig } from '../src/entities/rig';
 import { buildCitadel } from '../src/world/citadel';
-import { addTownFloor, makeTownConifer } from '../src/world/world';
+import { addTownFloor } from '../src/world/world';
 import { makeHelpers } from '../src/world/buildings';
 import { CONTINENTS, TOWN_PLACES, townWorld } from '../shared/constants';
 import { CITADEL_FLOOR_Y, TOWN_FLOOR_Y, worldHeight } from '../shared/world-data';
@@ -58,9 +58,6 @@ function buildCitadelRoot(id: number, t: typeof cap): THREE.Group {
   g.position.set(t.x, t.y, t.z);
   const ctx: any = {
     helpers: makeHelpers(), spin: [], npcs: [], ownedTownId: null, owner: null, event: null,
-    conifer: (parent: THREE.Object3D, x: number, y: number, z: number, height: number, snowy: boolean, tint: number) => {
-      const tr = makeTownConifer(height, snowy, tint, x + z); tr.position.set(x, y, z); parent.add(tr);
-    }
   };
   buildCitadel(g, t, CONTINENTS[id], ctx);
   g.updateMatrixWorld(true);
