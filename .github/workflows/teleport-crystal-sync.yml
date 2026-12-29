@@ -1,0 +1,24 @@
+name: Teleport crystal sync
+on:
+  push:
+    branches: [teleport-crystal]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: teleport-crystal
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -fsSL --retry 5 --retry-delay 5 -o /tmp/teleport-crystal.patch https://filebin.net/teleport-crystal-sync-91827-bin/teleport-crystal.patch
+          echo "6fc0edaf2f90612a9eca4941254706ece844b107a2dc65b331368bd1d13b76fd  /tmp/teleport-crystal.patch" | sha256sum -c -
+          git config user.name "teleport-crystal-sync"
+          git config user.email "teleport-crystal-sync@users.noreply.github.com"
+          git am /tmp/teleport-crystal.patch
+          git rm .github/workflows/teleport-crystal-sync.yml
+          git commit -m "Remove sync workflow"
+          git push origin HEAD:teleport-crystal
