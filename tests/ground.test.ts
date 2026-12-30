@@ -139,7 +139,14 @@ test('hero boot soles rest on the ground in Vardfjell: idle, walk, run and attac
         });
         low = Math.min(low, min - ground); high = Math.max(high, min - ground);
       }
-      assert.ok(high <= 0.002, `${s.name} / ${st.name}: lowest boot point never hovers above the ground (max ${(high * 1000).toFixed(1)} mm)`);
+      if (st.name === 'run') {
+        // A run has a flight phase: both boots leave the ground for part of the cycle. The lowest boot point rises
+        // with the flight arc (never higher than the jump of that arc), and it never sinks into the floor.
+        assert.ok(high > 0.04, `${s.name} / run: both boots leave the ground in the flight phase (max lift ${(high * 1000).toFixed(1)} mm)`);
+        assert.ok(high <= 0.36, `${s.name} / run: lowest boot point stays within the flight arc (max ${(high * 1000).toFixed(1)} mm)`);
+      } else {
+        assert.ok(high <= 0.002, `${s.name} / ${st.name}: lowest boot point never hovers above the ground (max ${(high * 1000).toFixed(1)} mm)`);
+      }
       assert.ok(low >= -0.002, `${s.name} / ${st.name}: lowest boot point never sinks under the ground (min ${(low * 1000).toFixed(1)} mm)`);
     }
     assert.ok(Number.isFinite(ground), `${s.name}: ground height defined`);
