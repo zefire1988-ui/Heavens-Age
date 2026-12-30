@@ -155,6 +155,58 @@ export const COURT_PROPS = {
   monument: { hx: 14, hz: 11 }
 } as const;
 
+
+/** Vardfjell (first citadel) manors: medieval stone-and-timber houses and Gothic stone manors along the avenues.
+ *  `x`,`z` is the footprint centre, `w` the facade width along local x, `d` the depth along local z, and `ry` turns
+ *  the door (local +z) toward the avenue (0 = +z, Math.PI = -z, +-Math.PI/2 = -+x). The footprint is the full outer box (buttresses and steps included). */
+export type ManorKind = 'medieval' | 'gothic';
+export interface ManorSpec { kind: ManorKind; x: number; z: number; w: number; d: number; ry: number; }
+export const MANORS: readonly ManorSpec[] = [
+  { kind: 'gothic', x: 24, z: -72, w: 12, d: 10, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: 24, z: -146, w: 13, d: 11, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: -24, z: -120, w: 13, d: 11, ry: Math.PI / 2 },
+  { kind: 'gothic', x: -24, z: -176, w: 12, d: 10, ry: Math.PI / 2 },
+  { kind: 'medieval', x: 24, z: 100, w: 13, d: 11, ry: -Math.PI / 2 },
+  { kind: 'gothic', x: 24, z: 198, w: 12, d: 10, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: -24, z: 204, w: 13, d: 11, ry: Math.PI / 2 },
+  { kind: 'gothic', x: 88, z: 24, w: 12, d: 10, ry: Math.PI },
+  { kind: 'medieval', x: 127, z: -24, w: 13, d: 11, ry: 0 },
+  { kind: 'gothic', x: 197, z: -24, w: 12, d: 10, ry: 0 },
+  { kind: 'gothic', x: -60, z: 24, w: 12, d: 10, ry: Math.PI },
+  { kind: 'medieval', x: -96, z: 24, w: 13, d: 10, ry: Math.PI },
+  { kind: 'medieval', x: -64, z: -24, w: 13, d: 11, ry: 0 },
+  { kind: 'gothic', x: -135, z: -24, w: 12, d: 10, ry: 0 },
+  { kind: 'medieval', x: 48, z: -40, w: 14, d: 11, ry: -Math.PI / 2 },
+  { kind: 'gothic', x: 48, z: -138, w: 11, d: 9, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: -48, z: -104, w: 14, d: 11, ry: Math.PI / 2 },
+  { kind: 'gothic', x: -48, z: -148, w: 11, d: 9, ry: Math.PI / 2 },
+  { kind: 'gothic', x: 48, z: 44, w: 11, d: 9, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: 48, z: 172, w: 15, d: 11, ry: -Math.PI / 2 },
+  { kind: 'medieval', x: -48, z: 52, w: 14, d: 11, ry: Math.PI / 2 },
+  { kind: 'gothic', x: -48, z: 100, w: 11, d: 9, ry: Math.PI / 2 },
+  { kind: 'gothic', x: 132, z: 48, w: 11, d: 9, ry: Math.PI },
+  { kind: 'medieval', x: 176, z: 48, w: 15, d: 11, ry: Math.PI },
+  { kind: 'medieval', x: 92, z: -48, w: 14, d: 11, ry: 0 },
+  { kind: 'gothic', x: -66, z: 48, w: 11, d: 9, ry: Math.PI },
+  { kind: 'medieval', x: -112, z: 48, w: 14, d: 11, ry: Math.PI },
+  { kind: 'medieval', x: -132, z: -48, w: 14, d: 11, ry: 0 },
+] as const;
+
+/** Axis-aligned footprint of a manor spec (ry is a multiple of pi/2, so the box stays axis-aligned). */
+export function manorFootprint(m: ManorSpec): { x0: number; x1: number; z0: number; z1: number } {
+  const swap = Math.abs(Math.abs(m.ry) - Math.PI / 2) < 1e-6;
+  const hx = (swap ? m.d : m.w) / 2, hz = (swap ? m.w : m.d) / 2;
+  return { x0: m.x - hx, x1: m.x + hx, z0: m.z - hz, z1: m.z + hz };
+}
+
+/** Rotated-rectangle test for the analytic floor field: true when local (dx,dz) is inside the manor footprint. */
+export function manorContains(m: ManorSpec, dx: number, dz: number, pad = 0): boolean {
+  const c = Math.cos(m.ry), s = Math.sin(m.ry);
+  const ox = dx - m.x, oz = dz - m.z;
+  const lx = ox * c - oz * s, lz = ox * s + oz * c;
+  return Math.abs(lx) <= m.w / 2 + pad && Math.abs(lz) <= m.d / 2 + pad;
+}
+
 /** Role-building walk-in doorway: 2.0 m clear opening, wall thickness 0.42 m, interior slab +0.05 m. */
 export const ROLE_DOOR = { width: 2.0, half: 1.0, wall: 0.42, floorLift: 0.05 } as const;
 

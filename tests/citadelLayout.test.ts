@@ -51,7 +51,7 @@ function buildCapital() {
   };
   buildCitadel(root, t, CONTINENTS[0], ctx);
   root.updateMatrixWorld(true);
-  const field = buildCitadelField({ x: t.x, z: t.z, y: t.y });
+  const field = buildCitadelField({ x: t.x, z: t.z, y: t.y, manors: true });
   const blockers = collectCamBlockers(root);
   return { root, ctx, field, blockers };
 }
