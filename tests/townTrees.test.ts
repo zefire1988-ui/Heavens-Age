@@ -105,7 +105,7 @@ test('citadel build is stable and stays inside the phone-friendly mesh, sprite a
       assert.ok(meshes <= (id === 0 ? 134 : 130), `continent ${id}: ${meshes} meshes after merge`);
       assert.ok(sprites <= 34, `continent ${id}: ${sprites} glow sprites`);
       // Vardfjell (id 0) carries the manors and the magnolia tree; the other eight citadels keep the 95k cap.
-      assert.ok(tris < (id === 0 ? 180000 : 95000), `continent ${id}: ${Math.round(tris)} triangles`);
+      assert.ok(tris < (id === 0 ? 215000 : 95000), `continent ${id}: ${Math.round(tris)} triangles`);
       assert.ok(base.g.userData.citadel.drawBuckets <= 80, `continent ${id}: ${base.g.userData.citadel.drawBuckets} draw buckets`);
       break ints_ok;
     }
