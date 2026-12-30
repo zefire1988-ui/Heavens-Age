@@ -48,6 +48,14 @@ export const CITADEL_SPEC = {
   garden: { x0: -196, x1: -130, z0: 96, z1: 152 },
 } as const;
 
+/** Exact centre of the training yard (the peg square): Vardfjell citadel 0 only. */
+export const TRAINING_YARD_CENTER = {
+  x: (CITADEL_SPEC.trainingYard.x0 + CITADEL_SPEC.trainingYard.x1) / 2,
+  z: (CITADEL_SPEC.trainingYard.z0 + CITADEL_SPEC.trainingYard.z1) / 2,
+} as const;
+/** Blue magnolia tree planter in the peg square: outer ring radius (blocks it in the floor field). */
+export const MAGNOLIA_PLANTER_RADIUS = 6.2;
+
 /** Inner radius where the paved floor meets the wall: interior square is +/- innerHalf. */
 export const CITADEL_INNER_HALF = CITADEL_SPEC.innerHalf;
 /** Outer built-up edge radius used by safe-zone and clear rules. */

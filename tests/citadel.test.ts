@@ -66,10 +66,12 @@ test('every citadel is merged to a few dozen draw buckets and a cheap sprite cou
         visibleTris += n / 3;
       }
     });
-    assert.ok(meshes <= 130, `continent ${id}: ${meshes} meshes after merge (expected <= 130)`);
+    // Vardfjell (id 0) also carries the 28 manors and the 4-mesh blue magnolia hero tree in the peg square.
+    const meshCap = id === 0 ? 134 : 130;
+    assert.ok(meshes <= meshCap, `continent ${id}: ${meshes} meshes after merge (expected <= ${meshCap})`);
     assert.ok(sprites <= 34, `continent ${id}: ${sprites} glow sprites (expected <= 34)`);
-    // Vardfjell (id 0) also carries the 28 medieval and Gothic manors; the other eight citadels keep the 95k cap.
-    const triCap = id === 0 ? 140000 : 95000;
+    // Vardfjell (id 0) carries the manors and the blue magnolia tree; the other eight citadels keep the 95k cap.
+    const triCap = id === 0 ? 180000 : 95000;
     assert.ok(visibleTris < triCap, `continent ${id}: ${Math.round(visibleTris)} triangles in the citadel (expected < ${triCap})`);
     assert.ok(info.drawBuckets <= 80, `continent ${id}: ${info.drawBuckets} draw buckets`);
     let lamps = 0;

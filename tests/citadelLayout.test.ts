@@ -291,7 +291,7 @@ test('open ground and props: plazas, gardens, training yard, outer bailey and se
   assert.ok(CITADEL_SPEC.outerBailey.x1 - CITADEL_SPEC.outerBailey.x0 >= 50);
   assert.ok(CITADEL_SPEC.garden.x1 - CITADEL_SPEC.garden.x0 >= 50);
   // Training yard, garden and bailey are clear open floor for walking (no building there).
-  for (const [x, z] of [[158, -68], [-163, 124], [193, 187], [86, 68], [-85, -58]]) {
+  for (const [x, z] of [[140, -68], [-163, 124], [193, 187], [86, 68], [-85, -58]]) {
     const s = field.sample(t.x + x, t.z + z);
     assert.ok(s.standable && Math.abs(s.height - F) < 1e-6, `open ground (${x}, ${z}) is walkable floor`);
   }

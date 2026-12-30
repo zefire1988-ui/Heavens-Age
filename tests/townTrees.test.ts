@@ -101,10 +101,11 @@ test('citadel build is stable and stays inside the phone-friendly mesh, sprite a
         if (o.isSprite) sprites++;
         else if (o.isMesh) { meshes++; const geo = o.geometry; tris += (geo.index ? geo.index.count : geo.attributes.position.count) / 3; }
       });
-      assert.ok(meshes <= 130, `continent ${id}: ${meshes} meshes after merge`);
+      // Vardfjell (id 0) also carries the 28 manors and the 4-mesh blue magnolia hero tree in the peg square.
+      assert.ok(meshes <= (id === 0 ? 134 : 130), `continent ${id}: ${meshes} meshes after merge`);
       assert.ok(sprites <= 34, `continent ${id}: ${sprites} glow sprites`);
-      // Vardfjell (id 0) also carries the 28 medieval and Gothic manors; the other eight citadels keep the 95k cap.
-      assert.ok(tris < (id === 0 ? 140000 : 95000), `continent ${id}: ${Math.round(tris)} triangles`);
+      // Vardfjell (id 0) carries the manors and the magnolia tree; the other eight citadels keep the 95k cap.
+      assert.ok(tris < (id === 0 ? 180000 : 95000), `continent ${id}: ${Math.round(tris)} triangles`);
       assert.ok(base.g.userData.citadel.drawBuckets <= 80, `continent ${id}: ${base.g.userData.citadel.drawBuckets} draw buckets`);
       break ints_ok;
     }

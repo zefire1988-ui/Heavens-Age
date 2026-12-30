@@ -10,6 +10,7 @@ import type { TownDef } from '../../shared/types';
 import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { addNpcFigure } from '../entities/npcRig';
+import { buildMagnoliaTree } from './magnoliaTree';
 import { buildCitadelLayout, buildAvenueStatues } from './citadelLayout';
 import { buildTownManors } from './townManors';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
@@ -529,7 +530,11 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
   });
   buildAvenueStatues(H, M, g, house.stone, house.stone, trimM);
   // First citadel (Vardfjell): medieval and Gothic manors line the avenues. Shared 4K materials, merged below.
-  if (id === 0) buildTownManors(H, M, g, S.snow ? snowM : undefined);
+  if (id === 0) {
+    buildTownManors(H, M, g, S.snow ? snowM : undefined);
+    // White peg square hero tree: cobalt-blue magnolia in a round stone ring planter, centred on the yard.
+    g.add(buildMagnoliaTree());
+  }
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {

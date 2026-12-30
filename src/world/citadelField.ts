@@ -8,7 +8,8 @@ import { groundHeight } from '../../shared/world-data';
 import { FloorField, FLOOR_CELL, type FloorSample } from './floorField';
 import {
   CITADEL_SPEC, CITADEL_APRON_END, CITADEL_FIELD_HALF, ROLE_BUILDINGS, TERRACES, COURT_PROPS,
-  ROLE_DOOR, SERVICE_SHEDS, MANORS, manorContains, type RoleBuildingSpec, type TerraceSpec
+  ROLE_DOOR, SERVICE_SHEDS, MANORS, manorContains, TRAINING_YARD_CENTER, MAGNOLIA_PLANTER_RADIUS,
+  type RoleBuildingSpec, type TerraceSpec
 } from '../../shared/citadelSpec';
 
 export interface CitadelFloorOrigin { x: number; z: number; y: number; /** True for the first citadel (Vardfjell), which has manors along the avenues. */ manors?: boolean; }
@@ -233,8 +234,12 @@ export class CitadelFloorField extends FloorField {
       // Corner-tower plinths overlap the inner corners of the interior square: solid stone, not floor.
       if (ax > CORNER_INNER && az > CORNER_INNER) { out.height = floor + 6; out.standable = false; return out; }
       if (interiorSample(dx, dz, floor, this.ty, out)) return out;
-      // First citadel manors (Vardfjell only): solid stone and timber houses, the full footprint blocks walking.
+      // First citadel (Vardfjell only) extras: the blue magnolia planter in the peg square and the manors.
       if (this.manors) {
+        // Round stone ring planter and trunk: the whole circle blocks walking; the rest of the yard stays open.
+        if (Math.hypot(dx - TRAINING_YARD_CENTER.x, dz - TRAINING_YARD_CENTER.z) <= MAGNOLIA_PLANTER_RADIUS) {
+          out.height = floor + 0.8; out.standable = false; return out;
+        }
         for (let i = 0; i < MANORS.length; i++) {
           if (manorContains(MANORS[i], dx, dz)) { out.height = floor + 8; out.standable = false; return out; }
         }

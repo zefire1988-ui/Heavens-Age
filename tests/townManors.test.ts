@@ -202,19 +202,23 @@ test('manor look and cost: Gothic is taller than medieval, and both reuse the ci
   const info = root.userData.citadel;
   // Same draw buckets, mesh count and sprites as before the manors: no new material, light or sprite was added.
   assert.equal(info.drawBuckets, 31, 'draw buckets unchanged (manors fold into the existing material buckets)');
-  let meshes = 0, sprites = 0, tris = 0;
+  let meshes = 0, sprites = 0, tris = 0, treeMeshes = 0;
   // Materials of the merged static meshes only (decor groups, NPCs and sprites add their own separate materials).
   const mergedMats = new Set<string>();
   root.traverse((o: any) => {
     if (o.isSprite) sprites++;
     else if (o.isMesh) {
+      let inTree = false;
+      for (let p = o; p; p = p.parent) if (p.name === 'magnolia-tree') { inTree = true; break; }
+      if (inTree) { treeMeshes++; return; } // the peg-square blue magnolia decor group is counted separately below
       meshes++; if (o.userData.merged) mergedMats.add(o.material.uuid);
       const g = o.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
     }
   });
-  assert.equal(meshes, 127, 'mesh count unchanged after the merge');
+  assert.equal(meshes, 127, 'citadel mesh count outside the tree decor group is unchanged after the merge');
+  assert.equal(treeMeshes, 4, 'the peg-square blue magnolia tree adds its own 4-mesh decor group');
   assert.equal(sprites, 15, 'no new glow sprites');
-  assert.ok(tris < 140000, `Vardfjell triangles ${Math.round(tris)} stay under the 140k cap`);
+  assert.ok(tris < 140000, `Vardfjell triangles outside the tree ${Math.round(tris)} stay under the 140k cap`);
   // The merged static citadel uses exactly the same 31 material buckets as before: the manors add no material at all.
   assert.equal(mergedMats.size, info.drawBuckets, 'one material per merged bucket, unchanged');
   // The manor pieces reuse the town-4K registered materials (plaster wall, dressed stone, slate roof, timber, door...).
