@@ -26,6 +26,7 @@ import {
 import { poseBlendK, BLEND_OUT, SWING_SHAPES } from '../../shared/anim';
 import { ARMOR_BY_ID, type ArmorPiece } from '../../shared/armorSets';
 import { armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
+import { HERO_RUN_MPS } from '../../shared/movement';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
 export const HERO_DETAILS: readonly HeroDetail[] = ['low', 'medium', 'high'];
@@ -1136,8 +1137,11 @@ const HIP_Y = 1.12, THIGH_L = 0.5, SHIN_L = -SOLE_Y; // 0.621 from knee pivot to
 const TOE_OFF = 0.272, HEEL_OFF = 0.125; // sole corner offsets in shin space
 // Gait tuning. step = distance the stance foot covers under the body (m), duty = share of the cycle a foot is planted,
 // lift = swing foot clearance (m), vNom = nominal ground speed (m/s) when the owner does not pass one.
-const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, vNom: 1.5 };
-const GAIT_R = { step: 1.05, duty: 0.5, lift: 0.24, bob: 0.05, hipDrop: 0.195, vNom: 6.5 };
+// The run is tuned for the 10 mph default (4.4704 m/s): one full cycle is about 0.57 s (about 210 steps a minute) with
+// 1.28 m per step, a deep hip drop, high knee lift and strong arm swing, so it reads as a run and not a slow walk.
+// Duty is 0.5 so one boot is always planted (the feet never hover) while the stance foot matches ground speed.
+export const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, vNom: 1.5 };
+export const GAIT_R = { step: 1.28, duty: 0.5, lift: 0.23, bob: 0.05, hipDrop: 0.235, vNom: HERO_RUN_MPS };
 // Weapon-arm key tables over clip progress 0..1, stored as offsets from the rest pose so every clip starts and ends on
 // the idle pose. Module-level: update() never allocates.
 const ATK_T = [0, 0.26, 0.46, 0.66, 0.8, 1];
@@ -2929,8 +2933,10 @@ export class HeroRig {
     // Stride phase follows the real ground speed so the stance foot moves at the speed the body travels.
     const speedIn = anim.speed !== undefined && anim.speed > 0.05 ? anim.speed : (runT > 0 ? GAIT_R.vNom : GAIT_W.vNom);
     const speed = speedIn < 0.2 ? 0.2 : speedIn;
+    // Upper bounds are loose enough that the stride period always follows the real speed at the 10 mph run
+    // (about 0.67 s per cycle): a tighter cap would break the stance-foot ground match and make the feet slide.
     const Tw = Math.max(0.42, Math.min(1.10, GAIT_W.step / (GAIT_W.duty * speed)));
-    const Tr = Math.max(0.16, Math.min(0.60, GAIT_R.step / (GAIT_R.duty * speed)));
+    const Tr = Math.max(0.24, Math.min(0.85, GAIT_R.step / (GAIT_R.duty * speed)));
     if (wSum > 0.001) {
       this.gPhase += ((wW * (Math.PI * 2 / Tw) + wR * (Math.PI * 2 / Tr)) / wSum) * sdt;
       if (this.gPhase >= Math.PI * 2) this.gPhase -= Math.PI * 2;
@@ -2975,7 +2981,9 @@ export class HeroRig {
           const zToe0 = hs1 + (cEnd > 0 ? TOE_OFF : -HEEL_OFF) * Math.cos(cEnd);
           const w = (u - fEnd) / (cyc - fEnd);
           const sw = Math.sin(Math.PI * w);
-          const clearance = lift * Math.pow(sw > 0 ? sw : 0, 0.7);
+          // Small constant clearance keeps the swing boot just off the floor at toe-off and heel strike (no ground
+          // scrape at the stance boundary, where the foot rolls from flat stance onto the toe).
+          const clearance = lift * Math.pow(sw > 0 ? sw : 0, 0.7) + 0.0015;
           const cy = -bodyYGuess + clearance;
           if (w < 0.5) {
             const e = w * 2, es = e * e * (3 - 2 * e);

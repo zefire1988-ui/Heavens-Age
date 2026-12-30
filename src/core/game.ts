@@ -26,6 +26,7 @@ import { COURT_PROPS } from '../../shared/citadelSpec';
 import { pickTapInteract, NPC_TALK_RANGE } from './tapInteract';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
+import { HERO_RUN_MPS, HERO_SPRINT_MULT } from '../../shared/movement';
 import { FASHION_SETS, findFashion } from '../../shared/fashion';
 import { clamp, lerp, makeUid } from '../../shared/rng';
 import { addItem, removeByBaseId, removeByUid, equipFromInventory, unequipToInventory, hasCelestialGear, weaponPlus, addToBag, countCarried, findInstance } from '../systems/inventory';
@@ -2401,7 +2402,8 @@ export class Game {
     const stick = !frozen && (_move.x !== 0 || _move.y !== 0);
     // A keyboard / stick push overrides a click-to-move order and cancels a target lock.
     if (stick) { this.moveTarget = null; this.cancelLock(); }
-    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : 8.6 * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? 1.22 : 1);
+    // On foot the default is a 10 mph run; Shift keeps the same 1.22x sprint boost. Mount speed is unchanged.
+    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : HERO_RUN_MPS * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? HERO_SPRINT_MULT : 1);
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
     let mx = 0, mz = 0;
     let moving = false;
@@ -2508,16 +2510,16 @@ export class Game {
     this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
     this.rig.root.rotation.y = this.yaw;
     this.rig.root.rotation.z = -this.lean * 0.24;
-    // Gait by real speed: walk below 5.5 m/s, run above; the rig blends both cycles and breathes when standing.
+    // Gait: every normal ground move (10 mph default run, 12.2 mph sprint) uses the run cycle, never the walk
+    // cycle; the rig breathes when standing. The stride phase follows the real ground speed so the feet stay planted.
     const mdx = this.pos.x - this.heroPrevX, mdz = this.pos.z - this.heroPrevZ;
     const jumped = Math.hypot(mdx, mdz) > 2.5;
     const spd = dt > 0 && !jumped ? Math.hypot(mdx, mdz) / dt : 0;
     this.heroRigSpd += (Math.min(12, spd) - this.heroRigSpd) * Math.min(1, dt * 14);
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z;
-    const gait: 'walk' | 'run' = this.heroRigSpd < 5.5 ? 'walk' : 'run';
     const ra = this.rigAnim;
-    ra.state = moving ? gait : (this.attackAnim >= 0 ? 'attack' : 'idle');
-    ra.move = moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / 8.6)) : 0;
+    ra.state = moving ? 'run' : (this.attackAnim >= 0 ? 'attack' : 'idle');
+    ra.move = moving ? Math.min(1, Math.max(0.35, this.heroRigSpd / HERO_RUN_MPS)) : 0;
     ra.attack = this.attackAnim; ra.cast = this.castAnim; ra.variant = this.attackVariant;
     ra.speed = this.heroRigSpd; ra.hit = this.heroHitAnim; ra.dodge = this.heroDodgeAnim; ra.jump = -1;
     this.rig.update(this.animDt, this.animTime, ra);
