@@ -6,6 +6,8 @@
 export type SwordRarity = 'common' | 'uncommon' | 'rare' | 'legendary';
 export type SwordShape = 'greatsword' | 'straight' | 'curved' | 'thin' | 'cleaver' | 'leaf' | 'crystal' | 'flame' | 'spiked' | 'tech' | 'axe';
 export type SwordGuardStyle = 'cross' | 'wing' | 'ring' | 'crystal' | 'flame' | 'coral' | 'socket';
+/** Elemental glow family. Each family shares ONE glow material; radiant is Sovereign's Heart's own legendary theme. */
+export type SwordElement = 'fire' | 'frost' | 'storm' | 'verdant' | 'shadow' | 'radiant';
 
 export interface SwordDef {
   id: string;
@@ -86,6 +88,51 @@ export const AXE_COLLECTION: readonly SwordDef[] = [
 /** All collection weapons (34 swords + 1 axe): items, GLB build, drops and the rig lookup. */
 export const ALL_COLLECTION_WEAPONS: readonly SwordDef[] = [...SWORD_COLLECTION, ...AXE_COLLECTION];
 export const SWORD_BY_ID = new Map<string, SwordDef>(ALL_COLLECTION_WEAPONS.map((s) => [s.id, s]));
+
+// Elemental glow per weapon, chosen from the blade design, colour and description.
+export const SWORD_ELEMENTS: Record<string, SwordElement> = {
+  // Fire: magma, ember and flame blades
+  sw_crimson_tide: 'fire', sw_magma_shard: 'fire', sw_emberwhip: 'fire', sw_emberlight: 'fire',
+  sw_tidefyre: 'fire', sw_violet_pyre: 'fire', sw_cinder_curve: 'fire', sw_crimson_oath: 'fire',
+  sw_rosefire: 'fire', sw_dawnbreak: 'fire', sw_pyreheart: 'fire',
+  // Frost and ice: pale cyan-white rim and cold mist
+  sw_rimeglass: 'frost', sw_frostspine: 'frost', sw_seaglass: 'frost', sw_pale_oath: 'frost', sw_starspike: 'frost',
+  // Storm and lightning: blue-white arcs
+  sw_voltcleaver: 'storm', sw_stormcleaver: 'storm', sw_galecrest: 'storm', sw_wayfarers_edge: 'storm',
+  sw_gilded_ray: 'storm', ax_grey_chopper: 'storm',
+  // Verdant and nature: green sap glow and leaf light
+  sw_verdant_fang: 'verdant', sw_thornbone: 'verdant', sw_sunleaf: 'verdant', sw_jadefire: 'verdant',
+  sw_gilded_spire: 'verdant', sw_coral_thorn: 'verdant',
+  // Shadow, blood and void: deep red or violet shimmer
+  sw_duskfang: 'shadow', sw_scarlet_warden: 'shadow', sw_gloomsteel: 'shadow', sw_rune_reaver: 'shadow',
+  sw_nightbloom: 'shadow', sw_rosewind: 'shadow',
+  // Legendary own themes (strongest glow)
+  sw_sovereigns_heart: 'radiant'
+};
+/** Element edge-glow colour when the sword has no explicit glowEdge (its own blade/metal colour). */
+export const SWORD_ELEMENT_GLOW: Record<SwordElement, number> = {
+  fire: 0xff6a2a, frost: 0xaef5ff, storm: 0x9fdcff, verdant: 0x8cff5a, shadow: 0xd24aff, radiant: 0xff6ac8
+};
+const ELEMENT_GLOW_OVERRIDE: Record<string, number> = {
+  sw_crimson_tide: 0xff6a9a, sw_magma_shard: 0xff5a24, sw_emberwhip: 0xff8a3a, sw_emberlight: 0xffc46a,
+  sw_tidefyre: 0xff7a2a, sw_violet_pyre: 0xff8a3d, sw_cinder_curve: 0xff6a2a, sw_crimson_oath: 0xff8a3a,
+  sw_rosefire: 0xff7a5a, sw_dawnbreak: 0xffd18a, sw_pyreheart: 0xff7a2a,
+  sw_rimeglass: 0xaef5ff, sw_frostspine: 0x6fe4ff, sw_seaglass: 0x7dffe6, sw_pale_oath: 0xd8f2ff, sw_starspike: 0xa8d8ff,
+  sw_voltcleaver: 0x25e8ff, sw_stormcleaver: 0xfff0b0, sw_galecrest: 0xbfe8ff, sw_wayfarers_edge: 0xbfe0ff,
+  sw_gilded_ray: 0xffe6a0, ax_grey_chopper: 0x9fe4ff,
+  sw_verdant_fang: 0xc8ff4a, sw_thornbone: 0x9fe8a8, sw_sunleaf: 0xd9f28a, sw_jadefire: 0x66ffd0,
+  sw_gilded_spire: 0x5fffa8, sw_coral_thorn: 0x5cffd0,
+  sw_duskfang: 0xff4a5a, sw_scarlet_warden: 0xff5a3a, sw_gloomsteel: 0xffc86a, sw_rune_reaver: 0xb46cff,
+  sw_nightbloom: 0xff6ad5, sw_rosewind: 0xff6fa0, sw_sovereigns_heart: 0xff6ac8
+};
+export function swordElement(def: SwordDef): SwordElement { return SWORD_ELEMENTS[def.id] ?? 'storm'; }
+/** The glow colours of one weapon: blade edge glow and gem glow (each sword keeps its own colour). */
+export function swordGlowColors(def: SwordDef): { edge: number; gem: number } {
+  return {
+    edge: def.glowEdge ?? ELEMENT_GLOW_OVERRIDE[def.id] ?? SWORD_ELEMENT_GLOW[swordElement(def)],
+    gem: def.glowGem ?? def.gem
+  };
+}
 export const SWORD_RARITIES: readonly SwordRarity[] = ['common', 'uncommon', 'rare', 'legendary'];
 export const LEGENDARY_SWORDS: readonly SwordDef[] = SWORD_COLLECTION.filter((s) => s.rarity === 'legendary');
 

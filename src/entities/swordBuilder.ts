@@ -4,12 +4,14 @@
 // Weapon-local axes match the hero greatsword: +Y runs from the pommel to the blade tip, +X across the width, +Z thickness.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { SwordDef } from '../../shared/swordCollection';
+import { swordGlowMaterial, collectionSwordGlowGeometry } from './swordGlow';
+import { GUARD_Y, GUARD_TOP_Y, SHAPE_T, profileAt } from './swordShape';
+import { swordElement, swordGlowColors, type SwordDef } from '../../shared/swordCollection';
 
-export type CollectionMatKey = 'blade' | 'edge' | 'trim' | 'grip' | 'gem';
-export const COLLECTION_MAT_KEYS: readonly CollectionMatKey[] = ['blade', 'edge', 'trim', 'grip', 'gem'];
+export type CollectionMatKey = 'blade' | 'edge' | 'trim' | 'grip' | 'gem' | 'glow';
+export const COLLECTION_MAT_KEYS: readonly CollectionMatKey[] = ['blade', 'edge', 'trim', 'grip', 'gem', 'glow'];
 export const COLLECTION_MAT_NAMES: Record<CollectionMatKey, string> = {
-  blade: 'SwordBlade', edge: 'SwordEdge', trim: 'SwordTrim', grip: 'SwordGrip', gem: 'SwordGem'
+  blade: 'SwordBlade', edge: 'SwordEdge', trim: 'SwordTrim', grip: 'SwordGrip', gem: 'SwordGem', glow: 'SwordGlow'
 };
 export const SWORD_GRIP_Y = 0.19;
 export const SWORD_POMMEL_BOTTOM = 0.042;
@@ -17,8 +19,8 @@ export const SWORD_POMMEL_BOTTOM = 0.042;
 type Pt = [number, number];
 type BucketMap = Record<CollectionMatKey, THREE.BufferGeometry[]>;
 
-const guardY = 0.385;
-const guardTopY = 0.43;
+const guardY = GUARD_Y;
+const guardTopY = GUARD_TOP_Y;
 
 // ---------------------------------------------------------------- geometry helpers
 function plate(outline: Pt[], depth: number, bevel: number, zc = 0): THREE.BufferGeometry {
@@ -67,64 +69,7 @@ const octa = (): THREE.BufferGeometry => new THREE.OctahedronGeometry(1, 0);
 const ico = (): THREE.BufferGeometry => new THREE.IcosahedronGeometry(1, 1);
 const mirrorX = (poly: Pt[]): Pt[] => poly.map(([x, y]) => [-x, y] as Pt).reverse();
 
-// ---------------------------------------------------------------- blade profile
-const SHAPE_T = 28;
-
-function profileAt(def: SwordDef, t: number): { x: number; w: number; z: number } {
-  const len = def.length - guardTopY;
-  let w = def.width;
-  switch (def.shape) {
-    case 'greatsword':
-      w *= t < 0.13 ? 0.82 + (t / 0.13) * 0.18 : 0.99 - 0.16 * Math.pow((t - 0.13) / 0.87, 1.4);
-      break;
-    case 'straight':
-      w *= 1 - 0.22 * t;
-      break;
-    case 'thin':
-      w *= 1 - 0.12 * t;
-      break;
-    case 'curved':
-      w *= 0.68 + 0.52 * Math.sin(Math.min(1, t * 1.18) * Math.PI * 0.66);
-      break;
-    case 'cleaver':
-      w *= 0.82 + 0.28 * Math.sin(Math.min(1, t * 1.05) * Math.PI * 0.72);
-      break;
-    case 'leaf':
-      w *= 0.32 + 0.88 * Math.sin(Math.min(1, t * 1.1) * Math.PI * 0.92);
-      break;
-    case 'crystal':
-      w *= 0.62 + 0.46 * Math.sin(Math.min(1, t * 1.08) * Math.PI * 1.12) + 0.08 * Math.sin(t * Math.PI * 4);
-      break;
-    case 'flame':
-      w *= (0.78 + 0.34 * Math.abs(Math.sin(t * Math.PI * 2.6))) * (1 - 0.18 * t);
-      break;
-    case 'spiked':
-      w *= 0.92 - 0.2 * t + 0.06 * Math.abs(Math.sin(t * Math.PI * 7));
-      break;
-    case 'tech':
-      w *= t < 0.86 ? 0.94 - 0.08 * t : 0.86 - ((t - 0.86) / 0.14) * 0.6;
-      break;
-    case 'axe':
-      // Thin neck from the socket, then a broad chopper cheek for the top of the head.
-      w *= 0.34 + 0.94 * Math.min(1, Math.pow(t / 0.72, 1.9));
-      break;
-  }
-  // Tip taper: a clean point at t = 1 for every shape. The axe closes only in the last 5% of its length so the
-  // top stays a broad chopper edge instead of a spike.
-  const tip = def.shape === 'axe'
-    ? (t > 0.95 ? Math.pow(Math.max(0, 1 - (t - 0.95) / 0.05), 0.5) : 1)
-    : (t > 0.9 ? Math.pow(Math.max(0, 1 - (t - 0.9) / 0.1), 0.85) : 1);
-  w = Math.max(0.003, w * tip);
-  let cx = 0;
-  if (def.shape === 'curved') cx = def.curve * Math.pow(t, 1.55);
-  else if (def.shape === 'flame') cx = def.curve * Math.pow(t, 1.25) + 0.022 * Math.sin(t * Math.PI * 4.2) * Math.min(1, t * 2);
-  else if (def.shape === 'cleaver') cx = def.curve * t + (t < 0.08 ? 0.02 : 0);
-  else cx = def.curve * Math.pow(t, 1.5);
-  const z = Math.max(0.007, def.width * 0.26 * (1 - 0.55 * t));
-  void len;
-  return { x: cx, w, z };
-}
-
+// ---------------------------------------------------------------- blade
 function bladeGeometry(def: SwordDef, key: 'blade' | 'edge'): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   // Cross-section stations around the blade (front face then back face).
@@ -132,18 +77,20 @@ function bladeGeometry(def: SwordDef, key: 'blade' | 'edge'): THREE.BufferGeomet
     [-1, 0], [-0.86, 0.55], [-0.36, 0.94], [0, 1.14], [0.36, 0.94], [0.86, 0.55],
     [1, 0], [0.86, -0.55], [0.36, -0.94], [0, -1.14], [-0.36, -0.94], [-0.86, -0.55], [-1, 0]
   ];
+  const ring = stations.length;
+  const len = def.length - guardTopY;
   if (key === 'blade') {
     const pos: number[] = []; const idx: number[] = [];
-    for (let i = 0; i <= SHAPE_T; i++) {
+    const rows = def.shape === 'axe' ? SHAPE_T + 1 : SHAPE_T;
+    for (let i = 0; i < rows; i++) {
       const t = i / SHAPE_T;
       const p = profileAt(def, t);
-      const y = guardTopY + t * (def.length - guardTopY);
+      const y = guardTopY + t * len;
       for (const [u, s] of stations) {
         pos.push(p.x + u * p.w, y, s * p.z);
       }
     }
-    const ring = stations.length;
-    for (let i = 0; i < SHAPE_T; i++) {
+    for (let i = 0; i < rows - 1; i++) {
       for (let k = 0; k < ring - 1; k++) {
         const a = i * ring + k, b = a + 1, c = (i + 1) * ring + k, d = c + 1;
         idx.push(a, c, b, b, c, d);
@@ -151,20 +98,32 @@ function bladeGeometry(def: SwordDef, key: 'blade' | 'edge'): THREE.BufferGeomet
     }
     // Base cap.
     for (let k = 1; k < ring - 2; k++) idx.push(0, k + 1, k);
+    if (def.shape === 'axe') {
+      // Broad chopper top: a closed rounded cutting edge across the wide end (no flat open end).
+      const last = (rows - 1) * ring;
+      for (let k = 1; k < ring - 2; k++) idx.push(last, last + k, last + k + 1);
+    } else {
+      // Every sword ends in ONE closed apex vertex at the tip: a real point, not an open flat end.
+      const pTip = profileAt(def, 1);
+      const apex = pos.length / 3;
+      pos.push(pTip.x, def.length, 0);
+      const last = (rows - 1) * ring;
+      for (let k = 0; k < ring - 1; k++) idx.push(last + k, apex, last + k + 1);
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
     parts.push(g);
   } else {
-    // Cutting-edge ribbons along both sides, slightly proud of the blade faces.
+    // Cutting-edge ribbons along both sides, each following the blade own centreline, slightly proud of the faces.
     const side = (sgn: 1 | -1): Pt[] => {
       const outer: Pt[] = [], inner: Pt[] = [];
-      const steps = 16;
+      const steps = 18;
       for (let i = 0; i <= steps; i++) {
-        const t = 0.015 + (i / steps) * 0.98;
+        const t = 0.015 + (i / steps) * 0.985;
         const p = profileAt(def, t);
-        const y = guardTopY + t * (def.length - guardTopY);
+        const y = guardTopY + t * len;
         const band = Math.min(0.02, p.w * 0.22);
         outer.push([p.x + sgn * p.w, y]);
         inner.push([p.x + sgn * (p.w - band), y]);
@@ -179,15 +138,7 @@ function bladeGeometry(def: SwordDef, key: 'blade' | 'edge'): THREE.BufferGeomet
       }
       return clean;
     };
-    for (const sgn of [1, -1] as const) {
-      const poly = sgn === 1 ? side(1) : side(1).map(([x, y]) => [-x, y] as Pt).reverse();
-      parts.push(plate(poly, 0.014, 0.003, 0));
-    }
-    if (def.shape === 'crystal' || def.shape === 'flame') {
-      // Inner glowing edge along the tip spine.
-      const spine: Pt[] = [[-0.005, guardTopY + 0.18], [0.005, guardTopY + 0.18], [0.003, def.length - 0.04], [0, def.length - 0.01], [-0.003, def.length - 0.04]];
-      parts.push(...bothFaces(spine, 0.016, 0.006));
-    }
+    for (const sgn of [1, -1] as const) parts.push(plate(side(sgn), 0.014, 0.002, 0));
   }
   return cleanGeometry(parts);
 }
@@ -199,8 +150,8 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
   const zGuard = 0.05;
   if (key === 'trim') {
     const style = def.guardStyle;
-    // Centre block under the blade.
-    out.push(plate([[-g * 0.22, 0.33], [g * 0.22, 0.33], [g * 0.3, 0.43], [-g * 0.3, 0.43]], zGuard * 1.2, 0.01, 0));
+    // Centre block under the blade (the axe socket frame replaces it).
+    if (style !== 'socket') out.push(plate([[-g * 0.22, 0.33], [g * 0.22, 0.33], [g * 0.3, 0.43], [-g * 0.3, 0.43]], zGuard * 1.2, 0.01, 0));
     if (style === 'cross') {
       const bar: Pt[] = [
         [-g, 0.365], [-g * 0.72, 0.345], [0, 0.36], [g * 0.72, 0.345], [g, 0.365],
@@ -223,9 +174,11 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
         out.push(place(new THREE.SphereGeometry(0.025, 6, 4), sx * g * 0.52, 0.40, 0));
       }
     } else if (style === 'ring') {
+      // Ring guard: one bar through the ring, with the two bright tips seated on the bar ends (no gap).
+      const barHalf = g * 0.7, spikeLen = 0.09;
       out.push(torus(g * 0.62, 0.022, 16, 6, guardY + 0.004));
       out.push(place(new THREE.CylinderGeometry(0.024, 0.024, g * 1.4, 8), 0, guardY + 0.004, 0, 0, 0, Math.PI / 2));
-      for (const sx of [-1, 1]) out.push(place(new THREE.ConeGeometry(0.02, 0.09, 6), sx * g * 0.94, guardY + 0.004, 0, 0, 0, sx * -Math.PI / 2));
+      for (const sx of [-1, 1]) out.push(place(new THREE.ConeGeometry(0.02, spikeLen, 6), sx * (barHalf + spikeLen * 0.5 - 0.002), guardY + 0.004, 0, 0, 0, sx * -Math.PI / 2));
     } else if (style === 'crystal') {
       for (const sx of [-1, 1]) {
         for (let i = 0; i < 3; i++) {
@@ -245,9 +198,9 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
         out.push(plate(sx === 1 ? [[0.08, 0.38], [g * 0.9, 0.46], [g, 0.40], [g * 0.8, 0.37], [0.1, 0.35]] : [[-0.08, 0.38], [-g * 0.9, 0.46], [-g, 0.40], [-g * 0.8, 0.37], [-0.1, 0.35]], zGuard * 0.8, 0.009, 0));
       }
     } else if (style === 'socket') {
-      // Square socket loop round the handle top under the axe head (a frame of four flat bars).
+      // Square socket loop round the handle top under the axe head: four bars that meet edge to edge (no overlap).
       const hw = g * 0.72, hh = g * 0.56, cy = guardY - 0.045, bar = 0.03;
-      for (const sx of [-1, 1]) out.push(place(new THREE.BoxGeometry(bar, hh * 2 + bar, zGuard * 1.25), sx * hw, cy, 0));
+      for (const sx of [-1, 1]) out.push(place(new THREE.BoxGeometry(bar, hh * 2 - bar + 0.004, zGuard * 1.25), sx * hw, cy, 0));
       for (const sy of [-1, 1]) out.push(place(new THREE.BoxGeometry(hw * 2 + bar, bar, zGuard * 1.25), 0, cy + sy * hh, 0));
     } else { // coral
       for (const sx of [-1, 1]) {
@@ -299,16 +252,20 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
     const gs = Math.max(0.035, Math.min(0.06, g * 0.32));
     out.push(place(new THREE.IcosahedronGeometry(gs, 0), 0, guardY + 0.005, 0.045, 0, 0, 0, 1, 1.25, 0.72));
     out.push(place(new THREE.IcosahedronGeometry(gs, 0), 0, guardY + 0.005, -0.045, 0, 0, 0, 1, 1.25, 0.72));
-    const extra = def.gems ?? 1;
-    for (let i = 1; i < extra; i++) {
-      const sx = i % 2 === 0 ? 1 : -1;
-      const gy = def.guardStyle === 'wing' || def.guardStyle === 'flame' || def.guardStyle === 'coral' ? guardY + 0.04 : guardY;
-      const gx = sx * g * (0.5 + 0.08 * i);
-      out.push(place(new THREE.OctahedronGeometry(gs * 0.55, 0), gx, gy, 0.04, 0, 0, 0, 0.9, 1.2, 0.7));
-      out.push(place(new THREE.OctahedronGeometry(gs * 0.55, 0), gx, gy, -0.04, 0, 0, 0, 0.9, 1.2, 0.7));
+    // Extra guard gems: always a left/right mirror pair, seated on the guard wings or centre plate.
+    const extraPairs = Math.ceil(Math.max(0, (def.gems ?? 1) - 1) / 2);
+    for (let p = 0; p < extraPairs; p++) {
+      const crystal = def.guardStyle === 'crystal';
+      const gy = crystal ? guardY + 0.008 : def.guardStyle === 'cross' || def.guardStyle === 'ring' ? guardY : guardY + 0.035;
+      const gx = g * (crystal ? 0.3 : 0.5 + 0.1 * p);
+      for (const sx of [-1, 1]) {
+        out.push(place(new THREE.OctahedronGeometry(gs * 0.55, 0), sx * gx, gy, 0.04, 0, 0, 0, 0.9, 1.2, 0.7));
+        out.push(place(new THREE.OctahedronGeometry(gs * 0.55, 0), sx * gx, gy, -0.04, 0, 0, 0, 0.9, 1.2, 0.7));
+      }
     }
-    // Pommel gem.
+    // Pommel gem on both faces so the pommel reads the same from the front and the back.
     out.push(place(new THREE.OctahedronGeometry(gs * 0.6, 0), 0, 0.075, 0.034, 0, 0, 0, 0.9, 1.1, 0.7));
+    out.push(place(new THREE.OctahedronGeometry(gs * 0.6, 0), 0, 0.075, -0.034, 0, 0, 0, 0.9, 1.1, 0.7));
   } else if (key === 'grip') {
     // Wrapped grip from the pommel cap to the guard block.
     out.push(lathe([
@@ -320,10 +277,9 @@ function guardGeometry(def: SwordDef, key: 'trim' | 'gem' | 'grip' | 'edge'): TH
     }
     // Wrap ridge along the grip (subtle spiral).
     out.push(place(new THREE.CylinderGeometry(0.031, 0.031, 0.022, 8), 0, 0.333, 0));
-  } else {
-    // Edge material: small bright accents on the guard tips and pommel point (the axe socket has no guard spikes).
-    if (def.guardStyle !== 'socket') for (const sx of [-1, 1]) out.push(place(new THREE.ConeGeometry(0.016, 0.08, 5), sx * g * 0.98, guardY + 0.004, 0, 0, 0, sx * -Math.PI / 2));
   }
+  // The edge material carries the glowing cutting edges (and the guard tips that belong to the guard itself are in
+  // the trim primitive); no extra floating cones are added here.
   return out;
 }
 
@@ -355,11 +311,11 @@ function cleanGeometry(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 const geoCache = new Map<string, Record<CollectionMatKey, THREE.BufferGeometry>>();
 
-/** Five merged primitives (one per material) for one collection sword. Cached by sword id. */
+/** Six merged primitives (five PBR parts + one elemental glow part) for one collection sword. Cached by sword id. */
 export function collectionSwordGeometries(def: SwordDef): Record<CollectionMatKey, THREE.BufferGeometry> {
   const hit = geoCache.get(def.id);
   if (hit) return hit;
-  const buckets: BucketMap = { blade: [], edge: [], trim: [], grip: [], gem: [] };
+  const buckets: BucketMap = { blade: [], edge: [], trim: [], grip: [], gem: [], glow: [] };
   buckets.blade.push(bladeGeometry(def, 'blade'));
   buckets.edge.push(bladeGeometry(def, 'edge'));
   buckets.edge.push(...guardGeometry(def, 'edge'));
@@ -367,12 +323,12 @@ export function collectionSwordGeometries(def: SwordDef): Record<CollectionMatKe
   buckets.grip.push(...guardGeometry(def, 'grip'));
   buckets.gem.push(...guardGeometry(def, 'gem'));
   const out = {} as Record<CollectionMatKey, THREE.BufferGeometry>;
-  for (const key of COLLECTION_MAT_KEYS) out[key] = cleanGeometry(buckets[key]);
+  for (const key of COLLECTION_MAT_KEYS) out[key] = key === 'glow' ? collectionSwordGlowGeometry(def) : cleanGeometry(buckets[key]);
   geoCache.set(def.id, out);
   return out;
 }
 
-/** Total triangles across all five primitives. */
+/** Total triangles across all six primitives. */
 export function collectionSwordTriangleCount(def: SwordDef): number {
   const geos = collectionSwordGeometries(def);
   let tris = 0;
@@ -401,6 +357,8 @@ export interface CollectionSwordMaterialSet {
   trim: THREE.MeshStandardMaterial;
   grip: THREE.MeshStandardMaterial;
   gem: THREE.MeshStandardMaterial;
+  /** One shared additive glow material per element (see swordGlow.ts). */
+  glow: THREE.Material;
 }
 export interface CollectionSwordMeshPart { key: CollectionMatKey; geometry: THREE.BufferGeometry; material: THREE.Material }
 
@@ -417,14 +375,16 @@ export function collectionSwordFallbackMats(def: SwordDef): CollectionSwordMater
     if (emissive !== undefined) { m.emissive = new THREE.Color(emissive); m.emissiveIntensity = strength; }
     return m;
   };
-  const edgeEm = def.glowEdge;
-  const gemEm = def.glowGem ?? def.gem;
+  const glow = swordGlowColors(def);
+  const edgeStrength = def.rarity === 'legendary' ? 2.3 : 1.6;
+  const gemStrength = def.rarity === 'legendary' ? 2.5 : 1.9;
   const set: CollectionSwordMaterialSet = {
     blade: mk('blade', def.blade, 1.0, 0.4),
-    edge: mk('edge', def.edge, 1.0, 0.24, edgeEm, edgeEm !== undefined ? 1.6 : 0),
+    edge: mk('edge', def.edge, 1.0, 0.24, glow.edge, edgeStrength),
     trim: mk('trim', def.trim, 0.95, 0.34),
     grip: mk('grip', def.grip, 0.06, 0.86),
-    gem: mk('gem', def.gem, 0.1, 0.08, gemEm, 1.9)
+    gem: mk('gem', def.gem, 0.1, 0.08, glow.gem, gemStrength),
+    glow: swordGlowMaterial(swordElement(def))
   };
   matCache.set(def.id, set);
   return set;
@@ -439,7 +399,9 @@ export function buildCollectionSwordFallbackMeshes(def: SwordDef): CollectionSwo
 export function makeCollectionSwordMesh(part: CollectionSwordMeshPart): THREE.Mesh {
   const mesh = new THREE.Mesh(part.geometry, part.material);
   mesh.name = `sword_${part.key}`;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  const glow = part.key === 'glow';
+  mesh.castShadow = !glow;
+  mesh.receiveShadow = !glow;
+  if (glow) mesh.renderOrder = 3;
   return mesh;
 }

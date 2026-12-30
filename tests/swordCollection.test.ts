@@ -177,7 +177,7 @@ test('server-side sword roll helper: deterministic odds, legendaries only from b
 });
 
 test('every collection sword has a valid glTF 2.0 binary GLB within the phone budget', () => {
-  const matNames = ['SwordBlade', 'SwordEdge', 'SwordTrim', 'SwordGrip', 'SwordGem'];
+  const matNames = ['SwordBlade', 'SwordEdge', 'SwordTrim', 'SwordGrip', 'SwordGem', 'SwordGlow'];
   for (const def of SWORD_COLLECTION) {
     const rel = `public${swordGlbPath(def.id)}`;
     assert.ok(swordGlbPath(def.id).startsWith(`/${SWORD_MODELS_DIR}/`), `${def.id}: path under public/models/swords/`);
@@ -194,10 +194,10 @@ test('every collection sword has a valid glTF 2.0 binary GLB within the phone bu
     assert.equal(j.buffers[0].byteLength, glb.bin.length);
     assert.equal(j.meshes.length, 1, `${def.id}: one mesh`);
     assert.equal(j.nodes.length, 1, `${def.id}: one node`);
-    assert.equal(j.meshes[0].primitives.length, 5, `${def.id}: five primitives`);
-    assert.equal(j.materials.length, 5, `${def.id}: five materials`);
+    assert.equal(j.meshes[0].primitives.length, 6, `${def.id}: six primitives (five PBR parts + glow)`);
+    assert.equal(j.materials.length, 6, `${def.id}: six materials`);
     const matIdx = j.meshes[0].primitives.map((p: any) => p.material);
-    assert.equal(new Set(matIdx).size, 5, `${def.id}: one draw call per material`);
+    assert.equal(new Set(matIdx).size, 6, `${def.id}: one draw call per material`);
     const byName = Object.fromEntries(j.materials.map((m: any) => [m.name, m]));
     for (const name of matNames) {
       const m = byName[name];
@@ -211,6 +211,7 @@ test('every collection sword has a valid glTF 2.0 binary GLB within the phone bu
     assert.ok(gem.extensions?.KHR_materials_emissive_strength?.emissiveStrength > 1, `${def.id}: gem glows above 1`);
     assert.ok((j.extensionsUsed ?? []).includes('KHR_materials_emissive_strength'));
     if (def.glowEdge !== undefined) assert.ok(byName.SwordEdge.emissiveFactor, `${def.id}: glowing blade edge is emissive`);
+    assert.ok(byName.SwordGlow && byName.SwordGlow.emissiveFactor, `${def.id}: elemental glow material present`);
     // Vertex colours (no image textures) and no oversized textures.
     assert.ok(!j.images || j.images.length === 0, `${def.id}: no image textures needed (vertex colours)`);
     let tris = 0; let minY = Infinity, maxY = -Infinity;
@@ -274,10 +275,10 @@ test('rig: collection sword sits in the right-hand socket with the hero grip, la
   assert.ok(Math.abs(g.quaternion.w) > 0.9999, 'same blade mount orientation as the hero greatsword');
   const meshes: any[] = [];
   g.traverse((o: any) => { if (o.isMesh) meshes.push(o); });
-  assert.equal(meshes.length, 5, 'five fallback primitives (one per material)');
-  assert.equal(new Set(meshes.map((m) => m.material)).size, 5, 'five materials, one draw each');
-  assert.deepEqual(meshes.map((m) => m.name).sort(), ['sword_blade', 'sword_edge', 'sword_gem', 'sword_grip', 'sword_trim']);
-  for (const m of meshes) assert.ok(m.castShadow, `${m.name} casts shadow`);
+  assert.equal(meshes.length, 6, 'six fallback primitives (five PBR parts + glow)');
+  assert.equal(new Set(meshes.map((m) => m.material)).size, 6, 'six materials, one draw each (glow is a shared material per element)');
+  assert.deepEqual(meshes.map((m) => m.name).sort(), ['sword_blade', 'sword_edge', 'sword_gem', 'sword_glow', 'sword_grip', 'sword_trim']);
+  for (const m of meshes) assert.equal(m.castShadow, m.name !== 'sword_glow', `${m.name}: PBR parts cast shadows, additive glow does not`);
   // Hero greatsword meshes are hidden while the collection sword is shown.
   for (const c of rig.weapon.children) if (c !== g) assert.equal((c as any).visible, false, 'old weapon hidden');
   // Grip fits the closed fist and the guard sits above the hand.
@@ -291,18 +292,20 @@ test('rig: collection sword sits in the right-hand socket with the hero grip, la
     const bounds = collectionSwordBounds(d);
     assert.ok(bounds.maxY > SWORD_GRIP_Y + 0.8, `${d.id}: blade rises above the fist`);
   }
-  // Fallback materials are PBR with vertex colours; GLB material names map to the five keys.
+  // Fallback materials are PBR with vertex colours (plus the shared glow shader); GLB material names map to the six keys.
   const mats = collectionSwordFallbackMats(def);
   for (const key of COLLECTION_MAT_KEYS) {
-    assert.equal(mats[key].metalness >= 0 && mats[key].roughness >= 0, true, `${key}: PBR factors`);
-    assert.equal(mats[key].vertexColors, true, `${key}: vertex colours`);
+    if (key === 'glow') { assert.equal((mats[key] as any).userData.sharedGlow, true, 'glow uses the shared elemental shader material'); continue; }
+    const std = mats[key] as THREE.MeshStandardMaterial;
+    assert.equal(std.metalness >= 0 && std.roughness >= 0, true, `${key}: PBR factors`);
+    assert.equal(std.vertexColors, true, `${key}: vertex colours`);
   }
   assert.ok(mats.gem.emissiveIntensity > 1, 'fallback gem glows');
   for (const key of COLLECTION_MAT_KEYS) assert.equal(keyForSwordMaterial(`Sword${key[0].toUpperCase()}${key.slice(1)}`), key);
   // Swapping to another sword and back restores the hero greatsword.
   rig.setEquippedSword('sw_pyreheart');
   assert.equal(rig.weapon.children.filter((c) => c.name === 'collection_sword').length, 1, 'only one collection sword group');
-  assert.equal(rig.weapon.getObjectByName('collection_sword')!.children.filter((o: any) => o.isMesh).length, 5);
+  assert.equal(rig.weapon.getObjectByName('collection_sword')!.children.filter((o: any) => o.isMesh).length, 6);
   rig.setEquippedSword(null);
   assert.equal(rig.equippedSwordId, null);
   assert.equal(rig.weapon.getObjectByName('collection_sword'), undefined, 'collection sword removed');
@@ -398,7 +401,7 @@ test('grey chopper axe drops from monsters level 1-100 and bosses with level-app
   }
 });
 
-test('grey chopper axe GLB is a valid glTF 2.0 binary in the same five-primitive style and budget', () => {
+test('grey chopper axe GLB is a valid glTF 2.0 binary in the same six-part style (five PBR parts + glow) and budget', () => {
   const axe = AXE_COLLECTION[0];
   const rel = `public${swordGlbPath(axe.id)}`;
   assert.equal(swordGlbPath(axe.id), '/models/swords/ax_grey_chopper.glb', 'GLB sits on the shared collection route');
@@ -415,11 +418,11 @@ test('grey chopper axe GLB is a valid glTF 2.0 binary in the same five-primitive
   assert.equal(j.buffers[0].byteLength, glb.bin.length);
   assert.equal(j.meshes.length, 1);
   assert.equal(j.nodes.length, 1);
-  assert.equal(j.meshes[0].primitives.length, 5, 'five primitives');
-  assert.equal(j.materials.length, 5, 'five materials');
-  assert.equal(new Set(j.meshes[0].primitives.map((p: any) => p.material)).size, 5, 'one draw call per material');
+  assert.equal(j.meshes[0].primitives.length, 6, 'six primitives (five PBR parts + glow)');
+  assert.equal(j.materials.length, 6, 'six materials');
+  assert.equal(new Set(j.meshes[0].primitives.map((p: any) => p.material)).size, 6, 'one draw call per material');
   const byName = Object.fromEntries(j.materials.map((m: any) => [m.name, m]));
-  for (const name of ['SwordBlade', 'SwordEdge', 'SwordTrim', 'SwordGrip', 'SwordGem']) {
+  for (const name of ['SwordBlade', 'SwordEdge', 'SwordTrim', 'SwordGrip', 'SwordGem', 'SwordGlow']) {
     const m = byName[name];
     assert.ok(m, `material ${name}`);
     const pbr = m.pbrMetallicRoughness;
@@ -479,8 +482,8 @@ test('grey chopper axe equips in the weapon slot and sits in the right-hand sock
   assert.ok(Math.abs(g.quaternion.w) > 0.9999, 'same mount orientation as the hero greatsword');
   const meshes: any[] = [];
   g.traverse((o: any) => { if (o.isMesh) meshes.push(o); });
-  assert.equal(meshes.length, 5, 'five fallback primitives');
-  assert.equal(new Set(meshes.map((m) => m.material)).size, 5, 'five materials');
+  assert.equal(meshes.length, 6, 'six fallback primitives');
+  assert.equal(new Set(meshes.map((m) => m.material)).size, 6, 'six materials');
   for (const c of rig.weapon.children) if (c !== g) assert.equal((c as any).visible, false, 'old weapon hidden');
   // The axe head rises above the fist and the grip fits the closed hand.
   const geos = collectionSwordGeometries(axe);

@@ -1,7 +1,8 @@
 // Runtime loader for the sword collection GLBs. Lazy, cached, one model loaded at a time: the rig only asks for
 // the currently equipped sword, and a failed load keeps the in-memory fallback mesh from the shared builder.
 import * as THREE from 'three';
-import { swordGlbPath, type SwordDef } from '../../shared/swordCollection';
+import { swordGlbPath, swordElement, type SwordDef } from '../../shared/swordCollection';
+import { swordGlowMaterial } from './swordGlow';
 import {
   COLLECTION_MAT_KEYS, COLLECTION_MAT_NAMES,
   buildCollectionSwordFallbackMeshes, makeCollectionSwordMesh,
@@ -18,7 +19,8 @@ const MAT_TO_KEY: { prefix: string; key: CollectionMatKey }[] = [
   { prefix: COLLECTION_MAT_NAMES.edge, key: 'edge' },
   { prefix: COLLECTION_MAT_NAMES.trim, key: 'trim' },
   { prefix: COLLECTION_MAT_NAMES.grip, key: 'grip' },
-  { prefix: COLLECTION_MAT_NAMES.gem, key: 'gem' }
+  { prefix: COLLECTION_MAT_NAMES.gem, key: 'gem' },
+  { prefix: COLLECTION_MAT_NAMES.glow, key: 'glow' }
 ];
 
 export function keyForSwordMaterial(name: string): CollectionMatKey | null {
@@ -50,6 +52,11 @@ export function loadCollectionSwordGLB(def: SwordDef): Promise<CollectionSwordMe
         const mat = o.material as THREE.MeshStandardMaterial;
         const key = keyForSwordMaterial(mat.name || '');
         if (!key) return;
+        if (key === 'glow') {
+          // One shared additive glow material per element, never a new material per weapon.
+          parts.push({ key, geometry: o.geometry, material: swordGlowMaterial(swordElement(def)) });
+          return;
+        }
         mat.vertexColors = true;
         mat.envMapIntensity = key === 'grip' ? 0.5 : 1.4;
         parts.push({ key, geometry: o.geometry, material: mat });
