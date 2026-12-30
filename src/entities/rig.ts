@@ -1136,12 +1136,27 @@ const ROOT_SZ = 1.035; // root z scale (set in the constructor); stride targets 
 const HIP_Y = 1.12, THIGH_L = 0.5, SHIN_L = -SOLE_Y; // 0.621 from knee pivot to the under-ankle sole point
 const TOE_OFF = 0.272, HEEL_OFF = 0.125; // sole corner offsets in shin space
 // Gait tuning. step = distance the stance foot covers under the body (m), duty = share of the cycle a foot is planted,
-// lift = swing foot clearance (m), vNom = nominal ground speed (m/s) when the owner does not pass one.
-// The run is tuned for the 10 mph default (4.4704 m/s): one full cycle is about 0.57 s (about 210 steps a minute) with
-// 1.28 m per step, a deep hip drop, high knee lift and strong arm swing, so it reads as a run and not a slow walk.
-// Duty is 0.5 so one boot is always planted (the feet never hover) while the stance foot matches ground speed.
-export const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, vNom: 1.5 };
-export const GAIT_R = { step: 1.28, duty: 0.5, lift: 0.23, bob: 0.05, hipDrop: 0.235, vNom: HERO_RUN_MPS };
+// fold = extra knee flex at mid-swing (rad, knee fold / heel tuck), hip = extra hip flex at mid-swing (rad, knee
+// lift), vNom = nominal ground speed (m/s) when the owner does not pass one.
+// The run is tuned for the 10 mph default (4.4704 m/s): one full cycle is about 0.66 s (about 182 steps a minute) with
+// 1.12 m of stance travel (2.95 m per cycle, step length 1.47 m), a deep hip drop, high knee lift and a short flight
+// phase. Duty is 0.38: each boot is planted for 38% of the cycle, so for 24% of the cycle (two short flight phases of
+// about 0.08 s) both boots are off the floor and the body rides a small arc. The stance foot always matches ground
+// speed, so stride length follows the real speed and the planted boot grips without sliding. Shift sprint raises the
+// cadence with the speed as before (same step and duty, about 222 steps a minute at 12.2 mph).
+export const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, fold: 0.38, hip: 0.12, vNom: 1.5 };
+export const GAIT_R = {
+  step: 1.1, duty: 0.38, fold: 1.6, hip: 0.62, bob: 0.045, hipDrop: 0.21,
+  flight: 0.08,      // ballistic arc rise (m) at the top of each flight phase
+  lean: 0.055,       // hips ahead of the stride centre (m): the run carries the body into the stride
+  torsoLean: 0.24,   // forward lean of the torso (rad)
+  shoulderYaw: 0.24, // shoulder counter-rotation against the hips (rad)
+  hipYaw: 0.075,     // pelvis counter-rotation (rad)
+  armSwing: 0.66,    // shoulder swing of a free arm (rad)
+  elbowL: 1.0, elbowPumpL: 0.28, // free-arm elbow bend and extra flex as the arm pumps forward (rad)
+  elbowR: 0.92, elbowPumpR: 0.26, // weapon-arm elbow bend and pump (rad)
+  vNom: HERO_RUN_MPS
+};
 // Weapon-arm key tables over clip progress 0..1, stored as offsets from the rest pose so every clip starts and ends on
 // the idle pose. Module-level: update() never allocates.
 const ATK_T = [0, 0.26, 0.46, 0.66, 0.8, 1];
@@ -1634,6 +1649,7 @@ export class HeroRig {
   private gWalk = 0; // smoothed walk blend weight
   private gRun = 0; // smoothed run blend weight
   private ikA = 0; private ikB = 0; // two-bone leg IK output: hip rotation, knee rotation
+  private cornerY = 0; private cornerZ = 0; // scratch output of soleCorner() (no allocation per frame)
   private capeSX = 0.08; private capeSVX = 0; // cape lag spring
   private tabSX = 0.05; private tabSVX = 0; // tabard lag spring
   private hairSX = 0.03; private hairSVX = 0; // back hair lag spring
@@ -2866,15 +2882,30 @@ export class HeroRig {
   triggerBlink(): void { this.blink = 1; this.blinkT = 2.6 + Math.random() * 2.0; }
 
   // ---------------------------------------------------------------- animation helpers
-  /** Lowest sole corner height (body-local) for one leg posed with hip rotation legX and knee rotation shinX. */
-  private soleMinY(legX: number, shinX: number): number {
-    const cs = Math.cos(shinX), ss = Math.sin(shinX), cl = Math.cos(legX), sl = Math.sin(legX);
+  /** Lowest sole corner height (body-local) for one leg posed with hip rotation (legX, legY, legZ) and knee shinX. */
+  private soleMinY(legX: number, shinX: number, legY = 0, legZ = 0): number {
+    const cs = Math.cos(shinX), ss = Math.sin(shinX);
+    // Exact body-local height of a leg point (y1, z1) after the leg's Euler XYZ rotation (hip pitch x, yaw y, roll z),
+    // so the ground clamp matches the rendered boot corner to the millimetre even while the hips twist and roll.
+    const cx = Math.cos(legX), sx = Math.sin(legX), cy = Math.cos(legY), sy = Math.sin(legY);
+    const cz = Math.cos(legZ), sz = Math.sin(legZ);
+    const k1 = cx * cz - sx * sz * sy, k2 = -sx * cy;
     // Heel corner (z = -0.125) and toe corner (z = +0.272), unrolled so no array or iterator is created.
-    let y1 = SOLE_Y * cs + HEEL_OFF * ss - 0.5, z1 = SOLE_Y * ss - HEEL_OFF * cs;
-    const heel = HIP_Y + y1 * cl - z1 * sl;
-    y1 = SOLE_Y * cs - TOE_OFF * ss - 0.5; z1 = SOLE_Y * ss + TOE_OFF * cs;
-    const toe = HIP_Y + y1 * cl - z1 * sl;
+    const yh = SOLE_Y * cs + HEEL_OFF * ss - 0.5, zh = SOLE_Y * ss - HEEL_OFF * cs;
+    const heel = HIP_Y + k1 * yh + k2 * zh;
+    const yt = SOLE_Y * cs - TOE_OFF * ss - 0.5, zt = SOLE_Y * ss + TOE_OFF * cs;
+    const toe = HIP_Y + k1 * yt + k2 * zt;
     return heel < toe ? heel : toe;
+  }
+
+  /** Body-space (z, y) of a sole corner for hip angle a and knee angle b; result is left in cornerZ / cornerY. */
+  private soleCorner(a: number, b: number, corner: number): void {
+    const cs = Math.cos(b), sn = Math.sin(b);
+    const y2 = SOLE_Y * cs - corner * sn - 0.5;
+    const z2 = SOLE_Y * sn + corner * cs;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    this.cornerY = HIP_Y + y2 * ca - z2 * sa;
+    this.cornerZ = y2 * sa + z2 * ca;
   }
 
   /**
@@ -2903,8 +2934,10 @@ export class HeroRig {
 
   /** Gait body-height guess (body-local units, negative = hips lower) at stride phase p for a walk/run blend rk. */
   private gaitBodyY(p: number, rk: number): number {
-    const sp = Math.sin(p);
-    return rk * (-GAIT_R.hipDrop + GAIT_R.bob * sp * sp) + (1 - rk) * (-0.07 - 0.022 * Math.cos(2 * p));
+    // Walk dips at double support and rises at the passing pose. The run compresses the stance leg around mid-stance
+    // (lowest point) and is highest between stances; the flight arc itself is added as body lift in update().
+    const runDip = Math.cos(2 * p - 2 * Math.PI * GAIT_R.duty);
+    return rk * (-GAIT_R.hipDrop - GAIT_R.bob * runDip) + (1 - rk) * (-0.07 - 0.022 * Math.cos(2 * p));
   }
 
   update(dt: number, time: number, anim: RigAnim): void {
@@ -2943,35 +2976,72 @@ export class HeroRig {
     }
 
     // ---- gait legs: IK targets on the foot path (stance foot slides back under the body at exactly ground speed)
-    let glLX = 0, glRX = 0, gsLX = 0, gsRX = 0, gaitLeanZ = 0;
+    let glLX = 0, glRX = 0, gsLX = 0, gsRX = 0, gaitLeanZ = 0, gaitHipYaw = 0;
+    let gaitFlight = 0, gaitFlightY = 0, gaitLift = 0;
     if (wSum > 0.001) {
       const rk = wR / wSum;
       const step = GAIT_W.step + (GAIT_R.step - GAIT_W.step) * rk;
       const duty = GAIT_W.duty + (GAIT_R.duty - GAIT_W.duty) * rk;
-      const lift = GAIT_W.lift + (GAIT_R.lift - GAIT_W.lift) * rk;
+      const fold = GAIT_W.fold + (GAIT_R.fold - GAIT_W.fold) * rk;
+      const hipLift = GAIT_W.hip + (GAIT_R.hip - GAIT_W.hip) * rk;
       const phi = this.gPhase;
-      // Body height under the gait: walk dips at the double support and rises at the passing pose; run is lower with a
-      // stronger springy bounce at every passing pose (one boot stays planted, so the feet never hover).
       const bodyYGuess = this.gaitBodyY(phi, rk);
       const cyc = Math.PI * 2;
       const fEnd = cyc * duty;
-      // The run leans the hips slightly ahead of the stride centre; the leg targets shift back by the same amount so
-      // the world foot path stays centred and planted while the thighs swing further behind the body.
-      gaitLeanZ = rk * 0.05;
+      // The run carries the hips slightly ahead of the stride centre; the leg targets shift back by the same amount
+      // so the world foot path stays centred and planted while the thighs swing further behind the body.
+      gaitLeanZ = rk * GAIT_R.lean;
+      // Pelvis counter-rotation: the hips turn opposite to the shoulders (torso twist is applied in the torso block).
+      gaitHipYaw = -rk * GAIT_R.hipYaw * Math.sin(phi);
       const hs0 = step * 0.5 / ROOT_SZ - gaitLeanZ;
       const hs1 = -step * 0.5 / ROOT_SZ - gaitLeanZ;
       const fullStep = step / ROOT_SZ;
       const midC = -gaitLeanZ;
+      // Stance boundary poses (landing at u = 0, toe-off at u = fEnd): the swing starts and ends on these exact
+      // poses, and the flight arc starts and lands at the body heights they stand on, so there is no pop at toe-off
+      // or landing. Body heights on the floor: yHeel = -lowest sole corner y, yToe = -lowest sole corner y.
+      this.solveLeg(0, hs0, -this.gaitBodyY(0, rk));
+      const heelA = this.ikA, heelB = this.ikB;
+      this.solveLeg(0, hs1, -this.gaitBodyY(fEnd, rk));
+      const toeA = this.ikA, toeB = this.ikB;
+      // Landing / toe-off body heights on the floor: the lowest sole corner of each boundary pose.
+      this.soleCorner(heelA, heelB, -HEEL_OFF);
+      const hY = this.cornerY;
+      this.soleCorner(heelA, heelB, TOE_OFF);
+      const heelY = hY < this.cornerY ? hY : this.cornerY;
+      this.soleCorner(toeA, toeB, -HEEL_OFF);
+      const tY = this.cornerY;
+      this.soleCorner(toeA, toeB, TOE_OFF);
+      const toeY = tY < this.cornerY ? tY : this.cornerY;
+      // Run flight phase: duty is below 0.5, so between one toe-off (u = fEnd) and the other heel strike (pi) both
+      // boots are in swing. The body flies from the toe-off height to the landing height on a smooth ballistic arc,
+      // so both soles leave the floor and the next foot lands softly; the ground clamp in update() blends to it.
+      // (Only while the run is actually selected: leaving the run for idle/attack/cast/jump blends the legs back
+      // to the floor clamp, so those clips never inherit a flight lift.)
+      if (rk > 0.001 && duty < 0.5 && runT > 0.5) {
+        const fl = Math.PI - fEnd;
+        let q = -1;
+        if (phi >= fEnd && phi < Math.PI) q = (phi - fEnd) / fl;
+        else if (phi >= Math.PI + fEnd) q = (phi - Math.PI - fEnd) / fl;
+        if (q > 0 && q < 1) {
+          const sq = Math.sin(Math.PI * q);
+          const y0 = -toeY, y1h = -heelY;
+          gaitFlightY = y0 + (y1h - y0) * q + GAIT_R.flight * rk * sq;
+          gaitLift = GAIT_R.flight * rk * sq;
+          gaitFlight = rk * sq;
+        }
+      }
       for (let li = 0; li < 2; li++) {
         let u = phi + (li === 0 ? 0 : Math.PI);
         if (u >= cyc) u -= cyc;
         if (u < fEnd) {
-          // Stance: the planted foot (under-ankle reference) travels from in front of the hip to behind it at the
-          // exact ground speed; the ground clamp below sets the lowest sole corner on the floor.
+          // Stance: the planted foot travels from in front of the hip to behind it at exactly the ground speed;
+          // the ground clamp below sets the lowest sole corner on the floor.
           this.solveLeg(0, hs0 - (u / fEnd) * fullStep, -bodyYGuess);
         } else {
-          // Swing: target the lowest sole corner directly so the boot clears the floor by clearance and joins the
-          // next stance pose exactly at heel strike. Heel/toe corner positions come from the boundary stance poses.
+          const w = (u - fEnd) / (cyc - fEnd);
+          const sw0 = w > 0 && w < 1 ? Math.sin(Math.PI * w) : 0;
+          // Walk swing: the original IK path with a soft clearance lift, so the town walk is unchanged.
           const pStart = li === 0 ? 0 : Math.PI;
           this.solveLeg(0, hs0, -this.gaitBodyY(pStart, rk));
           const cStart = this.ikA + this.ikB;
@@ -2979,19 +3049,38 @@ export class HeroRig {
           this.solveLeg(0, hs1, -this.gaitBodyY(pStart + fEnd, rk));
           const cEnd = this.ikA + this.ikB;
           const zToe0 = hs1 + (cEnd > 0 ? TOE_OFF : -HEEL_OFF) * Math.cos(cEnd);
-          const w = (u - fEnd) / (cyc - fEnd);
-          const sw = Math.sin(Math.PI * w);
-          // Small constant clearance keeps the swing boot just off the floor at toe-off and heel strike (no ground
-          // scrape at the stance boundary, where the foot rolls from flat stance onto the toe).
-          const clearance = lift * Math.pow(sw > 0 ? sw : 0, 0.7) + 0.0015;
+          const clearance = GAIT_W.lift * Math.pow(sw0, 0.7) + 0.0015;
           const cy = -bodyYGuess + clearance;
+          const ew = w < 0.5 ? w * 2 : (w - 0.5) * 2;
+          const esw = ew * ew * (3 - 2 * ew);
           if (w < 0.5) {
-            const e = w * 2, es = e * e * (3 - 2 * e);
-            this.solveLeg(TOE_OFF, zToe0 + (midC + TOE_OFF - zToe0) * es, cy);
+            this.solveLeg(TOE_OFF, zToe0 + (midC + TOE_OFF - zToe0) * esw, cy);
           } else {
-            const e = (w - 0.5) * 2, es = e * e * (3 - 2 * e);
-            this.solveLeg(-HEEL_OFF, midC - HEEL_OFF + (zHeel1 - midC + HEEL_OFF) * es, cy);
+            this.solveLeg(-HEEL_OFF, midC - HEEL_OFF + (zHeel1 - midC + HEEL_OFF) * esw, cy);
           }
+          const wA = this.ikA, wB = this.ikB;
+          // Run swing in joint space: start on the exact toe-off stance pose and finish on the exact heel-strike
+          // pose, so the leg never jumps at a stance boundary. A sine bump (raised early with an exponent below 1 so
+          // the trailing toe clears the floor at once) adds knee fold (heel tucks up behind) and hip lift (knee
+          // drives forward) at mid-swing, and is zero at both ends. No IK branch switch, no pop.
+          // The lift fades out over the last 14% of swing so the leg reaches the exact landing pose early and holds
+          // it: at any frame rate the boot is on the stance path before it touches, so it never pops on contact.
+          const sw = w > 0 && w < 1 ? Math.pow(sw0, 0.25) * (1 - Math.pow(w, 8)) : 0;
+          const e = w * w * (3 - 2 * w);
+          let rA = toeA + (heelA - toeA) * e - hipLift * sw;
+          let rB = toeB + (heelB - toeB) * e + fold * sw;
+          if (w > 0.85) {
+            // Landing tail: blend into the stance solver's own path just ahead of the landing point (negative stance
+            // phase). The foot then arrives on the exact stance trajectory with the stance velocity, so it touches
+            // without a forward nudge at any frame rate.
+            const c = smooth01((w - 0.85) / 0.15), cc = c * c * (3 - 2 * c);
+            const uExt = (w - 1) * (cyc - fEnd);
+            this.solveLeg(0, hs0 - (uExt / fEnd) * fullStep, -this.gaitBodyY(0, rk));
+            rA += (this.ikA - rA) * cc;
+            rB += (this.ikB - rB) * cc;
+          }
+          this.ikA = wA + (rA - wA) * rk;
+          this.ikB = wB + (rB - wB) * rk;
         }
         if (li === 0) { glLX = this.ikA; gsLX = this.ikB; } else { glRX = this.ikA; gsRX = this.ikB; }
       }
@@ -3026,15 +3115,21 @@ export class HeroRig {
     let rx = rest.ax, rz = rest.az, fx = rest.fx;
     let lax = 0.02, laz = -0.1, lfx = -0.16;
 
-    // Arms swing free opposite the legs (left arm back when the left leg is forward); the weapon arm is damped when
-    // the blade is carried upright so the blade stays clear of the hip and floor.
+    // Arms swing free opposite the legs (left arm back when the left leg is forward). The run pumps both arms with
+    // bent elbows: the free arm swings the full arc; the weapon arm swings a little less while a melee blade is
+    // carried upright (runBlade) and its elbow stays bent, so the blade stays clear of the hip and floor.
     const swingPhase = Math.cos(this.gPhase);
-    const armSwing = swingPhase * (wW * 0.24 + wR * 0.46);
-    rx += -armSwing * swordGait - wR * 0.15 * swordGait;
-    fx += -wR * 0.35 - wW * 0.08 + Math.min(0, -armSwing * swordGait) * 0.9;
-    lax += armSwing + wR * 0.06 + Math.sin(time * 0.65 + 0.4) * 0.03 * idleW;
+    const runBlade = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.34 : 0.40) : 1;
+    const runElbowR = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.55 : 0.62) : 1;
+    const armSwingL = swingPhase * (wW * 0.24 + wR * GAIT_R.armSwing);
+    const armSwingR = swingPhase * wW * 0.24 * swordGait + swingPhase * wR * GAIT_R.armSwing * runBlade;
+    const fwdL = swingPhase < 0 ? -swingPhase : 0; // left arm is forward
+    const fwdR = swingPhase > 0 ? swingPhase : 0;  // right arm is forward
+    rx += -armSwingR - wR * 0.1 * runBlade;
+    fx += -wR * (GAIT_R.elbowR + GAIT_R.elbowPumpR * fwdR) * runElbowR - wW * 0.08 - fwdR * wW * 0.24 * swordGait * 0.9;
+    lax += armSwingL + wR * 0.05 + Math.sin(time * 0.65 + 0.4) * 0.03 * idleW;
     laz += -wR * 0.1;
-    lfx += -(wW * 0.2 + wR * 0.62) * Math.max(0, -swingPhase) + Math.sin(time * 1.5 + 0.5) * 0.02 * idleW;
+    lfx += -wW * 0.2 * fwdL - wR * (GAIT_R.elbowL + GAIT_R.elbowPumpL * fwdL) + Math.sin(time * 1.5 + 0.5) * 0.02 * idleW;
     rx += Math.sin(time * 0.65 + 1.1) * 0.02 * idleW;
 
     // ---- active clip (attack or cast): raw offsets from the base pose, blended by the pose blender below.
@@ -3258,26 +3353,51 @@ export class HeroRig {
       const zk = 1 - stance;
       legLZ *= zk; legRZ *= zk; shinLZ *= zk; shinRZ *= zk;
     }
-    this.legL.rotation.y = this.apYaw * 0.5; this.legR.rotation.y = this.apYaw * 0.3;
+    // Hips counter-rotate against the shoulders in the run: each thigh turns about the hip with the pelvis, and a
+    // small opposing roll cancels the sideways swing of the boot (x = -y*roll + z*yaw), so the planted foot stays on
+    // its line with no slide while the hips and shoulders wind opposite ways.
+    let gaitYawL = 0, gaitYawR = 0, gaitRollL = 0, gaitRollR = 0;
+    if (Math.abs(gaitHipYaw) > 1e-6 && !dodgeRoll && !jumping) {
+      const yaw = gaitHipYaw * gait;
+      gaitYawL = gaitHipYaw; gaitYawR = gaitHipYaw;
+      // Ankle offset from the hip in the leg's own frame (before hip pitch/yaw/roll): thigh straight down, shin
+      // rotated by its knee angle. The roll that cancels the yaw shift is roll = z * yaw / y in that frame.
+      const yl = -(THIGH_L + SHIN_L * Math.cos(shinLX));
+      const zl = -(SHIN_L * Math.sin(shinLX));
+      const yr = -(THIGH_L + SHIN_L * Math.cos(shinRX));
+      const zr = -(SHIN_L * Math.sin(shinRX));
+      gaitRollL = yl < -0.1 ? (zl * yaw) / yl : 0;
+      gaitRollR = yr < -0.1 ? (zr * yaw) / yr : 0;
+    }
+    this.legL.rotation.y = this.apYaw * 0.5 + gaitYawL; this.legR.rotation.y = this.apYaw * 0.3 + gaitYawR;
     this.legL.rotation.x = legLX; this.legR.rotation.x = legRX;
     this.shinL.rotation.x = shinLX; this.shinR.rotation.x = shinRX;
-    this.legL.rotation.z = legLZ; this.legR.rotation.z = legRZ;
+    this.legL.rotation.z = legLZ + gaitRollL; this.legR.rotation.z = legRZ + gaitRollR;
     this.shinL.rotation.z = shinLZ; this.shinR.rotation.z = shinRZ;
 
-    // Ground contact: set the body height so the lowest sole corner rests exactly on the ground line. While the
-    // dodge roll is in the air the body rides its pivot instead; while jumping the air lift is added on top.
+    // Ground contact: set the body height so the lowest sole corner rests exactly on the ground line. In the run
+    // flight phase the body blends to its arc height instead (both boots leave the floor). While the dodge roll is in
+    // the air the body rides its pivot instead; while jumping the air lift is added on top.
     if (!dodgeRoll) {
-      const yL = this.soleMinY(legLX, shinLX), yR = this.soleMinY(legRX, shinRX);
-      this.body.position.y = -(yL < yR ? yL : yR);
+      // The twist terms are the gait hip yaw / counter-roll only (idle ankle sway and attack pivots keep the
+      // original clamp, so attack steps, casts and the town walk stay exactly as before).
+      const yL = this.soleMinY(legLX, shinLX, gaitYawL, gaitRollL);
+      const yR = this.soleMinY(legRX, shinRX, gaitYawR, gaitRollR);
+      const groundY = -(yL < yR ? yL : yR);
+      // Flight: blend from the clamped height to the ballistic arc, but never let a sole sink below the floor.
+      let bodyY = groundY + (gaitFlightY - groundY) * gaitFlight;
+      if (bodyY < groundY) bodyY = groundY;
+      this.body.position.y = bodyY;
       if (jumping) this.body.position.y += jumpAir;
     } else {
       this.body.position.y = 0.72 * (1 - Math.cos(dodgeTheta));
     }
 
     // ---- torso, shoulders and head
+    // The run leans the torso into the stride and the shoulders wind against the hips (torso yaw +, pelvis yaw -).
     this.torso.position.y = this.torsoBaseY + breath * 0.005 - 0.01 * wR;
-    this.torso.rotation.x = wR * 0.14 + wW * 0.045 + clipPitch;
-    this.torso.rotation.y = (wW * 0.1 + wR * 0.17) * Math.sin(this.gPhase) * (1 - stance) + clipYaw;
+    this.torso.rotation.x = wR * GAIT_R.torsoLean + wW * 0.045 + clipPitch;
+    this.torso.rotation.y = (wW * 0.1 + wR * GAIT_R.shoulderYaw) * Math.sin(this.gPhase) * (1 - stance) + clipYaw;
     this.torso.rotation.z = Math.sin(time * 0.65 + 0.6) * 0.014 * idleW + Math.sin(this.gPhase) * (0.025 * wW + 0.045 * wR) + clipRoll;
 
     // ---- arms
@@ -3288,11 +3408,11 @@ export class HeroRig {
 
     // ---- secondary motion: cape, tabard and hair trail the body through critically damped springs (cheap scalars)
     const airK = jumpAir / 0.95;
-    const capeTX = 0.08 + wW * 0.1 + wR * 0.3 + 0.22 * airK - bodyZ * 0.6 - this.apYaw * 0.16 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
+    const capeTX = 0.08 + wW * 0.1 + wR * 0.34 + gaitLift * 1.9 + 0.22 * airK - bodyZ * 0.6 - this.apYaw * 0.16 + (dodgeRoll ? 0.3 * Math.sin(Math.PI * Math.min(1, dodgeTheta / (Math.PI * 2))) : 0);
     this.capeSVX += ((capeTX - this.capeSX) * 70 - this.capeSVX * 11) * sdt;
     this.capeSX += this.capeSVX * sdt;
     this.cape.rotation.x = this.capeSX;
-    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wW * Math.sin(this.gPhase - 0.8) * 0.03 + this.apYaw * 0.14;
+    this.cape.rotation.z = Math.sin(time * 2.4) * 0.03 + wR * Math.sin(this.gPhase - 0.9) * 0.08 + wR * Math.sin(this.gPhase * 2 - 0.5) * 0.03 + gaitLift * 0.8 + wW * Math.sin(this.gPhase - 0.8) * 0.03 + this.apYaw * 0.14;
     // Cape cloth wave over the baked folds. Normals are rebuilt in place with finite differences on the grid so
     // nothing is allocated and only the cape vertex count is touched (no computeVertexNormals temporaries).
     if (this.capeMesh && this.capeBase) {
@@ -3329,13 +3449,13 @@ export class HeroRig {
       pos.needsUpdate = true;
       nrm.needsUpdate = true;
     }
-    const tabTX = 0.05 + wW * 0.08 + wR * 0.22 - bodyZ * 0.5 - this.apYaw * 0.1;
+    const tabTX = 0.05 + wW * 0.08 + wR * 0.26 + gaitLift * 1.3 - bodyZ * 0.5 - this.apYaw * 0.1;
     this.tabSVX += ((tabTX - this.tabSX) * 85 - this.tabSVX * 12) * sdt;
     this.tabSX += this.tabSVX * sdt;
     this.tabard.rotation.x = this.tabSX;
     this.tabard.rotation.z = Math.sin(time * 1.8) * 0.025 + wR * Math.sin(this.gPhase - 1.0) * 0.05 + this.apYaw * 0.09;
     const wind = Math.sin(time * 1.3) * 0.03 + Math.sin(time * 2.7 + 0.6) * 0.012;
-    const hairTX = wind + wW * 0.03 + wR * 0.09 + 0.15 * airK - bodyZ * 0.4 - this.apYaw * 0.1;
+    const hairTX = wind + wW * 0.03 + wR * 0.15 + gaitLift * 1.5 + 0.15 * airK - bodyZ * 0.4 - this.apYaw * 0.1;
     this.hairSVX += ((hairTX - this.hairSX) * 110 - this.hairSVX * 13) * sdt;
     this.hairSX += this.hairSVX * sdt;
     this.hairBack.rotation.x = this.hairSX;
@@ -3375,8 +3495,9 @@ export class HeroRig {
     this.lidMesh.position.z = LID_PIVOT_Z * (1 - bcs) - LID_PIVOT_Y * bsn;
     iu.uLid.value = amt * 0.75;
     // Head: slow idle turn and nod, plus small clip offsets (chin tuck in the roll, flinch on a hit, look into a swing).
-    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014 + headTurn + clipYaw * 0.25;
-    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016 + hitHeadX - clipPitch * 0.25;
+    this.head.rotation.y = Math.sin(time * 0.31) * 0.032 + Math.sin(time * 0.17 + 1.3) * 0.014 + headTurn + clipYaw * 0.25
+      - wR * GAIT_R.shoulderYaw * 0.35 * Math.sin(this.gPhase) * (1 - stance);
+    this.head.rotation.x = Math.sin(time * 0.27 + 0.4) * 0.016 + hitHeadX - clipPitch * 0.25 - wR * GAIT_R.torsoLean * 0.5;
     this.head.rotation.z = Math.sin(time * 0.23 + 0.9) * 0.009 - clipRoll * 0.5;
     // Brow micro-motion: a faint rest lift and settle, in step with the slow sway.
     if (this.browMesh) {

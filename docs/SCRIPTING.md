@@ -115,9 +115,15 @@ names are given for each item. Paths are relative to the repository root.
   from the four sole corners of both boots (`SOLE_Y = -0.621`, `SOLE_Z = [-0.108, 0.238]`) through the leg,
   shin and body-roll transforms so the lowest sole corner rests exactly on the ground line (`y = 0` in root
   space) in idle, walk, run and attack. `game.ts` places `rig.root` at `groundHeight(x, z)`.
-- **Gait**: `walkK`/`runK` blend from `anim.state`, stride phase `walkPh = time * 6.4`, `runPh = time * 10.4`;
-  `swordGait` damps the weapon arm swing; `anim.attack` (0..1) drives the blade melee swing or cast branch in
-  `update`; `anim.cast` the cast pose. `triggerBlink()` and the idle head/eye saccades run in `update`.
+- **Gait**: `walkK`/`runK` blend from `anim.state`; the stride phase advances with the real ground speed
+  (`anim.speed`, about 0.66 s per cycle at the 10 mph default) so the planted boot moves at ground speed. `GAIT_W`
+  is the town walk (duty 0.62, always one boot down). `GAIT_R` is the run: duty 0.38 leaves a short flight phase
+  where both boots leave the floor and the body rides a small ballistic arc; the swing leg runs in joint space
+  from the exact toe-off pose to the exact heel-strike pose with knee fold (`fold`) and hip lift (`hip`); the torso
+  leans forward, the shoulders and hips counter-rotate (the hip yaw is cancelled at the boot by an opposing roll so
+  the planted foot does not slide), and the bent arms pump in opposition to the legs. `swordGait` and `runBlade`
+  damp the weapon arm swing. `anim.attack` (0..1) drives the blade melee swing or cast branch in `update`;
+  `anim.cast` the cast pose. `triggerBlink()` and the idle head/eye saccades run in `update`.
 - **Combat clip phases and blending** (`shared/anim.ts`, `HeroRig.update`): a one-shot clip is split into windup,
   active, contact, recovery and chain timestamps (`ATTACK_PHASES`, `RANGED_PHASES`, `CAST_PHASES`; durations
   `ATTACK_DUR`, `CAST_DUR`, `MOB_ATTACK_DUR`). The rig computes raw clip offsets (with hip / chest / arm overlap,
