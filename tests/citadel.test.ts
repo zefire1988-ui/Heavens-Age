@@ -71,7 +71,7 @@ test('every citadel is merged to a few dozen draw buckets and a cheap sprite cou
     assert.ok(meshes <= meshCap, `continent ${id}: ${meshes} meshes after merge (expected <= ${meshCap})`);
     assert.ok(sprites <= 34, `continent ${id}: ${sprites} glow sprites (expected <= 34)`);
     // Vardfjell (id 0) carries the manors and the blue magnolia tree; the other eight citadels keep the 95k cap.
-    const triCap = id === 0 ? 180000 : 95000;
+    const triCap = id === 0 ? 215000 : 95000;
     assert.ok(visibleTris < triCap, `continent ${id}: ${Math.round(visibleTris)} triangles in the citadel (expected < ${triCap})`);
     assert.ok(info.drawBuckets <= 80, `continent ${id}: ${info.drawBuckets} draw buckets`);
     let lamps = 0;

@@ -358,37 +358,39 @@ export function buildMagnoliaTree(): THREE.Group {
   }
 
   // ---------------- Trunk and spreading branches ----------------
+  // Taller, fuller landmark: the trunk is ~1.4x the first build, with 7 spreading limbs, 3 twigs per secondary
+  // branch and a much denser blossom canopy. The planter ring itself stays the same 6.2 m radius.
   const trunkPts = [
-    new THREE.Vector3(0, 0.24, 0), new THREE.Vector3(0.05, 0.72, 0.02), new THREE.Vector3(-0.04, 1.25, 0.04),
-    new THREE.Vector3(0.04, 1.78, -0.03), new THREE.Vector3(0.0, 2.28, 0.0), new THREE.Vector3(0.02, 2.72, 0.01)
+    new THREE.Vector3(0, 0.24, 0), new THREE.Vector3(0.07, 0.95, 0.03), new THREE.Vector3(-0.05, 1.7, 0.05),
+    new THREE.Vector3(0.05, 2.45, -0.04), new THREE.Vector3(0.0, 3.15, 0.0), new THREE.Vector3(0.03, 3.82, 0.02)
   ];
-  const trunkRad = [0.92, 0.7, 0.62, 0.56, 0.5, 0.46];
+  const trunkRad = [1.12, 0.88, 0.78, 0.7, 0.63, 0.58];
   addTube(bark, trunkPts, trunkRad, 10, TOWN_TEX_METRES.wood);
 
   interface Anchor { pos: THREE.Vector3; dir: THREE.Vector3; }
   const anchors: Anchor[] = [];
   const tips: Anchor[] = [];
 
-  const limbAz = [0.18, 1.46, 2.72, 3.96, 5.24];
-  const limbEl = [0.7, 0.84, 0.62, 0.78, 0.66];
-  const limbLen = [7.2, 6.8, 7.5, 7.0, 7.1];
-  const limbR0 = [0.34, 0.31, 0.35, 0.32, 0.33];
-  for (let li = 0; li < 5; li++) {
-    const az = limbAz[li] + (rand() - 0.5) * 0.24;
-    const el = limbEl[li] + (rand() - 0.5) * 0.1;
+  const limbAz = [0.12, 1.02, 1.94, 2.84, 3.74, 4.64, 5.56];
+  const limbEl = [0.68, 0.86, 0.58, 0.8, 0.64, 1.06, 0.74];
+  const limbLen = [10.8, 10.2, 11.0, 10.4, 11.2, 9.8, 10.6];
+  const limbR0 = [0.46, 0.42, 0.47, 0.43, 0.45, 0.44, 0.43];
+  for (let li = 0; li < limbAz.length; li++) {
+    const az = limbAz[li] + (rand() - 0.5) * 0.22;
+    const el = limbEl[li] + (rand() - 0.5) * 0.08;
     const dir = new THREE.Vector3(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el));
-    const start = new THREE.Vector3(Math.cos(az) * 0.28, 2.32 + li * 0.06, Math.sin(az) * 0.28);
+    const start = new THREE.Vector3(Math.cos(az) * 0.42, 3.25 + li * 0.07, Math.sin(az) * 0.42);
     const segs = 10;
-    const limb = growPath(start, dir, limbLen[li], segs, rand, 0.12, 0.012);
+    const limb = growPath(start, dir, limbLen[li], segs, rand, 0.1, 0.01);
     const radii: number[] = [];
-    for (let i = 0; i <= segs; i++) { const t = i / segs; radii.push(lerp(limbR0[li], 0.1, Math.pow(t, 0.85)) * (1 + 0.12 * Math.sin(t * 13 + li))); }
+    for (let i = 0; i <= segs; i++) { const t = i / segs; radii.push(lerp(limbR0[li], 0.14, Math.pow(t, 0.85)) * (1 + 0.12 * Math.sin(t * 13 + li))); }
     addTube(bark, limb.pts, radii, 7, TOWN_TEX_METRES.wood);
     for (let i = 5; i <= segs; i++) {
       const tg = new THREE.Vector3().subVectors(limb.pts[Math.min(segs, i + 1)], limb.pts[Math.max(0, i - 1)]).normalize();
       anchors.push({ pos: limb.pts[i], dir: tg });
     }
     // Secondary branches fork off each limb, alternating sides.
-    const secT = [0.3, 0.46, 0.62, 0.78, 0.94];
+    const secT = [0.28, 0.44, 0.6, 0.76, 0.92];
     for (let si = 0; si < secT.length; si++) {
       const t = secT[si];
       const idx = Math.min(segs, Math.max(1, Math.round(t * segs)));
@@ -397,36 +399,36 @@ export function buildMagnoliaTree(): THREE.Group {
       const side = new THREE.Vector3().crossVectors(ld, UP).normalize().multiplyScalar(si % 2 === 0 ? 1 : -1);
       const sdir = new THREE.Vector3()
         .addScaledVector(ld, 0.5 + rand() * 0.25)
-        .addScaledVector(side, 0.65 + rand() * 0.35)
-        .addScaledVector(UP, 0.22 + rand() * 0.22)
-        .add(new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.25))
+        .addScaledVector(side, 0.68 + rand() * 0.35)
+        .addScaledVector(UP, 0.24 + rand() * 0.22)
+        .add(new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.22))
         .normalize();
-      const slen = (3.9 - si * 0.42) * (0.86 + rand() * 0.28);
+      const slen = (5.5 - si * 0.48) * (0.86 + rand() * 0.26);
       const ssegs = 7;
-      const sb = growPath(p, sdir, slen, ssegs, rand, 0.17, 0.03);
+      const sb = growPath(p, sdir, slen, ssegs, rand, 0.16, 0.028);
       const sr: number[] = [];
-      const r0 = 0.135 * (1 - t * 0.45);
-      for (let i = 0; i <= ssegs; i++) { const u = i / ssegs; sr.push(lerp(r0, 0.038, Math.pow(u, 0.8))); }
+      const r0 = 0.17 * (1 - t * 0.45);
+      for (let i = 0; i <= ssegs; i++) { const u = i / ssegs; sr.push(lerp(r0, 0.045, Math.pow(u, 0.8))); }
       addTube(bark, sb.pts, sr, 5, TOWN_TEX_METRES.wood);
-      for (let i = 4; i <= ssegs; i++) {
+      for (let i = 3; i <= ssegs; i++) {
         const tg = new THREE.Vector3().subVectors(sb.pts[Math.min(ssegs, i + 1)], sb.pts[Math.max(0, i - 1)]).normalize();
         anchors.push({ pos: sb.pts[i], dir: tg });
       }
       tips.push({ pos: sb.end.clone(), dir: sb.dir.clone() });
       // Tertiary twigs with blossoms clustered near their tips.
-      for (let ti = 0; ti < 2; ti++) {
-        const tt = 0.4 + ti * 0.35;
+      for (let ti = 0; ti < 3; ti++) {
+        const tt = 0.32 + ti * 0.24;
         const widx = Math.min(ssegs, Math.max(1, Math.round(tt * ssegs)));
         const wp = sb.pts[widx].clone();
         const wd = new THREE.Vector3().subVectors(sb.pts[Math.min(ssegs, widx + 1)], sb.pts[widx - 1]).normalize();
         const turn = new THREE.Vector3(rand() - 0.5, 0.25 + rand() * 0.4, rand() - 0.5);
         const tdir = new THREE.Vector3().addScaledVector(wd, 0.72).addScaledVector(turn, 0.6).normalize();
-        const tlen = 1.35 + rand() * 0.85;
+        const tlen = 1.7 + rand() * 1.1;
         const tsegs = 4;
-        const tb = growPath(wp, tdir, tlen, tsegs, rand, 0.24, 0.05);
-        const tr = [0.045, 0.036, 0.028, 0.021, 0.014];
+        const tb = growPath(wp, tdir, tlen, tsegs, rand, 0.22, 0.045);
+        const tr = [0.058, 0.046, 0.036, 0.027, 0.018];
         addTube(bark, tb.pts, tr, 4, TOWN_TEX_METRES.wood);
-        for (let i = 1; i <= tsegs; i++) {
+        for (let i = 2; i <= tsegs; i++) {
           const tg = new THREE.Vector3().subVectors(tb.pts[Math.min(tsegs, i + 1)], tb.pts[Math.max(0, i - 1)]).normalize();
           anchors.push({ pos: tb.pts[i], dir: tg });
         }
@@ -448,18 +450,18 @@ export function buildMagnoliaTree(): THREE.Group {
       .addScaledVector(a.dir, 0.3 + rand() * 0.25)
       .add(new THREE.Vector3(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.45))
       .normalize();
-    const size = 0.44 + rand() * 0.2;
+    const size = 0.54 + rand() * 0.24;
     addBlossom(blossoms, pos, face, size, rand);
     blossomCount++;
   };
   for (const a of anchors) {
-    addOne(a, 0.14);
-    if (rand() < 0.22) addOne(a, 0.26); // clusters, like the photo
+    addOne(a, 0.18);
+    if (rand() < 0.42) addOne(a, 0.32); // clusters, like the photo
   }
   for (const t of tips) {
-    if (rand() < 0.55) {
+    if (rand() < 0.6) {
       const dir = new THREE.Vector3(t.dir.x, t.dir.y + 0.35, t.dir.z).normalize();
-      addBud(blossoms, t.pos, dir, 0.34 + rand() * 0.14, rand);
+      addBud(blossoms, t.pos, dir, 0.42 + rand() * 0.16, rand);
       budCount++;
     }
   }
@@ -467,18 +469,18 @@ export function buildMagnoliaTree(): THREE.Group {
   let petalCount = 0;
   const addFallen = (x: number, y: number, z: number): void => {
     const col = blossomColour(rand).lerp(new THREE.Color(0x9fb8ff), 0.22);
-    const len = 0.26 + rand() * 0.18;
+    const len = 0.3 + rand() * 0.2;
     addFallenPetal(blossoms, x, y, z, rand() * Math.PI * 2, len, col);
     petalCount++;
   };
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 190; i++) {
     const a = rand() * Math.PI * 2, r = 0.9 + Math.sqrt(rand()) * (soilR - 1.05);
     addFallen(Math.cos(a) * r, 0.36, Math.sin(a) * r);
   }
-  for (let i = 0; i < 95; i++) {
+  for (let i = 0; i < 165; i++) {
     const a = rand() * Math.PI * 2;
     // Most petals sit just outside the ring; some drift further onto the yard paving.
-    const r = outerR + 0.12 + Math.pow(rand(), 1.7) * 4.6;
+    const r = outerR + 0.12 + Math.pow(rand(), 1.7) * 6.4;
     addFallen(Math.cos(a) * r, 0.018 + rand() * 0.004, Math.sin(a) * r);
   }
 

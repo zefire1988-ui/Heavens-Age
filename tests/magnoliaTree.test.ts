@@ -109,15 +109,17 @@ test('magnolia tree is phone-friendly: 4 shared materials/meshes, merged blossom
   // Crown reads as a landmark: wider than the yard centre and well above the 0.9 m peg fence.
   bloom.geometry.computeBoundingBox();
   const bb = bloom.geometry.boundingBox!;
-  assert.ok(bb.max.y > 8.5, `crown is well above the fence (top ${bb.max.y.toFixed(1)} m)`);
-  assert.ok(bb.max.x - bb.min.x > 12 && bb.max.z - bb.min.z > 12, 'canopy is wider than the yard centre');
+  // Tall, full landmark: ~16.5 m tall, ~25 m canopy; it still clears the yard edges (24 m from the centre).
+  assert.ok(bb.max.y > 14, `tall crown well above the fence (top ${bb.max.y.toFixed(1)} m)`);
+  assert.ok(bb.max.x - bb.min.x > 20 && bb.max.z - bb.min.z > 20, 'wide canopy, much wider than the yard centre');
+  assert.ok(Math.max(bb.max.x, -bb.min.x, bb.max.z, -bb.min.z) < 14, 'canopy stays inside the 60 x 48 m peg square');
   assert.ok(bb.min.y < 0.5, 'fallen petals lie on the soil and paving');
   const stats = tree!.userData.magnolia;
-  assert.ok(stats.blossoms >= 300, `hundreds of blossoms (${stats.blossoms})`);
-  assert.ok(stats.buds >= 20, `buds present (${stats.buds})`);
-  assert.ok(stats.petals >= 150, `fallen petals present (${stats.petals})`);
+  assert.ok(stats.blossoms >= 650, `dense blossom canopy (${stats.blossoms})`);
+  assert.ok(stats.buds >= 60, `many buds (${stats.buds})`);
+  assert.ok(stats.petals >= 300, `abundant fallen petals (${stats.petals})`);
   assert.equal(stats.drawCalls, 4);
-  assert.ok(stats.triangles < 50000, `triangle budget stays mobile-safe (${stats.triangles})`);
-  assert.ok(stats.triangles > 10000, `tree has real detail (${stats.triangles})`);
+  assert.ok(stats.triangles < 75000, `triangle budget stays mobile-safe (${stats.triangles})`);
+  assert.ok(stats.triangles > 20000, `tree has real detail (${stats.triangles})`);
   console.log(`magnolia tree: ${stats.triangles} tris, ${stats.drawCalls} draw calls, ${stats.blossoms} blossoms, ${stats.buds} buds, ${stats.petals} fallen petals`);
 });
