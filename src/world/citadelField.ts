@@ -8,10 +8,10 @@ import { groundHeight } from '../../shared/world-data';
 import { FloorField, FLOOR_CELL, type FloorSample } from './floorField';
 import {
   CITADEL_SPEC, CITADEL_APRON_END, CITADEL_FIELD_HALF, ROLE_BUILDINGS, TERRACES, COURT_PROPS,
-  ROLE_DOOR, SERVICE_SHEDS, type RoleBuildingSpec, type TerraceSpec
+  ROLE_DOOR, SERVICE_SHEDS, MANORS, manorContains, type RoleBuildingSpec, type TerraceSpec
 } from '../../shared/citadelSpec';
 
-export interface CitadelFloorOrigin { x: number; z: number; y: number; }
+export interface CitadelFloorOrigin { x: number; z: number; y: number; /** True for the first citadel (Vardfjell), which has manors along the avenues. */ manors?: boolean; }
 
 const PASSAGE_HALF = CITADEL_SPEC.gatePassageHalf;
 const HALF = CITADEL_SPEC.half;
@@ -174,10 +174,11 @@ export class CitadelFloorField extends FloorField {
   private readonly tx: number;
   private readonly tz: number;
   private readonly ty: number;
+  private readonly manors: boolean;
 
   constructor(origin: CitadelFloorOrigin) {
     super(origin.x - CITADEL_FIELD_HALF, origin.z - CITADEL_FIELD_HALF, 0, 0, FLOOR_CELL, new Float32Array(0), new Uint8Array(0));
-    this.tx = origin.x; this.tz = origin.z; this.ty = origin.y;
+    this.tx = origin.x; this.tz = origin.z; this.ty = origin.y; this.manors = !!origin.manors;
     this.minX = origin.x - CITADEL_FIELD_HALF; this.maxX = origin.x + CITADEL_FIELD_HALF;
     this.minZ = origin.z - CITADEL_FIELD_HALF; this.maxZ = origin.z + CITADEL_FIELD_HALF;
   }
@@ -232,6 +233,12 @@ export class CitadelFloorField extends FloorField {
       // Corner-tower plinths overlap the inner corners of the interior square: solid stone, not floor.
       if (ax > CORNER_INNER && az > CORNER_INNER) { out.height = floor + 6; out.standable = false; return out; }
       if (interiorSample(dx, dz, floor, this.ty, out)) return out;
+      // First citadel manors (Vardfjell only): solid stone and timber houses, the full footprint blocks walking.
+      if (this.manors) {
+        for (let i = 0; i < MANORS.length; i++) {
+          if (manorContains(MANORS[i], dx, dz)) { out.height = floor + 8; out.standable = false; return out; }
+        }
+      }
       out.height = floor; out.standable = true; return out;
     }
     // Curtain wall and its drawn base course (inside the outer base face, not a gate platform): solid.

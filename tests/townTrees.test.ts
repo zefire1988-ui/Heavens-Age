@@ -103,7 +103,8 @@ test('citadel build is stable and stays inside the phone-friendly mesh, sprite a
       });
       assert.ok(meshes <= 130, `continent ${id}: ${meshes} meshes after merge`);
       assert.ok(sprites <= 34, `continent ${id}: ${sprites} glow sprites`);
-      assert.ok(tris < 95000, `continent ${id}: ${Math.round(tris)} triangles`);
+      // Vardfjell (id 0) also carries the 28 medieval and Gothic manors; the other eight citadels keep the 95k cap.
+      assert.ok(tris < (id === 0 ? 140000 : 95000), `continent ${id}: ${Math.round(tris)} triangles`);
       assert.ok(base.g.userData.citadel.drawBuckets <= 80, `continent ${id}: ${base.g.userData.citadel.drawBuckets} draw buckets`);
       break ints_ok;
     }

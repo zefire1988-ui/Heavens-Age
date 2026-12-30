@@ -11,6 +11,7 @@ import type { ContinentDef } from '../../shared/types-extra';
 import type { NpcInfo } from './world';
 import { addNpcFigure } from '../entities/npcRig';
 import { buildCitadelLayout, buildAvenueStatues } from './citadelLayout';
+import { buildTownManors } from './townManors';
 import { buildMonument, type MonHelpers, type SpinItem } from './citadelStyles';
 import { markPlain, useSurface } from '../core/worldTex';
 import { useTownTex } from '../core/townTex4k';
@@ -527,6 +528,8 @@ export function buildCitadel(g: THREE.Group, t: TownDef, c: ContinentDef, ctx: C
     glow: S.glow, id
   });
   buildAvenueStatues(H, M, g, house.stone, house.stone, trimM);
+  // First citadel (Vardfjell): medieval and Gothic manors line the avenues. Shared 4K materials, merged below.
+  if (id === 0) buildTownManors(H, M, g, S.snow ? snowM : undefined);
 
   // Owned guildhouse door in the citadel.
   if (ctx.ownedTownId === t.id) {

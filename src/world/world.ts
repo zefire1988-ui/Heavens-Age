@@ -1538,7 +1538,7 @@ export class World {
       // Capitals use the analytic 500 m field (one flat plane + closed-form steps/terraces/rooms); small towns
       // keep the sampled field. No 500 x 500 m 0.5 m grid is ever built.
       const field: FloorField = info.capital
-        ? buildCitadelField({ x: info.x, z: info.z, y: info.y })
+        ? buildCitadelField({ x: info.x, z: info.z, y: info.y, manors: c.id === 0 })
         : buildFloorField(root, info.x, info.z, fieldHalfForTown(false), info.y);
       applyGateOpenings(field, info.x, info.z, info.capital);
       this.floorFields.push(field);
