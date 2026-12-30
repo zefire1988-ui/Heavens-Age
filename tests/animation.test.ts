@@ -25,7 +25,7 @@ const ctx2d: any = new Proxy({}, {
 (globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
 
 import * as THREE from 'three';
-import { HeroRig, type RigAnim } from '../src/entities/rig';
+import { HeroRig, GAIT_R, GAIT_W, type RigAnim } from '../src/entities/rig';
 
 const SOLE_Y = -0.621;
 const mk = (detail: 'high' | 'low' = 'high', line: string | null = 'mercenary', tier = 0): HeroRig => new HeroRig(line, tier, null, { detail });
@@ -98,6 +98,7 @@ test('feet stay planted with no sliding in walk and run', () => {
     { state: 'walk' as const, speed: 1.5, seconds: 4.5 },
     { state: 'run' as const, speed: 6.5, seconds: 3.5 },
     { state: 'run' as const, speed: 8.6, seconds: 3.0 },
+    { state: 'run' as const, speed: 4.4704, seconds: 3.5 },
   ]) {
     const rig = mk();
     rig.root.position.set(0, 0, 0);
@@ -224,7 +225,7 @@ test('clips start and end on the idle pose, and walk / run loop without a jump',
     }
   }
   // Walk and run: one full stride later the legs are back in the same pose (seamless loop).
-  for (const c of [{ state: 'walk' as const, speed: 1.5, T: 0.72 / (0.62 * 1.5) }, { state: 'run' as const, speed: 8.6, T: 1.05 / (0.5 * 8.6) }]) {
+  for (const c of [{ state: 'walk' as const, speed: 1.5, T: GAIT_W.step / (GAIT_W.duty * 1.5) }, { state: 'run' as const, speed: 8.6, T: GAIT_R.step / (GAIT_R.duty * 8.6) }]) {
     const rig = mk();
     for (let i = 0; i < 90; i++) rig.update(DT, i * DT, { state: c.state, move: 1, attack: -1, cast: -1, speed: c.speed });
     const before = [rig.legL.rotation.x, rig.legR.rotation.x, rig.shinL.rotation.x, rig.shinR.rotation.x, rig.armL.rotation.x, rig.armR.rotation.x];
