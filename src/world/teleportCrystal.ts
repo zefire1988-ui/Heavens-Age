@@ -300,6 +300,7 @@ export function addTeleportCrystal(): THREE.Group {
   pool.rotation.x = -Math.PI / 2;
   pool.position.y = 0.02;
   pool.renderOrder = 1;
+  pool.userData.noPick = true; // the flat light pool is not a tap target; the crystal body is
   root.add(pool);
 
   // Floating, turning part: outer shell, inner core and halo sprite.
@@ -326,6 +327,7 @@ export function addTeleportCrystal(): THREE.Group {
   halo.position.y = CRYSTAL_SHAPE.height * 0.55;
   halo.scale.set(6.2, 6.2, 1);
   halo.renderOrder = 4;
+  halo.userData.noPick = true; // the halo is not a tap target; the crystal body is
   spinner.add(halo);
 
   const anim: CrystalAnim = { spinner, haloMat: k.haloMat, poolMat: k.poolMat, baseY: CRYSTAL_SHAPE.floatY };
