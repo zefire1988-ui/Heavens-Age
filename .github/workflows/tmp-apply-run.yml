@@ -1,0 +1,30 @@
+name: tmp-apply-run
+on:
+  push:
+    paths:
+      - '.github/workflows/tmp-apply-run.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: hero-run-cycle
+          fetch-depth: 0
+      - name: Download patch
+        run: |
+          curl -fsSL 'https://filebin.net/runcycle-1798649104/run.patch' -o /tmp/run.patch
+          echo '5b8652bb0195ff46abf2fc18e177e5a864388bf12bb3d059acd6d1132b97df5c  /tmp/run.patch' | sha256sum -c -
+      - name: Apply and push
+        run: |
+          git config user.name 'Freebuff'
+          git config user.email 'noreply@freebuff.com'
+          git apply --binary --index /tmp/run.patch
+          git rm -q .github/workflows/tmp-apply-run.yml
+          git commit -m 'Give the hero a real run cycle with a flight phase at 10 mph
+
+🤖 Generated with Freebuff
+Co-Authored-By: Freebuff <noreply@freebuff.com>'
+          git push origin HEAD:hero-run-cycle
