@@ -15,9 +15,11 @@ jobs:
       - name: Apply patch and push
         run: |
           set -e
+          git config user.name "Freebuff"
+          git config user.email "freebuff@users.noreply.github.com"
           curl -fsSL --retry 4 --retry-delay 5 -o /tmp/weapon-fix.patch https://filebin.net/weaponfix-1798596642-25722/weapon-fix.patch
           echo "3cb5a68d2c93c2f8abeb0d280d0350040736d4b21a3c53401453fe8d27fbd23b  /tmp/weapon-fix.patch" | sha256sum -c -
           git am --3way /tmp/weapon-fix.patch
           git rm .github/workflows/weapon-fix-sync.yml
-          git -c user.name=Freebuff -c user.email=freebuff@users.noreply.github.com commit -m "Remove sync workflow"
+          git commit -m "Remove sync workflow"
           git push origin HEAD:refs/heads/weapon-fix
