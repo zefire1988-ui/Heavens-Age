@@ -23,6 +23,7 @@ import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
 import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
 import { COURT_PROPS } from '../../shared/citadelSpec';
+import { pickTapInteract, NPC_TALK_RANGE } from './tapInteract';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
 import { PETS, MOUNTS, findPet, findMount, MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../../shared/pets';
 import { FASHION_SETS, findFashion } from '../../shared/fashion';
@@ -174,6 +175,8 @@ export class Game {
   continentId = -1;
   inCombat = false;
   private trackTimer = 0; private interactTarget: InteractTarget | null = null; private promptShown: string | null = null;
+  // Tap / click pick: one reused raycaster, used only on a short tap or click release (never per frame).
+  private pickRay = new THREE.Raycaster();
   private visitedTimer = 0; private saveDirty = false; private saveTimer = 0; private hostiles: Mob[] = [];
   private worldBossCache: BossSnapshot | null = null;
   private holidayEvent: HolidayLive | null = null;
@@ -2335,9 +2338,19 @@ export class Game {
     this.lockRing.position.set(m.x, m.y + 0.06, m.z);
     this.lockRing.scale.setScalar(Math.max(0.9, m.radius * 1.25 + 0.3));
   }
-  /** Click / tap: lock on the monster under the cursor, or walk to the clicked ground point. */
+  /** Click / tap: interact with a near NPC or crystal, else lock on a monster, else walk to the ground point. */
   private handleClick(sx: number, sy: number): void {
     if (this.duel) { this.basicAttack(); return; }
+    // One pointer ray: NPCs and the teleport crystal first, then monsters, then the ground.
+    if (!this.arena && !this.dungeon) {
+      const pick = pickTapInteract(this.pickRay, this.camera, sx, sy, this.world.npcs, this.world.crystalTargets(), this.pos.x, this.pos.z, window.innerWidth, window.innerHeight);
+      if (pick.hit) {
+        // Same path as the E key and the prompt button: set the target, then call interact().
+        if (pick.npc) { this.interactTarget = this.npcTarget(pick.npc); this.interact(); }
+        else if (pick.crystal) { this.interactTarget = this.crystalTarget(pick.crystal.townId); this.interact(); }
+        return; // out of range: do nothing (no move order, no attack order)
+      }
+    }
     const mob = this.mobAtScreen(sx, sy);
     if (mob) { this.lockOn(mob); return; }
     this.cancelLock();
@@ -3039,6 +3052,14 @@ export class Game {
   }
 
   // ============================================================ INTERACTION / PROMPTS
+  /** Prompt target for one NPC (shared by the prompt and the tap / click pick). */
+  private npcTarget(npc: { name: string; type: string; townId: string }): InteractTarget {
+    return { type: 'npc', label: `Talk to ${npc.name}`, npcType: npc.type, npcName: npc.name, townId: npc.townId };
+  }
+  /** Prompt target for one teleport crystal (shared by the prompt and the tap / click pick). */
+  private crystalTarget(townId: string): InteractTarget {
+    return { type: 'crystal', label: 'Use Teleport Crystal', townId };
+  }
   private updateInteraction(): void {
     let target: InteractTarget | null = null;
     if (!this.paused) {
@@ -3047,10 +3068,10 @@ export class Game {
         if (dx * dx + dz * dz < 5.5 * 5.5) target = { type: 'exit', label: 'Leave Dungeon' };
       } else if (!this.arena) {
         const crystal = this.world.nearestCrystal(this.pos.x, this.pos.z, COURT_PROPS.teleportCrystal.interactRadius);
-        if (crystal) target = { type: 'crystal', label: 'Use Teleport Crystal', townId: crystal.townId };
+        if (crystal) target = this.crystalTarget(crystal.townId);
         if (!target) {
-          const npc = this.world.nearestNpc(this.pos.x, this.pos.z, 4.0);
-          if (npc) target = { type: 'npc', label: `Talk to ${npc.name}`, npcType: npc.type, npcName: npc.name, townId: npc.townId };
+          const npc = this.world.nearestNpc(this.pos.x, this.pos.z, NPC_TALK_RANGE);
+          if (npc) target = this.npcTarget(npc);
           if (!target) {
             const portal = this.world.nearestPortal(this.pos.x, this.pos.z, 5.5);
             if (portal) target = { type: 'portal', label: `Enter ${portal.name}`, portal: portal.def };

@@ -2217,6 +2217,16 @@ export class World {
     }
     return best;
   }
+  /** Crystal groups with their town id and world ground position, for the tap / click pick ray. */
+  crystalTargets(): { group: THREE.Group; townId: string; x: number; z: number }[] {
+    const out: { group: THREE.Group; townId: string; x: number; z: number }[] = [];
+    const n = Math.min(this.crystalGroups.length, this.crystals.length);
+    for (let i = 0; i < n; i++) {
+      const c = this.crystals[i];
+      out.push({ group: this.crystalGroups[i], townId: c.townId, x: c.x, z: c.z });
+    }
+    return out;
+  }
   /**
    * Landing spot beside the citadel crystal of `townId` (world coordinates and facing yaw), or null. Reads the
    * shared town flats, so a crystal on any continent can be the destination before that continent is built.
