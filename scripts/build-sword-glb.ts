@@ -9,7 +9,7 @@ import { deflateSync } from 'node:zlib';
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { swordGeometries, swordTriangleCount, SWORD_MAT_KEYS, type SwordMatKey } from '../src/entities/heroSword';
-import { ALL_COLLECTION_WEAPONS, swordGlbPath, type SwordDef } from '../shared/swordCollection';
+import { ALL_COLLECTION_WEAPONS, swordGlbPath, swordGlowColors, type SwordDef } from '../shared/swordCollection';
 import { COLLECTION_MAT_KEYS, COLLECTION_MAT_NAMES, collectionSwordGeometries, collectionSwordTriangleCount, collectionSwordBounds } from '../src/entities/swordBuilder';
 
 const OUT = resolve(dirname(fileURLToPath(import.meta.url)), '../public/models/sword_hero.glb');
@@ -298,14 +298,17 @@ function buildCollectionGLB(def: SwordDef): { buffer: Buffer; tris: number; size
     primitives.push({ attributes: { POSITION: aPos, NORMAL: aNrm, TEXCOORD_0: aUv, COLOR_0: aCol }, indices: aIdx, material: COLLECTION_MAT_KEYS.indexOf(key), mode: 4 });
     totalTris += idx.length / 3;
   }
-  const edgeGlow = def.glowEdge;
-  const gemGlow = def.glowGem ?? def.gem;
+  const glowCol = swordGlowColors(def);
+  const legendary = def.rarity === 'legendary';
+  const edgeStrength = legendary ? 2.3 : 1.6;
+  const gemStrength = legendary ? 2.5 : 1.9;
   const materials: any[] = [
     { name: COLLECTION_MAT_NAMES.blade, pbrMetallicRoughness: { baseColorFactor: linear(def.blade), metallicFactor: 1.0, roughnessFactor: 0.38 }, doubleSided: false },
     {
       name: COLLECTION_MAT_NAMES.edge,
       pbrMetallicRoughness: { baseColorFactor: linear(def.edge), metallicFactor: 1.0, roughnessFactor: 0.22 },
-      ...(edgeGlow !== undefined ? { emissiveFactor: emissive(edgeGlow, 1.5).slice(0, 3), extensions: { KHR_materials_emissive_strength: { emissiveStrength: 1.5 } } } : {}),
+      emissiveFactor: emissive(glowCol.edge, edgeStrength).slice(0, 3),
+      extensions: { KHR_materials_emissive_strength: { emissiveStrength: edgeStrength } },
       doubleSided: false
     },
     { name: COLLECTION_MAT_NAMES.trim, pbrMetallicRoughness: { baseColorFactor: linear(def.trim), metallicFactor: 0.95, roughnessFactor: 0.32 }, doubleSided: false },
@@ -313,9 +316,17 @@ function buildCollectionGLB(def: SwordDef): { buffer: Buffer; tris: number; size
     {
       name: COLLECTION_MAT_NAMES.gem,
       pbrMetallicRoughness: { baseColorFactor: linear(def.gem), metallicFactor: 0.1, roughnessFactor: 0.08 },
-      emissiveFactor: emissive(gemGlow, 1.8).slice(0, 3),
-      extensions: { KHR_materials_emissive_strength: { emissiveStrength: 1.8 } },
+      emissiveFactor: emissive(glowCol.gem, gemStrength).slice(0, 3),
+      extensions: { KHR_materials_emissive_strength: { emissiveStrength: gemStrength } },
       doubleSided: false
+    },
+    {
+      // Placeholder PBR data; the runtime swaps this primitive to the ONE shared additive glow material per element.
+      name: COLLECTION_MAT_NAMES.glow,
+      pbrMetallicRoughness: { baseColorFactor: linear(glowCol.edge), metallicFactor: 0.0, roughnessFactor: 1.0 },
+      emissiveFactor: emissive(glowCol.edge, 1.2).slice(0, 3),
+      alphaMode: 'BLEND',
+      doubleSided: true
     }
   ];
   const gltf: any = {

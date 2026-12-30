@@ -17,8 +17,9 @@ import { classLookFor, type ClassLook, type WeaponKind } from './classLook';
 import {
   HERO_SWORD, buildFallbackSwordMeshes, getSwordFallbackMats, loadHeroSwordGLB, makeSwordMesh, type SwordMaterialSet
 } from './heroSword';
-import { SWORD_BY_ID } from '../../shared/swordCollection';
+import { SWORD_BY_ID, swordElement } from '../../shared/swordCollection';
 import { SWORD_GRIP_Y, collectionSwordFallbackMats, type CollectionSwordMaterialSet } from './swordBuilder';
+import { swordGlowFreq, updateSwordGlowTime } from './swordGlow';
 import {
   collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
 } from './swordCollection';
@@ -1584,6 +1585,8 @@ export class HeroRig {
   /** Equipped collection sword id (sw_...), or null for the class / default hero greatsword. */
   equippedSwordId: string | null = null;
   collectionSwordMats: CollectionSwordMaterialSet | null = null;
+  /** Pulse values for the equipped collection weapon glow (edge/gem emissive breathing). */
+  private collectionGlow: { edge: number; gem: number; freq: number } | null = null;
   private collectionSwordGroup: THREE.Group | null = null;
   /** Equipped armor batch 1 set id (arm_...), or null when the hero wears the class outfit. */
   equippedArmorId: string | null = null;
@@ -2758,6 +2761,7 @@ export class HeroRig {
     if (this.collectionSwordGroup) { this.collectionSwordGroup.removeFromParent(); this.collectionSwordGroup = null; }
     for (const child of this.weapon.children) child.visible = true;
     this.collectionSwordMats = null;
+    this.collectionGlow = null;
     this.equippedSwordId = swordId;
     if (!swordId) return;
     const def = SWORD_BY_ID.get(swordId);
@@ -2770,6 +2774,8 @@ export class HeroRig {
     g.position.set(0, mount.gripY - SWORD_GRIP_Y, 0);
     for (const part of collectionSwordFallbackParts(def)) g.add(makeCollectionSwordMesh(part));
     this.collectionSwordMats = collectionSwordFallbackMats(def);
+    const leg = def.rarity === 'legendary';
+    this.collectionGlow = { edge: leg ? 2.3 : 1.6, gem: leg ? 2.5 : 1.9, freq: swordGlowFreq(swordElement(def)) };
     this.weapon.add(g); this.collectionSwordGroup = g;
     if (typeof window !== 'undefined') {
       void loadCollectionSwordGLB(def).then((parts) => {
@@ -3333,6 +3339,13 @@ export class HeroRig {
     const pulse = 0.5 + 0.5 * Math.sin(time * 2.4);
     this.mats.gem.emissiveIntensity = this.gemBase * (0.82 + 0.36 * pulse);
     for (let i = 0; i < this.gemGlow.length; i++) (this.gemGlow[i].material as THREE.SpriteMaterial).opacity = 0.24 + 0.3 * pulse;
+    // Collection weapon elemental glow: cheap breathing on the edge/gem plus the shared glow clock (a few uniforms).
+    updateSwordGlowTime(time);
+    if (this.collectionSwordMats && this.collectionGlow) {
+      const gp = 0.5 + 0.5 * Math.sin(time * this.collectionGlow.freq * 0.6 + 0.4);
+      this.collectionSwordMats.edge.emissiveIntensity = Math.min(2.6, this.collectionGlow.edge + this.weaponPlus * 0.1) * (0.86 + 0.26 * gp);
+      this.collectionSwordMats.gem.emissiveIntensity = Math.min(2.8, this.collectionGlow.gem + this.weaponPlus * 0.1) * (0.86 + 0.26 * gp);
+    }
 
     // Eyes: live iris time, pupil breathing, lid shadow, and the blink.
     const iu = this.mats.iris.uniforms;
