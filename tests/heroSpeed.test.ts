@@ -1,6 +1,7 @@
-// Hero default ground movement: a 10 mph run (4.4704 m/s), Shift sprint at the same 1.22x boost, mount speed unchanged.
+// Hero default ground movement: a 20 mph run (8.9408 m/s), desktop Shift sprint at the same 1.22x boost, mount speed unchanged.
+// Touch/mobile browsers auto-run at the 20 mph run speed on movement (no Shift key), using the same check as the touch controls.
 // Checks the speed constants, the game loop wiring for stick / WASD / click-to-move / lock chase, and the run cycle:
-// a real run with a short flight phase (both boots off the ground), a longer stride that follows the real speed,
+// a real run with a flight phase (both boots off the ground), a long stride that follows the real speed,
 // planted boots that grip the paving, a forward torso lean, bent pumping arms and counter-rotating hips and shoulders.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -28,6 +29,8 @@ import { HERO_RUN_MPH, HERO_RUN_MPS, HERO_SPRINT_MULT, HERO_SPRINT_MPH, HERO_SPR
 import { MOUNT_SPEED_MPS, MOUNT_SPEED_MPH } from '../shared/pets';
 
 const game = readFileSync(new URL('../src/core/game.ts', import.meta.url), 'utf8');
+const input = readFileSync(new URL('../src/core/input.ts', import.meta.url), 'utf8');
+const ui = readFileSync(new URL('../src/ui/ui.ts', import.meta.url), 'utf8');
 const SOLE_Y = -0.621;
 const DT = 1 / 60;
 
@@ -114,22 +117,25 @@ function measure(state: 'walk' | 'run', speed: number, line: string | null = 'me
   };
 }
 
-test('hero default moving speed is a 10 mph run; Shift keeps the 1.22x sprint; mount stays 50 mph', () => {
-  assert.equal(HERO_RUN_MPH, 10);
-  assert.ok(Math.abs(HERO_RUN_MPS - 4.4704) < 1e-9, `10 mph = 4.4704 m/s (got ${HERO_RUN_MPS})`);
+test('hero default moving speed is a 20 mph run; desktop Shift keeps the 1.22x sprint; mount stays 50 mph', () => {
+  assert.equal(HERO_RUN_MPH, 20);
+  assert.ok(Math.abs(HERO_RUN_MPS - 8.9408) < 1e-9, `20 mph = 8.9408 m/s (got ${HERO_RUN_MPS})`);
   assert.equal(HERO_SPRINT_MULT, 1.22);
   assert.ok(Math.abs(HERO_SPRINT_MPS - HERO_RUN_MPS * 1.22) < 1e-9, 'sprint is the same 1.22x boost');
-  assert.ok(Math.abs(HERO_SPRINT_MPH - 12.2) < 1e-9 && Math.abs(HERO_SPRINT_MPS * 2.2369362920544 - 12.2) < 1e-3, 'sprint is about 12.2 mph');
+  assert.ok(Math.abs(HERO_SPRINT_MPH - 24.4) < 1e-9 && Math.abs(HERO_SPRINT_MPS * 2.2369362920544 - 24.4) < 1e-3, 'sprint is 24.4 mph');
   assert.equal(MOUNT_SPEED_MPH, 50);
   assert.ok(Math.abs(MOUNT_SPEED_MPS - 22.352) < 1e-9, 'mount speed is unchanged at 50 mph');
   assert.ok(HERO_SPRINT_MPS > HERO_RUN_MPS && HERO_SPRINT_MPS < MOUNT_SPEED_MPS, 'sprint is faster than default and slower than a mount');
 });
 
-test('game loop uses the 10 mph run for stick, WASD, click/tap-to-move and the attack lock chase', () => {
+test('mobile touch browsers auto-run on movement; desktop keeps the Shift burst; one speed feeds stick, WASD, click/tap and lock chase', () => {
   const update = game.slice(game.indexOf('private updatePlayer(dt: number, time: number): void'));
   const body = update.slice(0, update.indexOf('\n  private updateCamera'));
-  // One shared speed value feeds the target lock, stick/WASD and click-to-move.
-  assert.ok(/const speed = this\.mountOn && !inArena \? MOUNT_SPEED_MPS : HERO_RUN_MPS \* \(this\.input\.key\('ShiftLeft'\) \|\| this\.input\.key\('ShiftRight'\) \? HERO_SPRINT_MULT : 1\);/.test(body), 'default speed is HERO_RUN_MPS with the HERO_SPRINT_MULT Shift boost');
+  // Touch/mobile auto run: the touch check is the one Input exposes for the touch controls (isTouch or coarse pointer).
+  assert.ok(/get mobile\(\): boolean \{\s*return this\.isTouch \|\| \(typeof window !== 'undefined' && !!window\.matchMedia\?\.\('\(pointer: coarse\)'\)\.matches\);/.test(input), 'Input.mobile is the existing touch / coarse-pointer check');
+  assert.ok(/if \(game\.input\.mobile\) document\.body\.classList\.add\('touch'\);/.test(ui), 'the same check still decides touch controls vs click controls');
+  assert.ok(/const sprint = !this\.input\.mobile && \(this\.input\.key\('ShiftLeft'\) \|\| this\.input\.key\('ShiftRight'\)\);/.test(body), 'Shift sprint is desktop only; mobile never needs Shift');
+  assert.ok(/const speed = this\.mountOn && !inArena \? MOUNT_SPEED_MPS : HERO_RUN_MPS \* \(sprint \? HERO_SPRINT_MULT : 1\);/.test(body), 'moving always runs at HERO_RUN_MPS (20 mph) on mobile and on desktop, with the HERO_SPRINT_MULT burst added only on desktop Shift');
   assert.ok(!/\b8\.6\b/.test(game), 'no old 8.6 m/s hero speed left in game.ts');
   assert.ok(/stepLockChase\(this\.pos\.x, this\.pos\.z, m\.x, m\.z, lockReach\(this\.jobId, m\.radius\), speed, dt, s\);/.test(body), 'click/tap attack lock chase uses the default speed');
   assert.ok(/this\.moveHero\(this\.pos\.x \+ mx \* speed \* dt, this\.pos\.z \+ mz \* speed \* dt\);/.test(body), 'stick and WASD use the default speed');
@@ -141,54 +147,54 @@ test('game loop uses the 10 mph run for stick, WASD, click/tap-to-move and the a
   assert.ok(/ra\.speed = this\.heroRigSpd;/.test(body), 'the run stride is driven by the real hero speed');
 });
 
-test('run cycle at 10 mph is a real run: short flight phase, long stride, planted boots, lean and pumping arms', () => {
+test('run cycle at 20 mph is a real fast run: flight phase, long stride, planted boots, lean and pumping arms', () => {
   const speed = HERO_RUN_MPS;
   const T = GAIT_R.step / (GAIT_R.duty * speed); // full two-step cycle
   assert.ok(GAIT_R.duty < 0.5, `run duty is ${GAIT_R.duty} (below 0.5 leaves a flight phase with both boots off the ground)`);
-  assert.ok(T > 0.58 && T < 0.72, `full stride cycle at 10 mph is ${T.toFixed(3)} s`);
+  assert.ok(T > 0.36 && T < 0.46, `full stride cycle at 20 mph is ${T.toFixed(3)} s`);
   const cadence = 120 / T;
-  assert.ok(cadence > 165 && cadence < 205, `cadence is ${cadence.toFixed(1)} steps a minute`);
+  assert.ok(cadence > 250 && cadence < 340, `cadence is ${cadence.toFixed(1)} steps a minute`);
   assert.ok(GAIT_R.step > GAIT_W.step * 1.4, 'run stride is much longer than the town walk stride');
   assert.ok(GAIT_R.fold >= 1.2 && GAIT_R.hip >= 0.45, 'run folds the knee and lifts the thigh high in swing');
   assert.ok(GAIT_R.torsoLean >= 0.15 && GAIT_R.shoulderYaw >= 0.15 && GAIT_R.hipYaw >= 0.05, 'run leans the torso and counter-rotates shoulders and hips');
   assert.ok(GAIT_R.armSwing >= 0.4 && GAIT_R.elbowL >= 0.6 && GAIT_R.elbowR >= 0.5, 'run pumps bent arms');
 
   const c = measure('run', speed);
-  // Stride length at 10 mph: the cycle the rig actually plays matches the tuned period and the real speed.
+  // Stride length at 20 mph: the cycle the rig actually plays matches the tuned period and the real speed.
   assert.ok(Math.abs(c.period - T) < 0.035, `measured stride period ${c.period.toFixed(3)} s matches the tuned ${T.toFixed(3)} s`);
   const stride = speed * c.period;
-  assert.ok(stride > 2.6 && stride < 3.1, `one stride cycle covers ${stride.toFixed(2)} m at 10 mph (step length ${(stride / 2).toFixed(2)} m)`);
-  // Flight phase: both boots off the ground together for a short part of every cycle.
-  assert.ok(c.flightFrac > 0.12, `both boots are off the ground for ${(c.flightFrac * 100).toFixed(1)}% of the run`);
+  assert.ok(stride > 3.3 && stride < 3.9, `one stride cycle covers ${stride.toFixed(2)} m at 20 mph (step length ${(stride / 2).toFixed(2)} m)`);
+  // Flight phase: both boots off the ground together for a long part of every cycle.
+  assert.ok(c.flightFrac > 0.2, `both boots are off the ground for ${(c.flightFrac * 100).toFixed(1)}% of the run`);
   assert.ok(c.longestFlight > 0.03, `each flight phase lasts ${(c.longestFlight * 1000).toFixed(0)} ms`);
   assert.ok(c.flightLift > 0.04, `in flight the lower boot is ${(c.flightLift * 100).toFixed(1)} cm off the ground`);
   // No skating: planted boots grip the paving.
   assert.ok(c.drift < 0.004, `planted foot slides only ${(c.drift * 1000).toFixed(2)} mm per frame`);
   // Run posture and arm pump.
-  assert.ok(c.legAmp > 1.2 && c.kneeMax > 1.6, `thigh swing ${c.legAmp.toFixed(2)} rad, knee fold up to ${c.kneeMax.toFixed(2)} rad`);
-  assert.ok(c.lean > 0.18, `torso leans forward ${c.lean.toFixed(2)} rad`);
+  assert.ok(c.legAmp > 1.2 && c.kneeMax > 1.6 && c.kneeMax <= 2.3, `thigh swing ${c.legAmp.toFixed(2)} rad, knee fold up to ${c.kneeMax.toFixed(2)} rad`);
+  assert.ok(c.lean > 0.2, `torso leans forward ${c.lean.toFixed(2)} rad`);
   assert.ok(c.torsoYaw > 0.12 && c.hipYaw > 0.04, `shoulders twist ${c.torsoYaw.toFixed(2)} rad and hips ${c.hipYaw.toFixed(2)} rad`);
   assert.ok(c.counter < -0.002, 'shoulders and hips counter-rotate (opposite twist signs)');
   assert.ok(c.armSwing > 0.8 && c.elbowBent < -0.9 && c.elbowBentR < -0.5, `free arm swings ${c.armSwing.toFixed(2)} rad with bent elbows (${c.elbowBent.toFixed(2)} / ${c.elbowBentR.toFixed(2)})`);
 });
 
-test('run stride length follows the real speed: Shift sprint raises the cadence 1.22x with a similar stride', () => {
-  const c10 = measure('run', HERO_RUN_MPS);
+test('run stride length follows the real speed: desktop Shift sprint raises the cadence 1.22x at the same stride', () => {
+  const cRun = measure('run', HERO_RUN_MPS);
   const cSp = measure('run', HERO_SPRINT_MPS);
-  const T10 = GAIT_R.step / (GAIT_R.duty * HERO_RUN_MPS);
+  const TRun = GAIT_R.step / (GAIT_R.duty * HERO_RUN_MPS);
   const TSp = GAIT_R.step / (GAIT_R.duty * HERO_SPRINT_MPS);
-  assert.ok(Math.abs(cSp.period / c10.period - 1 / HERO_SPRINT_MULT) < 0.06, `sprint period is ${(cSp.period / c10.period).toFixed(3)} of the default (expected ${(1 / HERO_SPRINT_MULT).toFixed(3)})`);
-  assert.ok(cSp.period < c10.period && Math.abs(cSp.period - TSp) < 0.03, `sprint cycle is ${cSp.period.toFixed(3)} s (tuned ${TSp.toFixed(3)} s)`);
-  const stride10 = HERO_RUN_MPS * c10.period, strideSp = HERO_SPRINT_MPS * cSp.period;
-  assert.ok(stride10 > GAIT_R.step / GAIT_R.duty - 0.25 && Math.abs(strideSp - stride10) < 0.15, `stride stays ${stride10.toFixed(2)} m at 10 mph and ${strideSp.toFixed(2)} m at 12.2 mph (no foot skate)`);
-  assert.ok(Math.abs(TSp - T10 / HERO_SPRINT_MULT) < 1e-9, 'tuned sprint cycle is the default cycle divided by the 1.22x boost');
-  assert.ok(cSp.flightFrac > 0.12 && cSp.drift < 0.004, 'sprint still flies and still grips');
+  assert.ok(Math.abs(cSp.period / cRun.period - 1 / HERO_SPRINT_MULT) < 0.06, `sprint period is ${(cSp.period / cRun.period).toFixed(3)} of the default (expected ${(1 / HERO_SPRINT_MULT).toFixed(3)})`);
+  assert.ok(cSp.period < cRun.period && Math.abs(cSp.period - TSp) < 0.03, `sprint cycle is ${cSp.period.toFixed(3)} s (tuned ${TSp.toFixed(3)} s)`);
+  const strideRun = HERO_RUN_MPS * cRun.period, strideSp = HERO_SPRINT_MPS * cSp.period;
+  assert.ok(strideRun > GAIT_R.step / GAIT_R.duty - 0.25 && Math.abs(strideSp - strideRun) < 0.15, `stride stays ${strideRun.toFixed(2)} m at 20 mph and ${strideSp.toFixed(2)} m at 24.4 mph (no foot skate)`);
+  assert.ok(Math.abs(TSp - TRun / HERO_SPRINT_MULT) < 1e-9, 'tuned sprint cycle is the default cycle divided by the 1.22x boost');
+  assert.ok(cSp.flightFrac > 0.2 && cSp.drift < 0.004, 'sprint still flies and still grips');
 });
 
 test('gait choice by speed: the run flies, the town walk never leaves the ground', () => {
   const run = measure('run', HERO_RUN_MPS);
   const walk = measure('walk', 1.5);
-  assert.ok(run.flightFrac > 0.12 && run.flightLift > 0.04, 'run has a flight phase');
+  assert.ok(run.flightFrac > 0.2 && run.flightLift > 0.04, 'run has a flight phase');
   assert.ok(walk.flightFrac === 0 && walk.flightLift < 0.002, 'walk keeps at least one boot planted at all times');
   const Tw = GAIT_W.step / (GAIT_W.duty * 1.5);
   assert.ok(Math.abs(walk.period - Tw) < 0.035, `walk cycle stays ${walk.period.toFixed(3)} s (tuned ${Tw.toFixed(3)} s)`);

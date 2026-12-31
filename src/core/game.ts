@@ -2402,8 +2402,11 @@ export class Game {
     const stick = !frozen && (_move.x !== 0 || _move.y !== 0);
     // A keyboard / stick push overrides a click-to-move order and cancels a target lock.
     if (stick) { this.moveTarget = null; this.cancelLock(); }
-    // On foot the default is a 10 mph run; Shift keeps the same 1.22x sprint boost. Mount speed is unchanged.
-    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : HERO_RUN_MPS * (this.input.key('ShiftLeft') || this.input.key('ShiftRight') ? HERO_SPRINT_MULT : 1);
+    // On foot the default is a 20 mph run. Desktop: Shift keeps the same 1.22x sprint boost. Touch/mobile
+    // browsers (the same check as the touch controls): moving auto-runs at the 20 mph run speed with no Shift key.
+    // Mount speed is unchanged.
+    const sprint = !this.input.mobile && (this.input.key('ShiftLeft') || this.input.key('ShiftRight'));
+    const speed = this.mountOn && !inArena ? MOUNT_SPEED_MPS : HERO_RUN_MPS * (sprint ? HERO_SPRINT_MULT : 1);
     const fx = Math.sin(this.camYaw), fz = Math.cos(this.camYaw);
     let mx = 0, mz = 0;
     let moving = false;
@@ -2510,7 +2513,7 @@ export class Game {
     this.rig.root.position.set(this.pos.x, this.pos.y + (this.mountOn ? this.mountVisual!.saddleY - 1.04 : 0), this.pos.z);
     this.rig.root.rotation.y = this.yaw;
     this.rig.root.rotation.z = -this.lean * 0.24;
-    // Gait: every normal ground move (10 mph default run, 12.2 mph sprint) uses the run cycle, never the walk
+    // Gait: every normal ground move (20 mph default run, 24.4 mph desktop sprint) uses the run cycle, never the walk
     // cycle; the rig breathes when standing. The stride phase follows the real ground speed so the feet stay planted.
     const mdx = this.pos.x - this.heroPrevX, mdz = this.pos.z - this.heroPrevZ;
     const jumped = Math.hypot(mdx, mdz) > 2.5;

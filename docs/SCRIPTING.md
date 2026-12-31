@@ -116,8 +116,8 @@ names are given for each item. Paths are relative to the repository root.
   shin and body-roll transforms so the lowest sole corner rests exactly on the ground line (`y = 0` in root
   space) in idle, walk, run and attack. `game.ts` places `rig.root` at `groundHeight(x, z)`.
 - **Gait**: `walkK`/`runK` blend from `anim.state`; the stride phase advances with the real ground speed
-  (`anim.speed`, about 0.66 s per cycle at the 10 mph default) so the planted boot moves at ground speed. `GAIT_W`
-  is the town walk (duty 0.62, always one boot down). `GAIT_R` is the run: duty 0.38 leaves a short flight phase
+  (`anim.speed`, about 0.40 s per cycle at the 20 mph default, 300 steps a minute) so the planted boot moves at ground
+  speed. `GAIT_W` is the town walk (duty 0.62, always one boot down). `GAIT_R` is the run: duty 0.33 leaves a flight phase
   where both boots leave the floor and the body rides a small ballistic arc; the swing leg runs in joint space
   from the exact toe-off pose to the exact heel-strike pose with knee fold (`fold`) and hip lift (`hip`); the torso
   leans forward, the shoulders and hips counter-rotate (the hip yaw is cancelled at the boot by an opposing roll so
