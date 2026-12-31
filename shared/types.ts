@@ -226,6 +226,8 @@ export interface SettingsSave {
   hudDim: boolean;
   /** Camera shake scale chosen in the menu: 0 = off, 0.5 = low, 1 = full. */
   shakeScale?: number;
+  /** True when worn armor and the held weapon are drawn on the hero. False hides them but keeps the gear equipped. */
+  showGear?: boolean;
 }
 
 export interface PlayerSave {

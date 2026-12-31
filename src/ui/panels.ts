@@ -156,9 +156,12 @@ class HeroPreview {
     }, undefined, () => { /* lights only */ });
     this.pixels = new Uint8Array(this.w * this.h * 4);
   }
-  setHero(lineId: string | null, tier: number, fashion: any): void {
+  setHero(lineId: string | null, tier: number, fashion: any, swordId: string | null, armorId: string | null, gearShown: boolean): void {
     if (this.rig) this.rig.root.removeFromParent();
     this.rig = new HeroRig(lineId, tier, fashion);
+    this.rig.setEquippedSword(swordId);
+    this.rig.setEquippedArmor(armorId);
+    this.rig.setGearVisible(gearShown);
     this.rig.root.rotation.y = 0.12;
     this.rig.auraRing.visible = false;
     if (this.rig.auraGlow) this.rig.auraGlow.visible = false;
@@ -431,7 +434,12 @@ export class Panels {
         ${this.setBonusCard()}
       </div>
       <div>
-        <div class="card"><h3>Equipment</h3><div class="equip-grid">${eq}</div></div>
+        <div class="card"><h3>Equipment</h3><div class="equip-grid">${eq}</div>
+          <div class="action-row" style="margin-top:10px">
+            <button class="btn small ${g.gearShown() ? 'secondary' : 'primary'}" data-a="gearShow" aria-pressed="${g.gearShown()}" title="${g.gearShown() ? 'Hide drawn armor and weapon. Gear stays equipped.' : 'Draw your equipped armor and weapon again.'}">${g.gearShown() ? 'Hide Gear' : 'Show Gear'}</button>
+            <span class="small muted" style="align-self:center">${g.gearShown() ? 'Gear is drawn on your hero.' : 'Gear is hidden. Your hero wears the base outfit. Stats and bonuses stay active.'}</span>
+          </div>
+        </div>
         ${this.trialGiftCard()}
         <div class="card"><h3>Bag <span class="muted" style="float:right;letter-spacing:0;text-transform:none">${save.inventory.length}/${INVENTORY_SIZE} slots</span></h3>${bag ? `<div class="item-grid">${bag}</div>` : '<div class="small muted">Your bag is empty.</div>'}</div>
         ${detail}
@@ -822,8 +830,9 @@ export class Panels {
     if (!this.heroPreview) this.heroPreview = new HeroPreview(this.game.renderer);
     const save = this.game.save; const tier = save.tier ?? 0;
     const fashion = save.activeFashion && this.game.hasFashion(save.activeFashion) ? findFashion(save.activeFashion) ?? null : null;
-    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}`;
-    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion); }
+    const swordId = this.game.equippedSwordLook, armorId = this.game.equippedArmorLook, gearShown = this.game.gearShown();
+    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}:${swordId ?? ''}:${armorId ?? ''}:${gearShown ? '1' : '0'}`;
+    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion, swordId, armorId, gearShown); }
     this.heroPreview.attach(cv); this.heroPreview.start();
   }
 
@@ -1308,6 +1317,11 @@ export class Panels {
       case 'select': this.selectedUid = d.uid ?? null; this.rerender(); return;
       case 'equip': g.equip(d.uid!); this.rerender(); return;
       case 'unequip': g.unequip(d.slot as Slot); this.selectedUid = null; this.rerender(); return;
+      case 'gearShow': {
+        const on = g.toggleGearShown();
+        this.ui.toast(on ? 'Gear is drawn on your hero again.' : 'Gear hidden. Your hero wears the base outfit. Gear stays equipped.', 'info');
+        this.rerender(); return;
+      }
       case 'use': { const r = g.useItem(d.uid!); this.ui.toast(r.message, r.ok ? 'good' : 'warn'); this.rerender(); return; }
       case 'sell': { const r = g.sellItem(d.uid!); this.ui.toast(r.message, r.ok ? 'good' : 'bad'); this.selectedUid = null; this.rerender(); return; }
       case 'attr': { const k = d.k as keyof AttrBlock; if (g.allocateAttribute(k)) this.rerender(); else this.ui.toast('No attribute points left.', 'warn'); return; }
