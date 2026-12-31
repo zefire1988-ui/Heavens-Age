@@ -1,0 +1,20 @@
+name: apply-gear-patch
+on: push
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gear-visibility-toggle
+      - name: Download and apply patch
+        run: |
+          set -euo pipefail
+          curl -sSfL https://filebin.net/gear-1798760209/gear.patch -o /tmp/gear.patch
+          echo "d9177faca813d1eab2d709406ca80b6f9db22271265c70d99a9b6ea0f92315d6  /tmp/gear.patch" | sha256sum -c -
+          git apply --binary --index /tmp/gear.patch
+          git rm .github/workflows/apply-gear-patch.yml
+          git -c user.name=Freebuff -c user.email=noreply@freebuff.com commit -m "Add worn gear show/hide toggle to the Hero sheet"
+          git push origin HEAD:gear-visibility-toggle
