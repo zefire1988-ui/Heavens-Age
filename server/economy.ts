@@ -294,7 +294,7 @@ export function applyAction(accountId: number, accountName: string, action: any,
         if (Array.isArray(p.clearedDungeons)) save.clearedDungeons = [...new Set<string>(p.clearedDungeons.map((s: any) => String(s).slice(0, 64)))].slice(0, 500);
         if (Array.isArray(p.visitedTowns)) save.visitedTowns = [...new Set<string>(p.visitedTowns.map((s: any) => String(s).slice(0, 64)))].slice(0, 64);
         if (p.flags && typeof p.flags === 'object') { const out: Record<string, number> = {}; let n = 0; for (const [k, v] of Object.entries(p.flags)) { if (n++ > 400) break; if (typeof v === 'number' && Number.isFinite(v)) out[String(k).slice(0, 64)] = v; } save.flags = { ...(save.flags ?? {}), ...out }; }
-        if (p.settings && typeof p.settings === 'object') save.settings = { ...save.settings, quality: ['low', 'medium', 'high', 'ultra'].includes(p.settings.quality) ? p.settings.quality : save.settings.quality, volume: num(p.settings.volume, 0, 1, save.settings.volume), sensitivity: num(p.settings.sensitivity, 0.2, 5, save.settings.sensitivity), showPerf: !!p.settings.showPerf };
+        if (p.settings && typeof p.settings === 'object') save.settings = { ...save.settings, quality: ['low', 'medium', 'high', 'ultra'].includes(p.settings.quality) ? p.settings.quality : save.settings.quality, volume: num(p.settings.volume, 0, 1, save.settings.volume), sensitivity: num(p.settings.sensitivity, 0.2, 5, save.settings.sensitivity), showPerf: !!p.settings.showPerf, showGear: p.settings.showGear === undefined ? save.settings.showGear !== false : !!p.settings.showGear };
         storeSaveJson(accountId, save);
         return { ok: true, save: snapshot(save, accountId) };
       }

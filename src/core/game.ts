@@ -313,6 +313,7 @@ export class Game {
     this.rig.setEquippedSword(this.equippedSwordId());
     this.rig.setEquippedArmor(this.equippedArmorId());
     this.applyWeaponGlow();
+    this.applyGearShown();
     this.ensureHeroRim();
     // Soft contact darkening under the hero (a second, wider blob on the ground under the rig's own contact shadow).
     if (!this.heroContact) {
@@ -404,6 +405,22 @@ export class Game {
     if (!this.rig) return;
     this.rig.setEquippedArmor(this.equippedArmorId());
   }
+  /** Equipped collection sword id for UI previews, or null for the class / default weapon. */
+  get equippedSwordLook(): string | null { return this.equippedSwordId(); }
+  /** Equipped armor set id for UI previews, or null for the class outfit. */
+  get equippedArmorLook(): string | null { return this.equippedArmorId(); }
+  /** True when worn armor and the held weapon are drawn on the hero. */
+  gearShown(): boolean { return this.save.settings.showGear !== false; }
+  /** Toggles the drawn gear (Flyff-style draw over). Equipment, stats, set bonuses and upgrade levels do not change. */
+  toggleGearShown(): boolean {
+    const on = !this.gearShown();
+    this.save.settings.showGear = on;
+    this.applyGearShown();
+    this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
+    return on;
+  }
+  /** Pushes the saved gear display choice to the hero rig in the world. */
+  applyGearShown(): void { if (this.rig) this.rig.setGearVisible(this.gearShown()); }
   recomputeStats(keepRatio = true): void {
     const oldHp = this.stats?.maxHp ?? 1, oldMp = this.stats?.maxMp ?? 1;
     const ratio = keepRatio ? this.hp / oldHp : 1;

@@ -1615,6 +1615,8 @@ export class HeroRig {
   /** Armor meshes currently bound to the rig groups (fallback or loaded GLB). */
   armorMeshes: THREE.Mesh[] = [];
   private armorLoadSeq = 0;
+  /** False when the player hides drawn gear: armor and held weapon stay equipped but are not drawn. */
+  gearVisible = true;
   private headCoreGroup: THREE.Group | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
@@ -2835,6 +2837,7 @@ export class HeroRig {
     for (const part of parts) {
       const mesh = makeArmorMesh(part);
       mesh.userData.armorPart = part.part;
+      mesh.visible = this.gearVisible;
       this.armorGroupFor(part.part).add(mesh);
       this.armorMeshes.push(mesh);
     }
@@ -2853,7 +2856,7 @@ export class HeroRig {
     const seq = ++this.armorLoadSeq;
     this.clearArmorMeshes();
     const worn = def !== null;
-    for (const c of this.armorCover) c.mesh.visible = worn ? false : c.visible;
+    for (const c of this.armorCover) c.mesh.visible = (worn && this.gearVisible) ? false : c.visible;
     this.equippedArmorId = want;
     if (!def) return;
     this.bindArmorParts(armorFallbackParts(def));
@@ -2863,6 +2866,21 @@ export class HeroRig {
         this.bindArmorParts(parts);
       });
     }
+  }
+
+  /**
+   * Shows or hides the drawn armor set and held weapon(s). Gear stays equipped with all stats; only what is drawn
+   * changes. Hidden gear shows the class outfit (everyday clothing) and no hand weapon, so the hero is never bare.
+   */
+  setGearVisible(visible: boolean): void {
+    if (this.gearVisible === visible) return;
+    this.gearVisible = visible;
+    this.weapon.visible = visible;
+    if (this.offhand) this.offhand.visible = visible;
+    if (this.shield) this.shield.visible = visible;
+    const armorShown = visible && this.equippedArmorId !== null;
+    for (const mesh of this.armorMeshes) mesh.visible = visible;
+    for (const c of this.armorCover) c.mesh.visible = armorShown ? false : c.visible;
   }
 
   /** True when every part of the equipped set is currently mounted on its rig group. */

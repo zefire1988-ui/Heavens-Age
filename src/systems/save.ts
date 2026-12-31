@@ -123,6 +123,7 @@ export function normalizeSave(raw: any): PlayerSave | null {
   if (s.settings.hudScale !== 'small' && s.settings.hudScale !== 'normal' && s.settings.hudScale !== 'large') s.settings.hudScale = 'normal';
   if (typeof s.settings.hudDim !== 'boolean') s.settings.hudDim = true;
   s.settings.shakeScale = Number.isFinite(s.settings.shakeScale) ? Math.max(0, Math.min(1, s.settings.shakeScale as number)) : 1;
+  if (typeof s.settings.showGear !== 'boolean') s.settings.showGear = true;
   s.attrs = { ...EMPTY_ATTRS, ...(raw.attrs ?? {}) };
   s.attrPoints = Number.isFinite(raw.attrPoints) ? raw.attrPoints : 0;
   s.rebirths = Number.isFinite(raw.rebirths) ? raw.rebirths : 0;
