@@ -124,7 +124,7 @@ export class UI implements GameUi {
     window.addEventListener('keydown', this.onGlobalKey, true);
     window.addEventListener('resize', () => this.refreshHudScale());
     window.addEventListener('pointerdown', () => game.audio.resume(), { passive: true, once: false });
-    if (game.input.isTouch || window.matchMedia?.('(pointer: coarse)').matches) document.body.classList.add('touch');
+    if (game.input.mobile) document.body.classList.add('touch');
   }
 
   /** Sets the whole HUD scale from the screen size and the player's HUD size setting, and scales floating world labels with it. */

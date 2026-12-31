@@ -1138,23 +1138,24 @@ const TOE_OFF = 0.272, HEEL_OFF = 0.125; // sole corner offsets in shin space
 // Gait tuning. step = distance the stance foot covers under the body (m), duty = share of the cycle a foot is planted,
 // fold = extra knee flex at mid-swing (rad, knee fold / heel tuck), hip = extra hip flex at mid-swing (rad, knee
 // lift), vNom = nominal ground speed (m/s) when the owner does not pass one.
-// The run is tuned for the 10 mph default (4.4704 m/s): one full cycle is about 0.66 s (about 182 steps a minute) with
-// 1.12 m of stance travel (2.95 m per cycle, step length 1.47 m), a deep hip drop, high knee lift and a short flight
-// phase. Duty is 0.38: each boot is planted for 38% of the cycle, so for 24% of the cycle (two short flight phases of
-// about 0.08 s) both boots are off the floor and the body rides a small arc. The stance foot always matches ground
-// speed, so stride length follows the real speed and the planted boot grips without sliding. Shift sprint raises the
-// cadence with the speed as before (same step and duty, about 222 steps a minute at 12.2 mph).
+// The run is tuned for the 20 mph default (8.9408 m/s): one full cycle is about 0.40 s (300 steps a minute) with
+// 1.18 m of stance travel (3.58 m per cycle, step length 1.79 m), a deep hip drop, high knee lift and a longer flight
+// phase. Duty is 0.33: each boot is planted for 33% of the cycle, so for 33% of the cycle (two flight phases of about
+// 0.067 s) both boots are off the floor and the body rides a small arc. The stance foot always matches ground speed,
+// so stride length follows the real speed and the planted boot grips without sliding. Desktop Shift sprint raises the
+// cadence with the speed at the same stride (about 366 steps a minute at 24.4 mph). The step is near the reach limit
+// of the fixed leg lengths; a longer step would clamp the IK at toe-off and slide the planted boot.
 export const GAIT_W = { step: 0.72, duty: 0.62, lift: 0.085, fold: 0.38, hip: 0.12, vNom: 1.5 };
 export const GAIT_R = {
-  step: 1.1, duty: 0.38, fold: 1.6, hip: 0.62, bob: 0.045, hipDrop: 0.21,
-  flight: 0.08,      // ballistic arc rise (m) at the top of each flight phase
-  lean: 0.055,       // hips ahead of the stride centre (m): the run carries the body into the stride
-  torsoLean: 0.24,   // forward lean of the torso (rad)
-  shoulderYaw: 0.24, // shoulder counter-rotation against the hips (rad)
-  hipYaw: 0.075,     // pelvis counter-rotation (rad)
-  armSwing: 0.66,    // shoulder swing of a free arm (rad)
-  elbowL: 1.0, elbowPumpL: 0.28, // free-arm elbow bend and extra flex as the arm pumps forward (rad)
-  elbowR: 0.92, elbowPumpR: 0.26, // weapon-arm elbow bend and pump (rad)
+  step: 1.18, duty: 0.33, fold: 1.55, hip: 0.70, bob: 0.04, hipDrop: 0.25,
+  flight: 0.09,      // ballistic arc rise (m) at the top of each flight phase
+  lean: 0.05,        // hips ahead of the stride centre (m): the run carries the body into the stride
+  torsoLean: 0.28,   // forward lean of the torso (rad)
+  shoulderYaw: 0.27, // shoulder counter-rotation against the hips (rad)
+  hipYaw: 0.085,     // pelvis counter-rotation (rad)
+  armSwing: 0.74,    // shoulder swing of a free arm (rad)
+  elbowL: 1.05, elbowPumpL: 0.32, // free-arm elbow bend and extra flex as the arm pumps forward (rad)
+  elbowR: 0.95, elbowPumpR: 0.30, // weapon-arm elbow bend and pump (rad)
   vNom: HERO_RUN_MPS
 };
 // Weapon-arm key tables over clip progress 0..1, stored as offsets from the rest pose so every clip starts and ends on
@@ -2966,8 +2967,8 @@ export class HeroRig {
     // Stride phase follows the real ground speed so the stance foot moves at the speed the body travels.
     const speedIn = anim.speed !== undefined && anim.speed > 0.05 ? anim.speed : (runT > 0 ? GAIT_R.vNom : GAIT_W.vNom);
     const speed = speedIn < 0.2 ? 0.2 : speedIn;
-    // Upper bounds are loose enough that the stride period always follows the real speed at the 10 mph run
-    // (about 0.67 s per cycle): a tighter cap would break the stance-foot ground match and make the feet slide.
+    // Upper bounds are loose enough that the stride period always follows the real speed at the 20 mph run
+    // (about 0.40 s per cycle): a tighter cap would break the stance-foot ground match and make the feet slide.
     const Tw = Math.max(0.42, Math.min(1.10, GAIT_W.step / (GAIT_W.duty * speed)));
     const Tr = Math.max(0.24, Math.min(0.85, GAIT_R.step / (GAIT_R.duty * speed)));
     if (wSum > 0.001) {

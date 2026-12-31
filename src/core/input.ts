@@ -50,6 +50,11 @@ export class Input {
     canvas.addEventListener('touchcancel', this.onTouchEnd, { passive: true });
   }
 
+  /** True on a touch / mobile browser: the same check that shows the touch controls instead of click controls. */
+  get mobile(): boolean {
+    return this.isTouch || (typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches);
+  }
+
   /** True while the main attack should keep firing: right mouse held, or the touch attack button held. */
   get attackHeld(): boolean {
     if (!this.enabled) return false;
