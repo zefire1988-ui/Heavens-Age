@@ -1,0 +1,25 @@
+name: Apply empty weapon patch
+on:
+  push:
+    branches: [fix-empty-weapon-slot]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix-empty-weapon-slot
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/empty-weapon.patch https://filebin.net/ha-empty-weapon-1798828022/empty-weapon.patch
+          echo "c3b6bfaac96ab576801e93bda34bfbc9d9ecd00be41b9fe9589a1d7c44b1c5d1  /tmp/empty-weapon.patch" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git apply --binary --index /tmp/empty-weapon.patch
+          git rm .github/workflows/apply-empty-weapon.yml
+          git commit -m "Draw a hand weapon only while the weapon slot holds an item"
+          git push origin HEAD:fix-empty-weapon-slot
