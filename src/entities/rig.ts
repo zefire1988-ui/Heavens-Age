@@ -24,8 +24,8 @@ import {
   collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
 } from './swordCollection';
 import { poseBlendK, BLEND_OUT, SWING_SHAPES } from '../../shared/anim';
-import { ARMOR_BY_ID, ARMOR_PIECE_SLOT, FALLBACK_SUIT_ID, type ArmorDef, type ArmorPiece, type GearLookSlot } from '../../shared/armorSets';
-import { armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
+import { ARMOR_BY_ID, ARMOR_PIECE_SLOT, FALLBACK_SUIT_ID, GEAR_LOOK_SLOTS, suitIdForSet, type ArmorDef, type ArmorPiece, type GearLookSlot } from '../../shared/armorSets';
+import { armorCachedParts, armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
 import { HERO_RUN_MPS } from '../../shared/movement';
 
 export type HeroDetail = 'high' | 'medium' | 'low';
@@ -1610,8 +1610,12 @@ export class HeroRig {
   private collectionSwordGroup: THREE.Group | null = null;
   /** Equipped armor batch 1 set id (arm_...), or null when the hero wears the class outfit. */
   equippedArmorId: string | null = null;
-  /** Suit GLB mounted for the per-slot look: the chest suit, or the fallback suit for regular set_* items. */
+  /** Main suit GLB mounted for the current look: the named chest suit, or the chest / first worn slot's set suit. */
   armorLookId: string | null = null;
+  /** Regular set id worn in each gear slot (set_* id), or null for a named suit, starter gear or an empty slot. */
+  gearLooks: Record<GearLookSlot, string | null> = { helm: null, chest: null, gauntlets: null, leggings: null, boots: null };
+  /** Signature of the mounted suit per worn slot, so a visibility-only change does not rebuild meshes. */
+  private armorSig = '';
   /** Meshes of the class outfit hidden while their gear slot is worn (restored on unequip). */
   readonly armorCover: { mesh: THREE.Mesh; visible: boolean; slot: GearLookSlot }[] = [];
   /** Armor meshes currently bound to the rig groups (fallback or loaded GLB). */
@@ -2836,15 +2840,22 @@ export class HeroRig {
     this.armorMeshes = [];
   }
 
-  private bindArmorParts(parts: ArmorMeshPart[]): void {
-    this.clearArmorMeshes();
+  /** Adds the parts of one suit that belong to one gear slot (or every part when onlySlot is null). */
+  private addArmorParts(parts: ArmorMeshPart[], suitId: string, onlySlot: GearLookSlot | null): void {
     for (const part of parts) {
+      if (onlySlot && ARMOR_PIECE_SLOT[part.part] !== onlySlot) continue;
       const mesh = makeArmorMesh(part);
       mesh.userData.armorPart = part.part;
+      mesh.userData.armorSuit = suitId;
       mesh.visible = this.pieceShown(part.part);
       this.armorGroupFor(part.part).add(mesh);
       this.armorMeshes.push(mesh);
     }
+  }
+
+  private bindArmorParts(parts: ArmorMeshPart[], suitId: string, onlySlot: GearLookSlot | null = null): void {
+    this.clearArmorMeshes();
+    this.addArmorParts(parts, suitId, onlySlot);
     this.applyArmorVisibility();
   }
 
@@ -2864,12 +2875,40 @@ export class HeroRig {
     const seq = ++this.armorLoadSeq;
     this.clearArmorMeshes();
     this.armorLookId = def ? def.id : null;
+    this.armorSig = def ? `all:${def.id}` : '';
     if (!def) { this.applyArmorVisibility(); return; }
-    this.bindArmorParts(armorFallbackParts(def));
+    this.bindArmorParts(armorFallbackParts(def), def.id);
     if (typeof window !== 'undefined') {
       void loadArmorGLB(def).then((parts) => {
         if (!parts || this.armorLoadSeq !== seq || this.armorLookId !== def.id) return;
-        this.bindArmorParts(parts);
+        this.bindArmorParts(parts, def.id);
+      });
+    }
+  }
+
+  /** Mounts each worn slot from its own suit; each suit loads once and its cached parts are reused. */
+  private mountSlotSuits(suitOf: Partial<Record<GearLookSlot, string>>, worn: GearLookSlot[]): void {
+    const seq = ++this.armorLoadSeq;
+    this.clearArmorMeshes();
+    const sig = worn.map((s) => `${s}:${suitOf[s]}`).join('|');
+    this.armorSig = sig;
+    const missing: string[] = [];
+    for (const s of worn) {
+      const id = suitOf[s] ?? FALLBACK_SUIT_ID;
+      const def = ARMOR_BY_ID.get(id) ?? ARMOR_BY_ID.get(FALLBACK_SUIT_ID);
+      if (!def) continue;
+      const cached = armorCachedParts(def.id);
+      this.addArmorParts(cached ?? armorFallbackParts(def), def.id, s);
+      if (!cached && typeof window !== 'undefined' && !missing.includes(def.id)) missing.push(def.id);
+    }
+    this.armorLookId = suitOf.chest ?? suitOf[worn[0]] ?? null;
+    this.applyArmorVisibility();
+    for (const id of missing) {
+      const def = ARMOR_BY_ID.get(id);
+      if (!def) continue;
+      void loadArmorGLB(def).then((parts) => {
+        if (!parts || this.armorLoadSeq !== seq || this.armorSig !== sig) return;
+        this.mountSlotSuits(suitOf, worn);
       });
     }
   }
@@ -2889,24 +2928,38 @@ export class HeroRig {
   }
 
   /**
-   * Per-slot draw over (Flyff style): each worn slot draws its own part of the suit, or the shared fallback suit
-   * part when a regular set_* item is worn. Empty slots keep the class outfit. Works with the Hide Gear toggle.
+   * Per-slot draw over (Flyff style): each worn slot draws its own part of the suit. A named arm_* chest suit draws
+   * every slot from its one GLB; regular set_* items draw the suit of their own set per slot (see SET_LOOKS), with
+   * the fallback suit for starter gear. Empty slots keep the class outfit. Works with the Hide Gear toggle.
    */
-  setGearSlots(slots: Partial<Record<GearLookSlot, boolean>>): void {
+  setGearSlots(slots: Partial<Record<GearLookSlot, boolean>>, looks?: Partial<Record<GearLookSlot, string | null>>): void {
     const next: Record<GearLookSlot, boolean> = {
       helm: !!slots.helm, chest: !!slots.chest, gauntlets: !!slots.gauntlets, leggings: !!slots.leggings, boots: !!slots.boots
     };
     this.gearSlots = next;
-    const wornAny = next.helm || next.chest || next.gauntlets || next.leggings || next.boots;
-    const chestSuit = this.equippedArmorId ? ARMOR_BY_ID.get(this.equippedArmorId) ?? null : null;
-    const want = chestSuit ?? (wornAny ? ARMOR_BY_ID.get(FALLBACK_SUIT_ID) ?? null : null);
-    if (!want) {
+    if (looks) {
+      this.gearLooks = {
+        helm: looks.helm ?? null, chest: looks.chest ?? null, gauntlets: looks.gauntlets ?? null,
+        leggings: looks.leggings ?? null, boots: looks.boots ?? null
+      };
+    }
+    const worn = GEAR_LOOK_SLOTS.filter((s) => next[s]);
+    const named = this.equippedArmorId ? ARMOR_BY_ID.get(this.equippedArmorId) ?? null : null;
+    if (worn.length === 0) {
       if (this.armorLookId !== null || this.armorMeshes.length > 0) this.mountArmorSource(null);
       else this.applyArmorVisibility();
       return;
     }
-    if (this.armorLookId === want.id && this.armorMeshes.length > 0) this.applyArmorVisibility();
-    else this.mountArmorSource(want);
+    if (named) {
+      if (this.armorLookId === named.id && this.armorMeshes.length > 0) this.applyArmorVisibility();
+      else this.mountArmorSource(named);
+      return;
+    }
+    const suitOf: Partial<Record<GearLookSlot, string>> = {};
+    for (const s of worn) suitOf[s] = suitIdForSet(this.gearLooks[s]);
+    const sig = worn.map((s) => `${s}:${suitOf[s]}`).join('|');
+    if (this.armorSig === sig && this.armorMeshes.length > 0) { this.applyArmorVisibility(); return; }
+    this.mountSlotSuits(suitOf, worn);
   }
 
   /**

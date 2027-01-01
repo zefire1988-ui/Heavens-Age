@@ -240,16 +240,16 @@ test('stats change on every equip and unequip in the five gear slots and the wea
 
 test('source: game and panel wire the per-slot look into the world and the Hero sheet preview', () => {
   const game = readFileSync('src/core/game.ts', 'utf8');
-  assert.ok(game.includes('this.rig.setGearSlots(this.equippedGearSlots)'), 'game pushes the worn gear slots to the rig');
+  assert.ok(game.includes('this.rig.setGearSlots(this.equippedGearSlots, this.equippedGearLooks)'), 'game pushes the worn gear slots and looks to the rig');
   assert.ok(game.includes('equippedGearSlots'), 'game exposes the worn gear slots');
   assert.ok(game.includes('this.applyEquippedArmor();'), 'equip and unequip refresh the armor look');
   assert.ok(game.includes('this.recomputeStats(true)'), 'equip and unequip refresh the stats');
   const panels = readFileSync('src/ui/panels.ts', 'utf8');
-  assert.ok(panels.includes('setGearSlots(gearSlots)'), 'Hero sheet preview applies the per-slot look');
+  assert.ok(panels.includes('setGearSlots(gearSlots, gearLooks)'), 'Hero sheet preview applies the per-slot look');
   assert.ok(panels.includes('equippedGearSlots'), 'Hero sheet preview reads the worn gear slots');
   assert.ok(panels.includes('setGearVisible(gearShown)'), 'Hero sheet preview keeps the Hide Gear toggle');
   const rigSrc = readFileSync('src/entities/rig.ts', 'utf8');
-  assert.ok(rigSrc.includes('setGearSlots(slots: Partial<Record<GearLookSlot, boolean>>)'), 'rig exposes the per-slot swap');
+  assert.ok(rigSrc.includes('setGearSlots(slots: Partial<Record<GearLookSlot, boolean>>, looks?:'), 'rig exposes the per-slot swap and regular set looks');
   assert.ok(rigSrc.includes('ARMOR_PIECE_SLOT[piece]'), 'rig maps each armor piece to its gear slot');
   assert.ok(ALL_ARMOR_SETS.length >= 30, 'armor sets are still present');
 });

@@ -82,6 +82,8 @@ export function loadArmorGLB(def: ArmorDef): Promise<ArmorMeshPart[] | null> {
 
 /** True once this armor set's GLB is in the session cache. */
 export function armorGLBLoaded(id: string): boolean { return partCache.has(id); }
+/** The cached GLB parts of a suit, or null when it is not loaded yet. */
+export function armorCachedParts(id: string): ArmorMeshPart[] | null { return partCache.get(id) ?? null; }
 export function armorCacheSize(): number { return partCache.size; }
 export function clearArmorCache(): void { partCache.clear(); pending.clear(); }
 
