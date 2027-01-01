@@ -25,6 +25,7 @@ import { safeZoneRadius } from '../core/spawnRules';
 import type { QuestDef } from '../../shared/types';
 import { COLLECTION_ENTRIES, collectionEntry, type CollectionEntry, type CollectionGroup } from '../../shared/collectionCatalog';
 import { CollectionStage } from '../core/collectionStage';
+import type { GearLookSlot } from '../../shared/armorSets';
 
 // ------------------------------------------------------------------ Forge 3D preview (rendered with the main WebGL renderer into a render target)
 class ForgePreview {
@@ -156,11 +157,12 @@ class HeroPreview {
     }, undefined, () => { /* lights only */ });
     this.pixels = new Uint8Array(this.w * this.h * 4);
   }
-  setHero(lineId: string | null, tier: number, fashion: any, swordId: string | null, armorId: string | null, gearShown: boolean): void {
+  setHero(lineId: string | null, tier: number, fashion: any, swordId: string | null, armorId: string | null, gearShown: boolean, gearSlots: Record<GearLookSlot, boolean>): void {
     if (this.rig) this.rig.root.removeFromParent();
     this.rig = new HeroRig(lineId, tier, fashion);
     this.rig.setEquippedSword(swordId);
     this.rig.setEquippedArmor(armorId);
+    this.rig.setGearSlots(gearSlots);
     this.rig.setGearVisible(gearShown);
     this.rig.root.rotation.y = 0.12;
     this.rig.auraRing.visible = false;
@@ -831,8 +833,10 @@ export class Panels {
     const save = this.game.save; const tier = save.tier ?? 0;
     const fashion = save.activeFashion && this.game.hasFashion(save.activeFashion) ? findFashion(save.activeFashion) ?? null : null;
     const swordId = this.game.equippedSwordLook, armorId = this.game.equippedArmorLook, gearShown = this.game.gearShown();
-    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}:${swordId ?? ''}:${armorId ?? ''}:${gearShown ? '1' : '0'}`;
-    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion, swordId, armorId, gearShown); }
+    const slots = this.game.equippedGearSlots;
+    const slotKey = (['helm', 'chest', 'gauntlets', 'leggings', 'boots'] as const).map((s) => slots[s] ? '1' : '0').join('');
+    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}:${swordId ?? ''}:${armorId ?? ''}:${gearShown ? '1' : '0'}:${slotKey}`;
+    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion, swordId, armorId, gearShown, slots); }
     this.heroPreview.attach(cv); this.heroPreview.start();
   }
 

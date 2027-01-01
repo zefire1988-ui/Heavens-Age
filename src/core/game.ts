@@ -40,7 +40,7 @@ import { activeEvent } from '../../shared/events';
 import { mergeGuestDaily, progressGuestDaily, takeGuestDaily, utcDayKey, type GuestDailyKind, type GuestDailyStore } from './guestDaily';
 import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
 import { SWORD_BY_ID } from '../../shared/swordCollection';
-import { ARMOR_BY_ID } from '../../shared/armorSets';
+import { ARMOR_BY_ID, type GearLookSlot } from '../../shared/armorSets';
 import { getHolidayTemplate } from '../entities/holidayBosses';
 import { lockReach, lockEndReason, stepLockChase, type ChaseStep } from './attackLock';
 
@@ -312,6 +312,7 @@ export class Game {
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z; this.heroRigSpd = 0;
     this.rig.setEquippedSword(this.equippedSwordId());
     this.rig.setEquippedArmor(this.equippedArmorId());
+    this.rig.setGearSlots(this.equippedGearSlots);
     this.applyWeaponGlow();
     this.applyGearShown();
     this.ensureHeroRim();
@@ -403,12 +404,24 @@ export class Game {
   /** Shows the equipped armor set look on the body, or restores the class outfit. */
   applyEquippedArmor(): void {
     if (!this.rig) return;
-    this.rig.setEquippedArmor(this.equippedArmorId());
+    // Only swap the suit GLB when the chest suit changed; the per-slot flags then show or hide each part.
+    if (this.rig.equippedArmorId !== this.equippedArmorId()) this.rig.setEquippedArmor(this.equippedArmorId());
+    this.rig.setGearSlots(this.equippedGearSlots);
   }
   /** Equipped collection sword id for UI previews, or null for the class / default weapon. */
   get equippedSwordLook(): string | null { return this.equippedSwordId(); }
   /** Equipped armor set id for UI previews, or null for the class outfit. */
   get equippedArmorLook(): string | null { return this.equippedArmorId(); }
+  /** True for each gear slot that holds an item right now (drives the per-slot hero look and previews). */
+  get equippedGearSlots(): Record<GearLookSlot, boolean> {
+    const eq = this.save.equipment;
+    return { helm: !!eq.helm, chest: !!eq.chest, gauntlets: !!eq.gauntlets, leggings: !!eq.leggings, boots: !!eq.boots };
+  }
+  /** Base id per gear slot, joined: changes when any worn piece changes (server snapshot check). */
+  private equippedGearKey(): string {
+    const eq = this.save.equipment;
+    return [eq.helm, eq.chest, eq.gauntlets, eq.leggings, eq.boots].map((i) => i?.baseId ?? '').join('|');
+  }
   /** True when worn armor and the held weapon are drawn on the hero. */
   gearShown(): boolean { return this.save.settings.showGear !== false; }
   /** Toggles the drawn gear (Flyff-style draw over). Equipment, stats, set bonuses and upgrade levels do not change. */
@@ -512,14 +525,14 @@ export class Game {
     if (!s) return;
     const oldFashion = this.save.activeFashion, oldLine = this.save.lineId, oldTier = this.save.tier;
     const oldWeapon = this.save.equipment.weapon?.baseId ?? null;
-    const oldArmor = this.save.equipment.chest?.baseId ?? null;
+    const oldGear = this.equippedGearKey();
     const keys = ['inventory', 'equipment', 'bank', 'coins', 'diamonds', 'pets', 'mounts', 'activePet', 'activeMount', 'mountActive', 'fashions', 'activeFashion', 'trial', 'itemAmpUntil', 'guildhouse', 'mail', 'quests', 'questExt', 'walletCents', 'guildId', 'guild', 'citadels', 'siege', 'role'];
     for (const k of keys) if (s[k] !== undefined) (this.save as any)[k] = s[k];
     if (s.trial) this.save.trial = { petId: null, fashionId: null, until: 0, ...s.trial };
     if (oldFashion !== this.save.activeFashion) this.rebuildRig();
     if (oldLine !== this.save.lineId || oldTier !== this.save.tier) this.rebuildRig();
     if (oldWeapon !== (this.save.equipment.weapon?.baseId ?? null)) this.applyEquippedSword();
-    if (oldArmor !== (this.save.equipment.chest?.baseId ?? null)) this.applyEquippedArmor();
+    if (oldGear !== this.equippedGearKey()) this.applyEquippedArmor();
     if (s.xp !== undefined && Number.isFinite(Number(s.xp))) { this.save.xp = Math.max(0, Math.floor(Number(s.xp))); this.save.level = levelOf(this.save); }
     if (s.lineId !== undefined) this.save.lineId = s.lineId;
     if (s.tier !== undefined) this.save.tier = Number(s.tier) || 0;

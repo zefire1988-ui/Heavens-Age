@@ -24,7 +24,7 @@ import {
   collectionSwordFallbackParts, loadCollectionSwordGLB, makeCollectionSwordMesh, materialsFromParts
 } from './swordCollection';
 import { poseBlendK, BLEND_OUT, SWING_SHAPES } from '../../shared/anim';
-import { ARMOR_BY_ID, type ArmorPiece } from '../../shared/armorSets';
+import { ARMOR_BY_ID, ARMOR_PIECE_SLOT, FALLBACK_SUIT_ID, type ArmorDef, type ArmorPiece, type GearLookSlot } from '../../shared/armorSets';
 import { armorFallbackParts, loadArmorGLB, makeArmorMesh, type ArmorMeshPart } from './armorSets';
 import { HERO_RUN_MPS } from '../../shared/movement';
 
@@ -1610,11 +1610,15 @@ export class HeroRig {
   private collectionSwordGroup: THREE.Group | null = null;
   /** Equipped armor batch 1 set id (arm_...), or null when the hero wears the class outfit. */
   equippedArmorId: string | null = null;
-  /** Meshes of the class outfit hidden while an armor set is equipped (restored on unequip). */
-  readonly armorCover: { mesh: THREE.Mesh; visible: boolean }[] = [];
+  /** Suit GLB mounted for the per-slot look: the chest suit, or the fallback suit for regular set_* items. */
+  armorLookId: string | null = null;
+  /** Meshes of the class outfit hidden while their gear slot is worn (restored on unequip). */
+  readonly armorCover: { mesh: THREE.Mesh; visible: boolean; slot: GearLookSlot }[] = [];
   /** Armor meshes currently bound to the rig groups (fallback or loaded GLB). */
   armorMeshes: THREE.Mesh[] = [];
   private armorLoadSeq = 0;
+  /** True for each gear slot whose item is drawn on the hero (set from the equipment by game.ts). */
+  gearSlots: Record<GearLookSlot, boolean> = { helm: false, chest: false, gauntlets: false, leggings: false, boots: false };
   /** False when the player hides drawn gear: armor and held weapon stay equipped but are not drawn. */
   gearVisible = true;
   private headCoreGroup: THREE.Group | null = null;
@@ -2746,20 +2750,20 @@ export class HeroRig {
     // (head, face, hair, hands, gloves, forearm sleeve, under-skin, sword, shield, aura) are never listed.
     {
       const coverMats = new Set<THREE.Material>([m.cloth, m.pants, m.matte, m.armor, m.gem, m.leather, m.fur, m.cape]);
-      const coverGroup = (g: THREE.Object3D): void => {
+      const coverGroup = (g: THREE.Object3D, slot: GearLookSlot): void => {
         for (const c of g.children) {
           const mesh = c as THREE.Mesh;
-          if (mesh.isMesh && coverMats.has(mesh.material as THREE.Material)) this.armorCover.push({ mesh, visible: mesh.visible });
+          if (mesh.isMesh && coverMats.has(mesh.material as THREE.Material)) this.armorCover.push({ mesh, visible: mesh.visible, slot });
         }
       };
-      coverGroup(this.body);     // pelvis clothes (jogger seat, belt, pocket)
-      coverGroup(this.torso);    // jacket, hood/mantle/tails, chest trims (the m.skin under-body stays)
-      coverGroup(this.armL); coverGroup(this.armR);
-      coverGroup(this.legL); coverGroup(this.legR);
-      coverGroup(this.shinL); coverGroup(this.shinR);
-      coverGroup(this.head);     // class headgear (crown, tiara, antlers, hood, beanie)
-      if (this.headCoreGroup) coverGroup(this.headCoreGroup); // circlet on the brow
-      coverGroup(this.cape);     // cloak and clasp
+      coverGroup(this.body, 'chest');     // pelvis clothes (jogger seat, belt, pocket)
+      coverGroup(this.torso, 'chest');    // jacket, hood/mantle/tails, chest trims (the m.skin under-body stays)
+      coverGroup(this.armL, 'gauntlets'); coverGroup(this.armR, 'gauntlets');
+      coverGroup(this.legL, 'leggings'); coverGroup(this.legR, 'leggings');
+      coverGroup(this.shinL, 'boots'); coverGroup(this.shinR, 'boots');
+      coverGroup(this.head, 'helm');      // class headgear (crown, tiara, antlers, hood, beanie)
+      if (this.headCoreGroup) coverGroup(this.headCoreGroup, 'helm'); // circlet on the brow
+      coverGroup(this.cape, 'chest');     // cloak and clasp
       // Forearm sleeves and gloves are kept: the armor bracers are shaped to enclose the sleeve and stop at the wrist.
     }
     // Budget report (walk the finished graph once).
@@ -2837,39 +2841,76 @@ export class HeroRig {
     for (const part of parts) {
       const mesh = makeArmorMesh(part);
       mesh.userData.armorPart = part.part;
-      mesh.visible = this.gearVisible;
+      mesh.visible = this.pieceShown(part.part);
       this.armorGroupFor(part.part).add(mesh);
       this.armorMeshes.push(mesh);
     }
+    this.applyArmorVisibility();
   }
 
-  /**
-   * Equips an armor batch 1 set (or null to go back to the class outfit). Hides the skater jacket, joggers, leg cloth,
-   * class headgear and cloak, then binds the set's parts onto the rig groups (body, torso, head, arms, forearms, legs,
-   * shins) so the armor moves with the same skeleton. Fallback meshes show at once; the set's GLB replaces them when it
-   * has loaded. Hands, face, hair, under-skin, the greatsword and the shield are untouched.
-   */
-  setEquippedArmor(armorId: string | null): void {
-    const def = armorId ? ARMOR_BY_ID.get(armorId) ?? null : null;
-    const want = def ? def.id : null;
-    if (this.equippedArmorId === want && (want === null || this.armorMeshes.length > 0)) return;
+  /** True when this armor piece is drawn: gear is shown and its gear slot holds an item. */
+  private pieceShown(piece: ArmorPiece): boolean {
+    return this.gearVisible && this.gearSlots[ARMOR_PIECE_SLOT[piece]];
+  }
+
+  /** Draws the armor parts of the worn slots and hides the class outfit of those slots; empty slots keep the class outfit. */
+  private applyArmorVisibility(): void {
+    for (const mesh of this.armorMeshes) mesh.visible = this.pieceShown(mesh.userData.armorPart as ArmorPiece);
+    for (const c of this.armorCover) c.mesh.visible = (this.gearVisible && this.gearSlots[c.slot]) ? false : c.visible;
+  }
+
+  /** Clears the mounted armor and mounts one suit (fallback meshes first, the loaded GLB when ready). */
+  private mountArmorSource(def: ArmorDef | null): void {
     const seq = ++this.armorLoadSeq;
     this.clearArmorMeshes();
-    const worn = def !== null;
-    for (const c of this.armorCover) c.mesh.visible = (worn && this.gearVisible) ? false : c.visible;
-    this.equippedArmorId = want;
-    if (!def) return;
+    this.armorLookId = def ? def.id : null;
+    if (!def) { this.applyArmorVisibility(); return; }
     this.bindArmorParts(armorFallbackParts(def));
     if (typeof window !== 'undefined') {
       void loadArmorGLB(def).then((parts) => {
-        if (!parts || this.armorLoadSeq !== seq || this.equippedArmorId !== def.id) return;
+        if (!parts || this.armorLoadSeq !== seq || this.armorLookId !== def.id) return;
         this.bindArmorParts(parts);
       });
     }
   }
 
   /**
-   * Shows or hides the drawn armor set and held weapon(s). Gear stays equipped with all stats; only what is drawn
+   * Sets the chest armor suit (or null). As a direct call it shows the whole suit; the game then calls
+   * setGearSlots() with the worn slots so each part follows its own slot (helm, chest, gauntlets, leggings, boots).
+   */
+  setEquippedArmor(armorId: string | null): void {
+    const def = armorId ? ARMOR_BY_ID.get(armorId) ?? null : null;
+    const want = def ? def.id : null;
+    const all = (on: boolean): Record<GearLookSlot, boolean> => ({ helm: on, chest: on, gauntlets: on, leggings: on, boots: on });
+    if (this.equippedArmorId === want && want !== null && this.armorMeshes.length > 0) return;
+    this.equippedArmorId = want;
+    this.gearSlots = all(!!def);
+    this.mountArmorSource(def);
+  }
+
+  /**
+   * Per-slot draw over (Flyff style): each worn slot draws its own part of the suit, or the shared fallback suit
+   * part when a regular set_* item is worn. Empty slots keep the class outfit. Works with the Hide Gear toggle.
+   */
+  setGearSlots(slots: Partial<Record<GearLookSlot, boolean>>): void {
+    const next: Record<GearLookSlot, boolean> = {
+      helm: !!slots.helm, chest: !!slots.chest, gauntlets: !!slots.gauntlets, leggings: !!slots.leggings, boots: !!slots.boots
+    };
+    this.gearSlots = next;
+    const wornAny = next.helm || next.chest || next.gauntlets || next.leggings || next.boots;
+    const chestSuit = this.equippedArmorId ? ARMOR_BY_ID.get(this.equippedArmorId) ?? null : null;
+    const want = chestSuit ?? (wornAny ? ARMOR_BY_ID.get(FALLBACK_SUIT_ID) ?? null : null);
+    if (!want) {
+      if (this.armorLookId !== null || this.armorMeshes.length > 0) this.mountArmorSource(null);
+      else this.applyArmorVisibility();
+      return;
+    }
+    if (this.armorLookId === want.id && this.armorMeshes.length > 0) this.applyArmorVisibility();
+    else this.mountArmorSource(want);
+  }
+
+  /**
+   * Shows or hides the drawn armor and held weapon(s). Gear stays equipped with all stats; only what is drawn
    * changes. Hidden gear shows the class outfit (everyday clothing) and no hand weapon, so the hero is never bare.
    */
   setGearVisible(visible: boolean): void {
@@ -2878,14 +2919,12 @@ export class HeroRig {
     this.weapon.visible = visible;
     if (this.offhand) this.offhand.visible = visible;
     if (this.shield) this.shield.visible = visible;
-    const armorShown = visible && this.equippedArmorId !== null;
-    for (const mesh of this.armorMeshes) mesh.visible = visible;
-    for (const c of this.armorCover) c.mesh.visible = armorShown ? false : c.visible;
+    this.applyArmorVisibility();
   }
 
-  /** True when every part of the equipped set is currently mounted on its rig group. */
+  /** True when armor parts are mounted for the current gear (the suit is loaded or falls back). */
   armorEquipped(): boolean {
-    return this.equippedArmorId !== null && this.armorMeshes.length > 0;
+    return this.armorLookId !== null && this.armorMeshes.length > 0;
   }
 
   setWeaponGlow(plus: number, celestial: boolean): void {
