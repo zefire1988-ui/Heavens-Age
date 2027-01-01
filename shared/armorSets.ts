@@ -27,8 +27,54 @@ export const ARMOR_PIECE_SLOT: Record<ArmorPiece, GearLookSlot> = {
   arm_l: 'gauntlets', arm_r: 'gauntlets', fore_l: 'gauntlets', fore_r: 'gauntlets',
   leg_l: 'leggings', leg_r: 'leggings', shin_l: 'boots', shin_r: 'boots'
 };
-/** Suit whose parts are reused for regular set_* items when no armor suit is worn in the chest slot. */
+/** Suit whose parts are reused for regular set_* items that have no look of their own (starter gear). */
 export const FALLBACK_SUIT_ID = 'arm_dawnshepherd';
+/**
+ * Own look of every regular set_* item set (five gear slots each). Each set draws one armor suit GLB already in the
+ * repo that matches the set's name, tier and colours. Every set uses a different suit, so no two sets look the same.
+ * The set pieces draw per slot (helm, chest, gauntlets, leggings, boots) the same way as the named arm_* suits.
+ */
+export const SET_LOOKS: Readonly<Record<string, string>> = {
+  // Mercenary line
+  set_mercenary_0_0: 'arm_emberplume_aegis',
+  set_mercenary_0_1: 'arm_rimecrystal',
+  set_mercenary_1_0: 'arm_violet_aegis',
+  set_mercenary_1_1: 'arm_bloodmoon_oath',
+  set_mercenary_2_0: 'arm_seraph_sentinel',
+  set_mercenary_2_1: 'arm_thunderwrack_knight',
+  // Magician line
+  set_magician_0_0: 'arm_pyre_chaplain',
+  set_magician_0_1: 'arm_crimson_herald',
+  set_magician_1_0: 'arm_shard_oracle',
+  set_magician_1_1: 'arm_stormfang_reaver',
+  set_magician_2_0: 'arm_dawnveil_vestment',
+  set_magician_2_1: 'arm_prismfeather',
+  // Archer line
+  set_archer_0_0: 'arm_bronzoak_plate',
+  set_archer_0_1: 'arm_verdant_scale',
+  set_archer_1_0: 'arm_squallfeather_shroud',
+  set_archer_1_1: 'arm_thornwarden',
+  set_archer_2_0: 'arm_elderbough',
+  set_archer_2_1: 'arm_verdant_pyre',
+  // Priest line
+  set_priest_0_0: 'arm_dawnshepherd',
+  set_priest_0_1: 'arm_ashen_veil',
+  set_priest_1_0: 'arm_starweave',
+  set_priest_1_1: 'arm_crownwarden',
+  set_priest_2_0: 'arm_nightabbot',
+  set_priest_2_1: 'arm_gloomveil_cowl',
+  // Summoner line
+  set_summoner_0_0: 'arm_amethyst_vigil',
+  set_summoner_0_1: 'arm_tidegold_plate',
+  set_summoner_1_0: 'arm_hoarfrost_drake',
+  set_summoner_1_1: 'arm_cinderfang',
+  set_summoner_2_0: 'arm_sunforged_champion',
+  set_summoner_2_1: 'arm_twilight_masque'
+};
+/** Suit GLB id drawn for a regular set item set; unknown or starter items use the fallback suit. */
+export function suitIdForSet(setId: string | null | undefined): string {
+  return setId && SET_LOOKS[setId] ? SET_LOOKS[setId] : FALLBACK_SUIT_ID;
+}
 
 export interface ArmorDef {
   id: string;

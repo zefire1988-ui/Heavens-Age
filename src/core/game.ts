@@ -40,7 +40,7 @@ import { activeEvent } from '../../shared/events';
 import { mergeGuestDaily, progressGuestDaily, takeGuestDaily, utcDayKey, type GuestDailyKind, type GuestDailyStore } from './guestDaily';
 import { holidayBossForEvent, holidayBossStats, WEAK_OPEN_SECONDS, type HolidayBossDef } from '../../shared/holidayBosses';
 import { SWORD_BY_ID } from '../../shared/swordCollection';
-import { ARMOR_BY_ID, type GearLookSlot } from '../../shared/armorSets';
+import { ARMOR_BY_ID, SET_LOOKS, type GearLookSlot } from '../../shared/armorSets';
 import { getHolidayTemplate } from '../entities/holidayBosses';
 import { lockReach, lockEndReason, stepLockChase, type ChaseStep } from './attackLock';
 
@@ -312,7 +312,7 @@ export class Game {
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z; this.heroRigSpd = 0;
     this.rig.setEquippedSword(this.equippedSwordId());
     this.rig.setEquippedArmor(this.equippedArmorId());
-    this.rig.setGearSlots(this.equippedGearSlots);
+    this.rig.setGearSlots(this.equippedGearSlots, this.equippedGearLooks);
     this.applyWeaponGlow();
     this.applyGearShown();
     this.ensureHeroRim();
@@ -404,9 +404,10 @@ export class Game {
   /** Shows the equipped armor set look on the body, or restores the class outfit. */
   applyEquippedArmor(): void {
     if (!this.rig) return;
-    // Only swap the suit GLB when the chest suit changed; the per-slot flags then show or hide each part.
+    // Only swap the named chest suit GLB when it changed; the per-slot flags and regular set looks then bind
+    // each worn slot to its own suit.
     if (this.rig.equippedArmorId !== this.equippedArmorId()) this.rig.setEquippedArmor(this.equippedArmorId());
-    this.rig.setGearSlots(this.equippedGearSlots);
+    this.rig.setGearSlots(this.equippedGearSlots, this.equippedGearLooks);
   }
   /** Equipped collection sword id for UI previews, or null for the class / default weapon. */
   get equippedSwordLook(): string | null { return this.equippedSwordId(); }
@@ -416,6 +417,15 @@ export class Game {
   get equippedGearSlots(): Record<GearLookSlot, boolean> {
     const eq = this.save.equipment;
     return { helm: !!eq.helm, chest: !!eq.chest, gauntlets: !!eq.gauntlets, leggings: !!eq.leggings, boots: !!eq.boots };
+  }
+  /** Regular set id worn in each gear slot (set_* ids), or null for a named arm_* suit, starter gear or empty slot. */
+  get equippedGearLooks(): Record<GearLookSlot, string | null> {
+    const eq = this.save.equipment;
+    const look = (i: { baseId: string } | undefined): string | null => {
+      const setId = i ? this.content.items.get(i.baseId)?.setId : undefined;
+      return setId && SET_LOOKS[setId] ? setId : null;
+    };
+    return { helm: look(eq.helm), chest: look(eq.chest), gauntlets: look(eq.gauntlets), leggings: look(eq.leggings), boots: look(eq.boots) };
   }
   /** Base id per gear slot, joined: changes when any worn piece changes (server snapshot check). */
   private equippedGearKey(): string {
