@@ -18,6 +18,17 @@ export type ArmorStyle =
   // batch 3b (the last two pictures of batch 3)
   | 'emberplume' | 'crimsonsigil';
 export type ArmorPiece = 'body' | 'torso' | 'arm_l' | 'arm_r' | 'fore_l' | 'fore_r' | 'leg_l' | 'leg_r' | 'shin_l' | 'shin_r' | 'head';
+/** The five armor gear slots that draw over the hero, one look part group each. */
+export type GearLookSlot = 'helm' | 'chest' | 'gauntlets' | 'leggings' | 'boots';
+export const GEAR_LOOK_SLOTS: readonly GearLookSlot[] = ['helm', 'chest', 'gauntlets', 'leggings', 'boots'];
+/** Which gear slot draws each armor suit part: head = helm, torso/body = chest, arms/forearms = gauntlets, legs = leggings, shins = boots. */
+export const ARMOR_PIECE_SLOT: Record<ArmorPiece, GearLookSlot> = {
+  head: 'helm', torso: 'chest', body: 'chest',
+  arm_l: 'gauntlets', arm_r: 'gauntlets', fore_l: 'gauntlets', fore_r: 'gauntlets',
+  leg_l: 'leggings', leg_r: 'leggings', shin_l: 'boots', shin_r: 'boots'
+};
+/** Suit whose parts are reused for regular set_* items when no armor suit is worn in the chest slot. */
+export const FALLBACK_SUIT_ID = 'arm_dawnshepherd';
 
 export interface ArmorDef {
   id: string;
