@@ -3318,7 +3318,8 @@ export class Game {
     const rig = this.rig;
     const kind = rig.weaponKind;
     const blade = kind === 'vow' || kind === 'twin' || kind === 'sunblade';
-    const swinging = !rig.ranged && blade && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases);
+    // No blade swoosh from an empty hand: the trail follows the drawn weapon, so Hide Gear suppresses it too.
+    const swinging = !rig.ranged && blade && rig.gearVisible && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases);
     if (!swinging) { this.effects.bladeSwing(false, 0); return; }
     rig.weapon.updateWorldMatrix(true, false);
     const span = bladeTrailSpan(kind);

@@ -2788,15 +2788,15 @@ export class HeroRig {
    * attack and cast carry it in the same approved grip. Only the equipped sword's GLB is requested; it is cached.
    */
   setEquippedSword(swordId: string | null): void {
-    if (this.equippedSwordId === swordId && (swordId === null || this.collectionSwordGroup)) return;
+    if (this.equippedSwordId === swordId && (swordId === null || this.collectionSwordGroup)) { this.applyWeaponVisibility(); return; }
     if (this.collectionSwordGroup) { this.collectionSwordGroup.removeFromParent(); this.collectionSwordGroup = null; }
     for (const child of this.weapon.children) child.visible = true;
     this.collectionSwordMats = null;
     this.collectionGlow = null;
     this.equippedSwordId = swordId;
-    if (!swordId) return;
+    if (!swordId) { this.applyWeaponVisibility(); return; }
     const def = SWORD_BY_ID.get(swordId);
-    if (!def) { this.equippedSwordId = null; return; }
+    if (!def) { this.equippedSwordId = null; this.applyWeaponVisibility(); return; }
     for (const child of this.weapon.children) child.visible = false;
     const g = new THREE.Group(); g.name = 'collection_sword';
     // Align the grip point and blade axis with the hero greatsword in the right-hand socket.
@@ -2808,6 +2808,8 @@ export class HeroRig {
     const leg = def.rarity === 'legendary';
     this.collectionGlow = { edge: leg ? 2.3 : 1.6, gem: leg ? 2.5 : 1.9, freq: swordGlowFreq(swordElement(def)) };
     this.weapon.add(g); this.collectionSwordGroup = g;
+    // The new sword follows the Hide Gear choice at once, so a swap never draws a weapon while gear is hidden.
+    this.applyWeaponVisibility();
     if (typeof window !== 'undefined') {
       void loadCollectionSwordGLB(def).then((parts) => {
         if (!parts || this.collectionSwordGroup !== g || this.equippedSwordId !== def.id) return;
@@ -2963,15 +2965,25 @@ export class HeroRig {
   }
 
   /**
+   * Applies the Hide Gear choice to every held weapon: the weapon socket (class default weapon, hero greatsword
+   * or collection sword), the twin off-hand blade, the shield and the celestial +10 aura. Idempotent, so any
+   * later call (sword swap, glow refresh, rebuild) re-asserts the same visibility instead of overriding it.
+   */
+  private applyWeaponVisibility(): void {
+    const on = this.gearVisible;
+    this.weapon.visible = on;
+    if (this.offhand) this.offhand.visible = on;
+    if (this.shield) this.shield.visible = on;
+    this.aura.visible = on && this.celestial;
+  }
+
+  /**
    * Shows or hides the drawn armor and held weapon(s). Gear stays equipped with all stats; only what is drawn
    * changes. Hidden gear shows the class outfit (everyday clothing) and no hand weapon, so the hero is never bare.
    */
   setGearVisible(visible: boolean): void {
-    if (this.gearVisible === visible) return;
     this.gearVisible = visible;
-    this.weapon.visible = visible;
-    if (this.offhand) this.offhand.visible = visible;
-    if (this.shield) this.shield.visible = visible;
+    this.applyWeaponVisibility();
     this.applyArmorVisibility();
   }
 
@@ -2986,7 +2998,8 @@ export class HeroRig {
     this.mats.blade.emissiveIntensity = Math.min(2.4, this.baseBladeEmissive + plus * 0.14);
     if (this.swordMats) this.swordMats.gem.emissiveIntensity = Math.min(2.4, 1.8 + plus * 0.14);
     if (this.collectionSwordMats) this.collectionSwordMats.gem.emissiveIntensity = Math.min(2.4, 1.9 + plus * 0.14);
-    this.aura.visible = celestial;
+    // The aura belongs to the drawn gear: a glow refresh must not bring it back while gear is hidden.
+    this.aura.visible = celestial && this.gearVisible;
   }
 
   /** Starts a blink on the next frame (the lids close and open over about 0.26 s). */
