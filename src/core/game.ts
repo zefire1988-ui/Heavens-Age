@@ -311,6 +311,7 @@ export class Game {
     this.rig.root.rotation.y = this.yaw;
     this.heroPrevX = this.pos.x; this.heroPrevZ = this.pos.z; this.heroRigSpd = 0;
     this.rig.setEquippedSword(this.equippedSwordId());
+    this.rig.setWeaponEquipped(this.equippedWeapon);
     this.rig.setEquippedArmor(this.equippedArmorId());
     this.rig.setGearSlots(this.equippedGearSlots, this.equippedGearLooks);
     this.applyWeaponGlow();
@@ -383,6 +384,7 @@ export class Game {
   }
   applyWeaponGlow(): void {
     if (!this.rig) return;
+    this.rig.setWeaponEquipped(this.equippedWeapon);
     this.rig.setWeaponGlow(weaponPlus(this.save), hasCelestialGear(this.save, this.content.items));
   }
   /** Equipped collection sword id (sw_...), or null when the hero carries its default/class weapon. */
@@ -393,6 +395,7 @@ export class Game {
   /** Shows the equipped collection sword GLB in the right hand, or restores the default weapon. */
   applyEquippedSword(): void {
     if (!this.rig) return;
+    this.rig.setWeaponEquipped(this.equippedWeapon);
     this.rig.setEquippedSword(this.equippedSwordId());
     this.applyWeaponGlow();
   }
@@ -413,6 +416,8 @@ export class Game {
   get equippedSwordLook(): string | null { return this.equippedSwordId(); }
   /** Equipped armor set id for UI previews, or null for the class outfit. */
   get equippedArmorLook(): string | null { return this.equippedArmorId(); }
+  /** True when the weapon slot holds an item; an empty slot draws empty hands, never the class default weapon. */
+  get equippedWeapon(): boolean { return !!this.save.equipment.weapon; }
   /** True for each gear slot that holds an item right now (drives the per-slot hero look and previews). */
   get equippedGearSlots(): Record<GearLookSlot, boolean> {
     const eq = this.save.equipment;
@@ -442,8 +447,12 @@ export class Game {
     this.audio.play('ui'); this.saveSoon(); this.ui?.panelDirty();
     return on;
   }
-  /** Pushes the saved gear display choice to the hero rig in the world. */
-  applyGearShown(): void { if (this.rig) this.rig.setGearVisible(this.gearShown()); }
+  /** Pushes the saved gear display choice and the weapon slot state to the hero rig in the world. */
+  applyGearShown(): void {
+    if (!this.rig) return;
+    this.rig.setWeaponEquipped(this.equippedWeapon);
+    this.rig.setGearVisible(this.gearShown());
+  }
   recomputeStats(keepRatio = true): void {
     const oldHp = this.stats?.maxHp ?? 1, oldMp = this.stats?.maxMp ?? 1;
     const ratio = keepRatio ? this.hp / oldHp : 1;
@@ -3318,8 +3327,8 @@ export class Game {
     const rig = this.rig;
     const kind = rig.weaponKind;
     const blade = kind === 'vow' || kind === 'twin' || kind === 'sunblade';
-    // No blade swoosh from an empty hand: the trail follows the drawn weapon, so Hide Gear suppresses it too.
-    const swinging = !rig.ranged && blade && rig.gearVisible && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases);
+    // No blade swoosh from an empty hand: the trail follows the drawn weapon, so Hide Gear and an empty weapon slot suppress it too.
+    const swinging = !rig.ranged && blade && rig.gearVisible && rig.weaponEquipped && !this.mountOn && this.attackAnim >= 0 && inActive(this.attackAnim, this.attackPhases);
     if (!swinging) { this.effects.bladeSwing(false, 0); return; }
     rig.weapon.updateWorldMatrix(true, false);
     const span = bladeTrailSpan(kind);

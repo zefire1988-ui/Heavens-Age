@@ -175,9 +175,9 @@ test('save / reload keeps the Hide Gear choice and the default is gear shown', (
 
 test('source: world and Hero sheet preview both push the gear-shown state and the weapon never overrides it', () => {
   const game = readFileSync('src/core/game.ts', 'utf8');
-  assert.ok(game.includes('applyEquippedSword(): void {\n    if (!this.rig) return;\n    this.rig.setEquippedSword(this.equippedSwordId());\n    this.applyWeaponGlow();'),
-    'applyEquippedSword pushes the equipped sword to the rig');
-  assert.ok(game.includes('applyGearShown(): void { if (this.rig) this.rig.setGearVisible(this.gearShown()); }'),
+  assert.ok(game.includes('applyEquippedSword(): void {\n    if (!this.rig) return;\n    this.rig.setWeaponEquipped(this.equippedWeapon);\n    this.rig.setEquippedSword(this.equippedSwordId());\n    this.applyWeaponGlow();'),
+    'applyEquippedSword pushes the weapon slot and the equipped sword to the rig');
+  assert.ok(game.includes('this.rig.setGearVisible(this.gearShown());'),
     'applyGearShown pushes the toggle to the world rig');
   assert.ok(game.includes('this.applyGearShown();'), 'rebuildRig re-applies the toggle after a rebuild');
   const panels = readFileSync('src/ui/panels.ts', 'utf8');

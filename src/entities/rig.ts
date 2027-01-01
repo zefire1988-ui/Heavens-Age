@@ -1625,6 +1625,8 @@ export class HeroRig {
   gearSlots: Record<GearLookSlot, boolean> = { helm: false, chest: false, gauntlets: false, leggings: false, boots: false };
   /** False when the player hides drawn gear: armor and held weapon stay equipped but are not drawn. */
   gearVisible = true;
+  /** True when the weapon slot holds an item; an empty slot draws empty hands, never the class default weapon. */
+  weaponEquipped = true;
   private headCoreGroup: THREE.Group | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
@@ -2965,16 +2967,23 @@ export class HeroRig {
   }
 
   /**
-   * Applies the Hide Gear choice to every held weapon: the weapon socket (class default weapon, hero greatsword
-   * or collection sword), the twin off-hand blade, the shield and the celestial +10 aura. Idempotent, so any
-   * later call (sword swap, glow refresh, rebuild) re-asserts the same visibility instead of overriding it.
+   * Applies the drawn-weapon rule to every held weapon: a weapon is drawn only when the weapon slot holds an
+   * item AND gear is shown. This covers the weapon socket (class default weapon, hero greatsword or collection
+   * sword), the twin off-hand blade, the shield and the celestial +10 aura. Idempotent, so any later call
+   * (sword swap, glow refresh, rebuild) re-asserts the same visibility instead of overriding it.
    */
   private applyWeaponVisibility(): void {
-    const on = this.gearVisible;
+    const on = this.gearVisible && this.weaponEquipped;
     this.weapon.visible = on;
     if (this.offhand) this.offhand.visible = on;
     if (this.shield) this.shield.visible = on;
     this.aura.visible = on && this.celestial;
+  }
+
+  /** Draws the held weapon(s) only while the weapon slot holds an item (game.ts pushes the slot state). */
+  setWeaponEquipped(equipped: boolean): void {
+    this.weaponEquipped = equipped;
+    this.applyWeaponVisibility();
   }
 
   /**
@@ -2998,8 +3007,9 @@ export class HeroRig {
     this.mats.blade.emissiveIntensity = Math.min(2.4, this.baseBladeEmissive + plus * 0.14);
     if (this.swordMats) this.swordMats.gem.emissiveIntensity = Math.min(2.4, 1.8 + plus * 0.14);
     if (this.collectionSwordMats) this.collectionSwordMats.gem.emissiveIntensity = Math.min(2.4, 1.9 + plus * 0.14);
-    // The aura belongs to the drawn gear: a glow refresh must not bring it back while gear is hidden.
-    this.aura.visible = celestial && this.gearVisible;
+    // The aura belongs to the drawn weapon: a glow refresh must not bring it back while gear is hidden or the
+    // weapon slot is empty.
+    this.aura.visible = celestial && this.gearVisible && this.weaponEquipped;
   }
 
   /** Starts a blink on the next frame (the lids close and open over about 0.26 s). */
