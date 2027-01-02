@@ -56,6 +56,38 @@ export function sampleTerrainCell(a: number, b: number, c: number, d: number, tx
   return tx + tz <= 1 ? a + (b - a) * tx + (c - a) * tz : d + (c - d) * (1 - tx) + (b - d) * (1 - tz);
 }
 
+/** Terrain chunk edge in metres. Must match the chunk grid used by the terrain streaming in world.ts. */
+export const TERRAIN_CHUNK = 200;
+
+/** Mesh grid segments per chunk for each quality tier. Every chunk in a tier uses the same grid, so two adjacent
+ *  chunks share the same world lattice points along their common edge and no crack or step can open between them.
+ *  The low tier has 25 chunks x 12 x 12 x 2 = 7,200 terrain triangles (was 3,256 with mixed grids) and one draw call
+ *  per chunk, so phone frame cost stays flat. */
+export const TERRAIN_SEG: Record<'low' | 'medium' | 'high' | 'ultra', number> = { low: 12, medium: 16, high: 24, ultra: 28 };
+export function terrainSegFor(quality: string): number {
+  return TERRAIN_SEG[quality as keyof typeof TERRAIN_SEG] ?? TERRAIN_SEG.medium;
+}
+
+/**
+ * Height of the drawn terrain triangle at (x, z) for a chunk grid of `seg` segments.
+ * It uses the same world lattice origin, the same vertex heights (`worldHeight`) and the same triangle split
+ * ((a, c, b) and (b, c, d)) as the terrain worker and the synchronous fallback builder, so trees, rocks, grass,
+ * props and creatures placed with this value stand exactly on the visible mesh surface.
+ */
+export function terrainSurfaceY(x: number, z: number, seg: number = TERRAIN_SEG.medium): number {
+  const step = TERRAIN_CHUNK / seg;
+  const cx = Math.floor(x / TERRAIN_CHUNK), cz = Math.floor(z / TERRAIN_CHUNK);
+  const ox = cx * TERRAIN_CHUNK, oz = cz * TERRAIN_CHUNK;
+  let ix = Math.floor((x - ox) / step), iz = Math.floor((z - oz) / step);
+  if (ix < 0) ix = 0; else if (ix >= seg) ix = seg - 1;
+  if (iz < 0) iz = 0; else if (iz >= seg) iz = seg - 1;
+  const x0 = ox + ix * step, z0 = oz + iz * step;
+  const tx = (x - x0) / step, tz = (z - z0) / step;
+  const a = worldHeight(x0, z0), b = worldHeight(x0 + step, z0);
+  const c = worldHeight(x0, z0 + step), d = worldHeight(x0 + step, z0 + step);
+  return sampleTerrainCell(a, b, c, d, tx, tz);
+}
+
 const NOISE_SEEDS = [11, 37, 73, 131, 197];
 
 function vnoise(x: number, y: number, seed: number): number {

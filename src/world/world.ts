@@ -1,7 +1,7 @@
 // Open world: streaming terrain, sky, water, weather, instanced scenery, landmarks, towns, NPCs and dungeon portals.
 import * as THREE from 'three';
 import { CONTINENTS, CONTINENT_NAME, QUALITY_PRESETS, WORLD, continentCenter, type QualityName } from '../../shared/constants';
-import { TOWN_FLATS, CAPITAL_PLATEAU, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, sampleTerrainCell } from '../../shared/world-data';
+import { TOWN_FLATS, CAPITAL_PLATEAU, worldHeight, groundHeight, slopeAt, continentAt, fbm2, hexToLinear, TOWN_FLOOR_Y, townFloorAt, TERRAIN_CHUNK, terrainSegFor, terrainSurfaceY } from '../../shared/world-data';
 import { CITADEL_SPEC, COURT_PROPS } from '../../shared/citadelSpec';
 import { anyBlockerContains, type CamBlocker } from '../../shared/cameraBlock';
 import { hash2, clamp, smoothstep, lerp } from '../../shared/rng';
@@ -66,7 +66,7 @@ export function buildSafeZoneRing(t: { x: number; z: number; y: number; capital?
   return mesh;
 }
 
-const CHUNK = 200;
+const CHUNK = TERRAIN_CHUNK;
 const MAX_TREES = 1600;
 const MAX_ROCKS = 900;
 const MAX_GRASS = 8000;
@@ -1277,7 +1277,8 @@ export class World {
     this.applyTownDetail();
     this.applyNpcDetail();
     this.sceneryKey = '';
-    this.lastChunkKey = '';
+    // A new tier can change the terrain mesh grid: drop old chunks so every chunk and prop uses the same lattice.
+    this.clearChunks();
     this.updateWeatherCount();
     if (this.continentId >= 0) {
       this.scene.fog = new THREE.FogExp2(CONTINENTS[this.continentId].sky.fog, CONTINENTS[this.continentId].sky.fogDensity);
@@ -1486,20 +1487,17 @@ export class World {
    * the mesh height keeps both boot soles on the visible snow instead of sinking into it.
    */
   groundVisualY(x: number, z: number): number {
-    const base = groundHeight(x, z);
-    if (townFloorAt(x, z) > 0) return base;
-    const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK);
-    const ch = this.chunks.get(`${cx}_${cz}`);
-    if (!ch || ch.seg < 1) return base;
-    const n = ch.seg + 1, step = CHUNK / ch.seg;
-    const fx = (x - cx * CHUNK) / step, fz = (z - cz * CHUNK) / step;
-    if (fx < 0 || fz < 0 || fx >= ch.seg || fz >= ch.seg) return base;
-    const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz;
-    const pos = ch.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-    if (!pos) return base;
-    const a = pos.getY(iz * n + ix), b = pos.getY(iz * n + ix + 1);
-    const c = pos.getY((iz + 1) * n + ix), d = pos.getY((iz + 1) * n + ix + 1);
-    return sampleTerrainCell(a, b, c, d, tx, tz) + townFloorAt(x, z);
+    return this.surfaceY(x, z);
+  }
+
+  /**
+   * Standing height on the visible ground at (x, z): inside a town or citadel it is the flat analytic plateau plus
+   * town floor; in the open world it is the exact triangle of the drawn terrain mesh at the active quality grid.
+   * Every creature, prop and camera query uses this, so nothing floats over a coarser terrain chunk or sinks into it.
+   */
+  surfaceY(x: number, z: number): number {
+    if (townFloorAt(x, z) > 0) return groundHeight(x, z);
+    return terrainSurfaceY(x, z, terrainSegFor(this.quality));
   }
 
   private buildRuin(l: LandmarkDef, c: ContinentDef): void {
@@ -2037,9 +2035,8 @@ export class World {
         const key = `${cx}_${cz}`;
         if (this.chunks.has(key) || this.pending.has(key)) continue;
         const dist = Math.max(Math.abs(dx), Math.abs(dz));
-        // The low tier uses a lighter terrain grid (fewer triangles, same view distance).
-        const lowT = this.quality === 'low';
-        const seg = dist <= 1 ? (lowT ? 14 : 32) : dist <= 2 ? (lowT ? 9 : 20) : (lowT ? 7 : 12);
+        // One grid per quality tier for every chunk: adjacent chunks share edge vertices exactly (no seam or step).
+        const seg = terrainSegFor(this.quality);
         want.push({ key, gen, x0: cx * CHUNK, z0: cz * CHUNK, size: CHUNK, seg, cx, cz, dist });
         this.pending.set(key, { cx, cz });
       }
@@ -2074,6 +2071,10 @@ export class World {
     const groundRock = new THREE.Color(c.ground.rock), accent = new THREE.Color(c.ground.accent);
     const seed = c.seed;
     const treeKind = c.tree;
+    // Props stand on the drawn terrain triangles (the same lattice the terrain worker builds), not on the analytic
+    // height between grid points, so they never float above or sink below the visible ground.
+    const seg = terrainSegFor(this.quality);
+    const landY = (x: number, z: number): number => terrainSurfaceY(x, z, seg);
     // Low tier scatters fewer trees, rocks and grass tufts (same radius, lighter density).
     const lowScatter = this.quality === 'low';
     const treeCount = Math.round((2 + c.treeDensity * 5) * (lowScatter ? 0.72 : 1));
@@ -2097,7 +2098,7 @@ export class World {
           if (landFieldAt(tx, tz) < 25) continue; // keep the shore and the sea free of trees
           const tsub = subBiomeAt(tx, tz);
           if (h3 > Math.min(1, tsub.tree)) continue; // sub-biome tree density
-          const th = worldHeight(tx, tz);
+          const th = landY(tx, tz);
           if (th < 2.5 || th > c.baseHeight + c.hillAmp * 0.9 + c.ridgeAmp * 0.5) continue;
           if (slopeAt(tx, tz) > 0.6) continue;
           if (nCone + nRound + nTrunk > MAX_TREES * 2) break;
@@ -2143,7 +2144,7 @@ export class World {
           if (nearTown(rx, rz)) continue;
           const rlf = landFieldAt(rx, rz); if (rlf < 8) continue;
           const rsub = subBiomeAt(rx, rz);
-          const rh = worldHeight(rx, rz); if (rh < 1.2) continue;
+          const rh = landY(rx, rz); if (rh < 1.2) continue;
           const s = h3 < 0.32 ? 0.16 + h3 * 0.9 : 0.55 + (h3 - 0.32) * 2.6;
           _dummy.position.set(rx, rh + s * 0.2, rz); _dummy.rotation.set(h1 * 3, h2 * 6.28, h3 * 2); _dummy.scale.set(s * (0.8 + h1 * 0.5), s * (0.55 + h2 * 0.5), s * (0.85 + h3 * 0.3)); _dummy.updateMatrix();
           this.rockMesh.setMatrixAt(nRock, _dummy.matrix);
@@ -2159,7 +2160,7 @@ export class World {
             if (nearTown(gx, gz)) continue;
             if (landFieldAt(gx, gz) < 10) continue;
             const gsub = subBiomeAt(gx, gz);
-            const gh = worldHeight(gx, gz); if (gh < 2) continue;
+            const gh = landY(gx, gz); if (gh < 2) continue;
             const tall = gsub.prop === 'reed' || gsub.prop === 'tallgrass' || gsub.prop === 'windgrass' || gsub.prop === 'dunegrass' || gsub.prop === 'palmgrass';
             const s = (0.7 + h3 * 1.3) * (tall ? 1.55 : 1);
             if (cold && gsub.splat[3] > 0.4) {
@@ -2184,7 +2185,7 @@ export class World {
           if (landFieldAt(px2, pz2) < 14) continue;
           const psub = subBiomeAt(px2, pz2);
           if (p3 > psub.propDensity * (lowScatter ? 0.6 : 0.85)) continue;
-          const ph = worldHeight(px2, pz2); if (ph < 2) continue;
+          const ph = landY(px2, pz2); if (ph < 2) continue;
           if (slopeAt(px2, pz2) > 0.55) continue;
           const prop = psub.prop;
           const grassProp = prop === 'reed' || prop === 'tallgrass' || prop === 'windgrass' || prop === 'dunegrass' || prop === 'palmgrass' || prop === 'flower' || prop === 'lilypad' || prop === 'snowdrift';
@@ -2199,7 +2200,8 @@ export class World {
           } else if (prop === 'crystal' || prop === 'starshard' || prop === 'spire' || prop === 'ice') {
             if (nCone >= MAX_TREES) continue;
             const s = 0.35 + p3 * 0.5;
-            _dummy.position.set(px2, ph + s * 1.6, pz2); _dummy.rotation.set(0, p1 * 6.28, 0.08); _dummy.scale.set(s * 1.5, s * 4.2, s * 1.5); _dummy.updateMatrix();
+            // The shared cone geometry starts at y = 0.05 (of its unit height): put its base on the ground, not in the air.
+            _dummy.position.set(px2, ph - s * 0.25, pz2); _dummy.rotation.set(0, p1 * 6.28, 0.08); _dummy.scale.set(s * 1.5, s * 4.2, s * 1.5); _dummy.updateMatrix();
             this.coneMesh.setMatrixAt(nCone, _dummy.matrix);
             _col.setHex(psub.ground.accent).lerp(_subCol.setHex(0xffffff), 0.25).multiplyScalar(0.8 + p2 * 0.3);
             this.coneMesh.setColorAt(nCone, _col); nCone++;
@@ -2229,13 +2231,13 @@ export class World {
           const tlook = subBiomeLookOf(subBiomeAt(lx, lz));
           const touch = tlook.landmark;
           if (!touch || q3 > touch.density * 2.2 * (lowScatter ? 0.6 : 1)) continue;
-          const ly = worldHeight(lx, lz); if (ly < 2) continue;
+          const ly = landY(lx, lz); if (ly < 2) continue;
           if (slopeAt(lx, lz) > 0.6) continue;
           const ts = touch.scale * (0.75 + q3 * 0.6);
           const kind = touch.kind;
           if (kind === 'iceShard' || kind === 'crystalSpire' || kind === 'starShard' || kind === 'emberCrack' || kind === 'lavaVent') {
             if (nCone >= MAX_TREES) continue;
-            _dummy.position.set(lx, ly + ts * 1.1, lz); _dummy.rotation.set(0, q1 * 6.28, 0.05); _dummy.scale.set(ts * 0.85, ts * 3.1, ts * 0.85); _dummy.updateMatrix();
+            _dummy.position.set(lx, ly - ts * 0.1, lz); _dummy.rotation.set(0, q1 * 6.28, 0.05); _dummy.scale.set(ts * 0.85, ts * 3.1, ts * 0.85); _dummy.updateMatrix();
             this.coneMesh.setMatrixAt(nCone, _dummy.matrix);
             _col.setHex(touch.color).multiplyScalar(0.95 + q2 * 0.35);
             this.coneMesh.setColorAt(nCone, _col); nCone++;
@@ -2249,7 +2251,7 @@ export class World {
               this.rockMesh.setMatrixAt(nRock, _dummy.matrix); _col.setHex(0x6a6658).lerp(_subCol.setHex(touch.color), 0.35); this.rockMesh.setColorAt(nRock, _col); nRock++;
             }
             if (nCone < MAX_TREES) {
-              _dummy.position.set(lx, ly + ts * 1.6, lz); _dummy.rotation.set(0, q1 * 6.28, 0); _dummy.scale.set(ts * 0.5, ts * 1.5, ts * 0.5); _dummy.updateMatrix();
+              _dummy.position.set(lx, ly - ts * 0.05, lz); _dummy.rotation.set(0, q1 * 6.28, 0); _dummy.scale.set(ts * 0.5, ts * 1.5, ts * 0.5); _dummy.updateMatrix();
               this.coneMesh.setMatrixAt(nCone, _dummy.matrix); _col.setHex(touch.color).multiplyScalar(1.15); this.coneMesh.setColorAt(nCone, _col); nCone++;
             }
           } else if (kind === 'glowCap' || kind === 'mushroomRing') {
