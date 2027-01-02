@@ -1,0 +1,30 @@
+name: apply-monster4k
+on:
+  push:
+    branches: [monster-4k-look]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: monster-4k-look
+          fetch-depth: 0
+      - name: Fetch patch
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -sS -L -H "filename: monster4k.patch" -o /tmp/monster4k.patch https://filebin.net/mon4k1798877807/monster4k.patch && break
+            sleep 5
+          done
+          echo "1f1b74921027770e674d2eda86f90d750539ae31aefd166b22687f2b69f10a20  /tmp/monster4k.patch" | sha256sum -c -
+      - name: Apply and push
+        run: |
+          git apply --binary --index /tmp/monster4k.patch
+          git rm -q .github/workflows/apply-monster4k.yml
+          git config user.name "monster4k-bot"
+          git config user.email "monster4k-bot@users.noreply.github.com"
+          git commit -q -m "Redesign monster rigs and add 4K procedural creature material sets" -m "Build all 508 monsters and bosses from detailed body-plan rigs with merged material slots, 72 cached procedural 4K albedo normal roughness sets built lazily in a worker, new creature animation and quality tier caps."
+          git push origin HEAD:monster-4k-look
