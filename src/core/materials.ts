@@ -97,7 +97,7 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
 
   // Cloth: weave normal, colour and roughness from Fabric030 (ambientCG CC0).
   const cloth = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(c.cloth).lerp(new THREE.Color(0xffffff), 0.04).multiplyScalar(0.82), roughness: 0.86, metalness: 0.0,
+    color: new THREE.Color(c.cloth).lerp(new THREE.Color(0xffffff), 0.04).multiplyScalar(0.82), vertexColors: true, roughness: 0.86, metalness: 0.0,
     normalMap: tex.clothNormal, normalScale: new THREE.Vector2(1.0, 1.0),
     sheen: 0.08, sheenRoughness: 0.8, sheenColor: new THREE.Color(c.glow).lerp(new THREE.Color(0xffffff), 0.2),
     envMapIntensity: 0.22
