@@ -1,7 +1,9 @@
 // Holiday boss models, built in code on the monster rig (same geometries, material helper and named parts as creatures.ts).
 // Every kit exposes named 'body', 'leg*', 'arm*', optional 'wing*' / 'tail' nodes, and one glowing 'weak' mesh (the weak point).
 import * as THREE from 'three';
-import { BOX, SPH, CONE, CYL, OCT, TOR, GEO_ROUNDED, std, add, collectRefs, type CreatureRefs } from './creatures';
+import { BOX, SPH, CONE, CYL, OCT, TOR, GEO_ROUNDED, add, collectRefs, type CreatureRefs } from './creatures';
+import { makeKitMats } from './creatureKitBase';
+import type { MonsterFamily, MonsterBody } from '../../shared/monsterLook';
 import type { HolidayBossDef } from '../../shared/holidayBosses';
 
 // Cached templates keyed by kit + palette + scale, so every respawn reuses the same geometry/materials (cloneCreature shares them).
@@ -17,7 +19,7 @@ export function getHolidayTemplate(def: HolidayBossDef): CreatureRefs {
 }
 
 const weakMat = (c1: number, c2: number): THREE.MeshStandardMaterial =>
-  new THREE.MeshStandardMaterial({ color: c1, emissive: c2, emissiveIntensity: 2.4, roughness: 0.22, metalness: 0.15 });
+  new THREE.MeshStandardMaterial({ color: c1, emissive: c2, emissiveIntensity: 1.25, roughness: 0.22, metalness: 0.15 });
 
 function leg(g: THREE.Group, i: number, x: number, y: number, z: number, len: number, thick: number, mat: THREE.Material, foot: THREE.Material, rz = 0): void {
   const l = new THREE.Group(); l.name = 'leg' + i; l.position.set(x, y, z); l.rotation.z = rz;
@@ -32,14 +34,25 @@ function tailPivot(g: THREE.Group, x: number, y: number, z: number): THREE.Group
   const t = new THREE.Group(); t.name = 'tail'; t.position.set(x, y, z); g.add(t); return t;
 }
 
+const HOLIDAY_FAMILY: Record<string, MonsterFamily> = {
+  stag: 'frost', clockdrake: 'astral', rosegolem: 'forest', eggtortoise: 'forest', bellgolem: 'ember', suncrab: 'sun',
+  lanternwyrm: 'astral', starjelly: 'astral', scarecrow: 'forest', jackolantern: 'ember', frostwolf: 'frost'
+};
+const HOLIDAY_BODY: Record<string, MonsterBody> = {
+  stag: 'quad', eggtortoise: 'quad', suncrab: 'quad', frostwolf: 'quad'
+};
+const HOLIDAY_METAL: Record<string, boolean> = { clockdrake: true, bellgolem: true, rosegolem: true };
+
 export function buildHolidayBoss(kit: string, palette: [number, number, number], scale: number): CreatureRefs {
   const g = new THREE.Group();
   const [c0, c1, c2] = palette;
-  const mMain = std(c0, 0.45, 0.35);
-  const mSec = std(c1, 0.4, 0.5);
-  const mDark = std(new THREE.Color(c0).multiplyScalar(0.4).getHex(), 0.75, 0.25);
-  const mLight = std(0xffffff, 0.55, 0.2);
-  const mGlow = new THREE.MeshStandardMaterial({ color: c2, emissive: c2, emissiveIntensity: 2.2, roughness: 0.3, metalness: 0.2 });
+  // Same 4K procedural material sets as the regular monsters: organic skin/hide/bone, gold metal trims and a shared glow.
+  const km = makeKitMats([c0, c1, c2], HOLIDAY_FAMILY[kit] ?? 'astral', HOLIDAY_BODY[kit] ?? 'biped');
+  const mMain = km.skin;
+  const mSec = HOLIDAY_METAL[kit] ? km.metal : kit === 'stag' ? km.bone : km.hide;
+  const mDark = km.dark;
+  const mLight = km.bone;
+  const mGlow = km.glow; mGlow.emissiveIntensity = 1.5;
   const mEye = new THREE.MeshBasicMaterial({ color: c2 });
   const mWeak = weakMat(c1, c2);
   let height = 3.2; let floats = false;
