@@ -45,7 +45,7 @@ export function monsterTexBudgetBytes(quality: QualityName): number {
   return monsterTexSetBytes(t.size) * t.maxSets;
 }
 
-export type SurfacePattern = 'fur' | 'leather' | 'bone' | 'stone' | 'crystal' | 'scale' | 'chitin' | 'feather';
+export type SurfacePattern = 'fur' | 'leather' | 'bone' | 'stone' | 'crystal' | 'scale' | 'chitin' | 'feather' | 'cloth';
 export type FamilyOverlay = 'rime' | 'moss' | 'ash' | 'sand' | 'salt' | 'star' | 'none';
 
 export interface MonsterSurfaceSpec {

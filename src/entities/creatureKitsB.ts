@@ -1,7 +1,7 @@
 // Quadruped and flyer creature rigs: layered chest, belly and hindquarters with fur and hide tufts, a wolf-like
 // head with jaw and teeth, four jointed legs with claws, a bushy tail, feathered wings with finger bones and a
 // detailed chest/neck for flyers.
-import { addClaws, addCrown, addFamilyAccents, addHead, antler, horn, type Kit } from './creatureKitBase';
+import { addClaws, addCrown, addFamilyAccents, addHead, antler, horn, wingSocket, type Kit } from './creatureKitBase';
 
 export function buildQuad(K: Kit): void {
   const body = K.bodyBag;
@@ -12,10 +12,13 @@ export function buildQuad(K: Kit): void {
   body.ell('hide', 0.37, 0.33, 0.6, 0, 1.43, 0.16);
   body.ell('skin', 0.45, 0.46, 0.6, 0, 1.57, -0.6);
   body.ell('hide', 0.2, 0.15, 1.0, 0, 2.0, -0.08);
-  // Shoulder and haunch muscles.
+  // Shoulder and haunch muscles with hard scapula and hip-crest planes for a readable silhouette.
   for (const sx of [-1, 1]) {
-    body.ell('hide', 0.22, 0.32, 0.34, sx * 0.37, 1.65, 0.46);
-    body.ell('hide', 0.22, 0.32, 0.34, sx * 0.39, 1.6, -0.62);
+    body.ell('hide', 0.24, 0.34, 0.36, sx * 0.4, 1.66, 0.46);
+    body.ell('hide', 0.24, 0.34, 0.36, sx * 0.42, 1.6, -0.62);
+    body.box('hide', 0.16, 0.42, 0.3, sx * 0.48, 1.78, 0.42, 0.2, 0, sx * 0.34); // shoulder blade plane
+    body.box('hide', 0.14, 0.36, 0.32, sx * 0.5, 1.74, -0.62, -0.15, 0, sx * 0.3); // hip crest
+    body.ell('skin', 0.2, 0.26, 0.24, sx * 0.3, 2.12, 0.36); // trapezius
     body.cone('hide', 0.13, 0.3, 0.12, sx * 0.34, 1.16, 0.28, 0.5, 0, sx * 0.4); // chest fur tufts
   }
   // Neck (sloping forward) and a mane ruff that frames the cheeks instead of burying the face.
@@ -96,6 +99,7 @@ export function buildQuad(K: Kit): void {
   }
   if (K.has('wings')) {
     for (const side of [-1, 1]) {
+      wingSocket(K, side, side * 0.4, 1.96, 0.12, 0.22);
       const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.4, 1.96, 0.12);
       wing.cyl('dark', 0.06, 0.9, 0.06, side * 0.36, 0.46, -0.1, -0.4, 0, side * -0.6);
       for (let i = 0; i < 3; i++) {
@@ -122,6 +126,13 @@ export function buildFlyer(K: Kit): void {
   body.ell('skin', 0.52, 0.5, 0.72, 0, 2.26, 0.1);
   body.ell('hide', 0.44, 0.4, 0.58, 0, 2.05, 0.26);
   body.ell('hide', 0.4, 0.36, 0.6, 0, 2.42, -0.1);
+  // Shoulder, hip and neck mass under the feather ruff.
+  for (const sx of [-1, 1]) {
+    body.ell('skin', 0.28, 0.3, 0.34, sx * 0.42, 2.3, 0.16);
+    body.ell('hide', 0.24, 0.26, 0.3, sx * 0.34, 2.04, -0.24);
+    body.box('hide', 0.15, 0.36, 0.26, sx * 0.48, 2.36, 0.1, 0.15, 0, sx * 0.3);
+  }
+  body.ell('skin', 0.3, 0.3, 0.3, 0, 2.34, 0.58);
   // Feathered neck ruff.
   for (let i = 0; i < 10; i++) {
     const a = (i / 10) * Math.PI * 2;
@@ -145,6 +156,7 @@ export function buildFlyer(K: Kit): void {
   }
   // Wings: bone arms, four finger bones, layered membranes and feathers.
   for (const side of [-1, 1]) {
+    wingSocket(K, side, side * 0.42, 2.42, 0.06, 0.26);
     const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.42, 2.42, 0.06);
     wing.cyl('dark', 0.075, 0.95, 0.07, side * 0.34, 0.3, -0.04, 0, 0, side * -0.7);
     wing.ell('dark', 0.12, 0.12, 0.12, side * 0.7, 0.6, -0.04);

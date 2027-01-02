@@ -30,6 +30,130 @@ const mixNum = (a: number, b: number, t: number): number => a + (b - a) * t;
 interface Smp { h: number; l: number; r: number; dark: number; light: number; }
 const _s: Smp = { h: 0.5, l: 0.9, r: 1, dark: 0, light: 0 };
 
+// Full-resolution surface detail (pores, fur strands, scale rows, chitin ridges, stone cracks, cloth threads).
+// Added only above the 256 px phone base so the normal map carries real close-up relief at 2048 instead of a
+// smooth 8x upscale. Frequencies are in UV space, so every feature lands on several pixels at 2048.
+interface Fine { h: number; l: number; r: number; d: number; }
+const _f: Fine = { h: 0, l: 0, r: 0, d: 0 };
+function sampleFine(pat: SurfacePattern, x: number, y: number, seed: number): Fine {
+  const f = _f; f.h = 0; f.l = 0; f.r = 0; f.d = 0;
+  switch (pat) {
+    case 'fur': {
+      // Directional clumps: long combed strands flow along the coat, tufts break the flow.
+      const warp = (pnoise(x, y, 10, 8, seed + 201) - 0.5) * 0.035;
+      const strand = pnoise(x + warp, y, 300, 24, seed + 203);
+      const clump = pnoise(x + warp * 1.6, y, 96, 28, seed + 205);
+      const tip = pnoise(x + warp * 2.2, y, 520, 70, seed + 207);
+      f.h = (strand - 0.5) * 0.055 + (clump - 0.5) * 0.03 + (tip - 0.5) * 0.015;
+      f.l = (strand - 0.5) * 0.18 + (clump - 0.5) * 0.14 + (tip - 0.5) * 0.06;
+      f.d = clump < 0.32 ? 0.14 : 0;
+      f.r = (strand - 0.5) * 0.16;
+      break;
+    }
+    case 'leather': {
+      // Skin: pitted pores, pebbled grain and fine tension creases.
+      const pore = pnoise(x, y, 360, 360, seed + 211);
+      const grain = pnoise(x, y, 170, 170, seed + 213);
+      const crease = pnoise(x, y, 24, 70, seed + 215);
+      const poreD = pore > 0.84 ? (pore - 0.84) / 0.16 : 0;
+      f.h = (grain - 0.5) * 0.045 + (crease - 0.5) * 0.03 - poreD * 0.05;
+      f.l = (grain - 0.5) * 0.16 - poreD * 0.24 + (crease - 0.5) * 0.08;
+      f.d = poreD * 0.5;
+      f.r = (grain - 0.5) * 0.14 + poreD * 0.2;
+      break;
+    }
+    case 'scale': {
+      // Overlapping rows: fine growth striations inside each scale and sharp row edges.
+      const sx = x * 16, sy = y * 20 + (Math.floor(sx) % 2) * 0.5;
+      const fx = sx - Math.floor(sx), fy = sy - Math.floor(sy);
+      const edge = sstep(0.78, 0.98, Math.abs(fx - 0.5) * 0.95 + Math.abs(fy - 0.5) * 0.95);
+      const stri = pnoise(x, y, 460, 120, seed + 221);
+      const micro = pnoise(x, y, 150, 190, seed + 223);
+      f.h = (stri - 0.5) * 0.04 + (micro - 0.5) * 0.02 - edge * 0.07;
+      f.l = (stri - 0.5) * 0.13 + (micro - 0.5) * 0.1 - edge * 0.26;
+      f.d = edge * 0.55;
+      f.r = (stri - 0.5) * 0.12 + edge * 0.15;
+      break;
+    }
+    case 'chitin': {
+      // Hard shell ridges: stacked growth ridges, pores and polished highlights.
+      const ridge = 0.5 + 0.5 * Math.sin((x * 34 + Math.sin(y * 18) * 0.35) * Math.PI * 2);
+      const ridge2 = pnoise(x, y, 42, 210, seed + 231);
+      const pore = pnoise(x, y, 240, 240, seed + 233);
+      const pit = pore > 0.86 ? (pore - 0.86) / 0.14 : 0;
+      f.h = (ridge - 0.5) * 0.035 + (ridge2 - 0.5) * 0.045 - pit * 0.05;
+      f.l = (ridge - 0.5) * 0.1 + (ridge2 - 0.5) * 0.16 - pit * 0.2;
+      f.d = pit * 0.45;
+      f.r = (ridge - 0.5) * 0.16 + pit * 0.18;
+      break;
+    }
+    case 'stone': {
+      // Rock grain, grit and branching hairline cracks.
+      const grit = pnoise(x, y, 420, 420, seed + 241);
+      const grain = pnoise(x, y, 190, 190, seed + 243);
+      const cr = ridged(pnoise(x, y, 34, 34, seed + 245));
+      const crack = sstep(0.9, 0.99, cr);
+      const cr2 = ridged(pnoise(x, y, 78, 78, seed + 247));
+      const hair = sstep(0.93, 1.0, cr2);
+      f.h = (grit - 0.5) * 0.04 + (grain - 0.5) * 0.045 - crack * 0.08 - hair * 0.04;
+      f.l = (grit - 0.5) * 0.13 + (grain - 0.5) * 0.16 - crack * 0.3 - hair * 0.14;
+      f.d = clamp01(crack * 0.8 + hair * 0.4);
+      f.r = (grit - 0.5) * 0.16 + crack * 0.12;
+      break;
+    }
+    case 'bone': {
+      // Porous bone grain with hairline fissures.
+      const pit = pnoise(x, y, 300, 300, seed + 251);
+      const grain = pnoise(x, y, 140, 140, seed + 253);
+      const fis = sstep(0.92, 1.0, ridged(pnoise(x, y, 46, 46, seed + 255)));
+      const pitD = pit > 0.85 ? (pit - 0.85) / 0.15 : 0;
+      f.h = (grain - 0.5) * 0.04 - pitD * 0.045 - fis * 0.05;
+      f.l = (grain - 0.5) * 0.14 - pitD * 0.22 - fis * 0.24;
+      f.d = clamp01(pitD * 0.6 + fis * 0.7);
+      f.r = (grain - 0.5) * 0.14;
+      break;
+    }
+    case 'feather': {
+      // Fine barbs branching off each feather shaft.
+      const row = y * 12 + Math.sin(x * Math.PI * 2 * 3) * 0.25;
+      const fy = row - Math.floor(row);
+      const fxw = x * 9 + (Math.floor(row) % 2) * 0.5;
+      const fx = fxw - Math.floor(fxw);
+      const barb = 0.5 + 0.5 * Math.sin((fy * 70 + fx * 22) * Math.PI * 2);
+      const fine = pnoise(x, y, 380, 60, seed + 261);
+      f.h = (barb - 0.5) * 0.035 + (fine - 0.5) * 0.025;
+      f.l = (barb - 0.5) * 0.12 + (fine - 0.5) * 0.09;
+      f.r = (fine - 0.5) * 0.12;
+      break;
+    }
+    case 'crystal': {
+      // Facet shimmer lines and internal growth bands.
+      const facet = pnoise(x, y, 120, 120, seed + 271);
+      const band = 0.5 + 0.5 * Math.sin((x * 26 + y * 18 + facet * 2) * Math.PI * 2);
+      const spark = pnoise(x, y, 380, 380, seed + 273);
+      f.h = (band - 0.5) * 0.035 + (spark - 0.5) * 0.03;
+      f.l = (band - 0.5) * 0.12 + (spark - 0.5) * 0.14;
+      f.r = (spark - 0.5) * 0.2;
+      break;
+    }
+    case 'cloth': {
+      // Woven cloth: individual threads, twist fibres and the over/under checker of the weave.
+      const N = 56;
+      const sx = x * N, sy = y * N;
+      const ix = Math.floor(sx), iy = Math.floor(sy);
+      const over = ((ix + iy) & 1) === 0;
+      const twist = over ? pnoise(x, y, 420, 56, seed + 281) : pnoise(x, y, 56, 420, seed + 283);
+      const fibre = pnoise(x, y, 520, 520, seed + 285);
+      f.h = (over ? 0.03 : -0.03) * (twist - 0.5) + (fibre - 0.5) * 0.03;
+      f.l = (twist - 0.5) * 0.18 + (fibre - 0.5) * 0.09;
+      f.d = twist < 0.3 ? 0.12 : 0;
+      f.r = (fibre - 0.5) * 0.14;
+      break;
+    }
+  }
+  return f;
+}
+
 function samplePattern(pat: SurfacePattern, x: number, y: number, seed: number, baseRough: number): Smp {
   const s = _s;
   s.dark = 0; s.light = 0; s.r = baseRough;
@@ -132,6 +256,24 @@ function samplePattern(pat: SurfacePattern, x: number, y: number, seed: number, 
       s.r = baseRough * (0.88 + (grit - 0.5) * 0.22 + crack * 0.1);
       break;
     }
+  case 'cloth': {
+      // Woven cloth: over-under threads with deep shadow grooves between them.
+      const N = 56;
+      const sx = x * N, sy = y * N;
+      const ix = Math.floor(sx), iy = Math.floor(sy);
+      const fx = sx - ix, fy = sy - iy;
+      const over = ((ix + iy) & 1) === 0;
+      const wx = Math.sin(Math.PI * fx), wy = Math.sin(Math.PI * fy);
+      const weave = over ? wx * (0.55 + 0.45 * wy) : wy * (0.55 + 0.45 * wx);
+      const groove = weave < 0.18 ? (0.18 - weave) / 0.18 : 0;
+      const thread = pnoise(x, y, 168, 168, seed + 91);
+      s.h = 0.3 + weave * 0.46 + (thread - 0.5) * 0.06;
+      s.l = 0.8 + weave * 0.26 - groove * 0.34 + (thread - 0.5) * 0.12 + (soft - 0.5) * 0.06;
+      s.dark = clamp01(groove * 0.85 + (thread < 0.3 ? 0.15 : 0));
+      s.light = clamp01((weave - 0.72) * 1.6) * 0.5;
+      s.r = baseRough * (0.84 + weave * 0.12 + groove * 0.22);
+      break;
+    }
     case 'crystal': {
       // Faceted mineral: angular plates, bright edges and inner veins.
       const plate = pnoise(x, y, 10, 10, seed + 71);
@@ -228,6 +370,8 @@ export function generateMonsterMaps(spec: MonsterSurfaceSpec, size: number): Mon
     albedo = new Uint8Array(n * 4);
     height = new Float32Array(n);
     const scale = baseSize / size;
+    // Phone low tier (256) stays a clean base; from medium up the fine detail layer ramps in.
+    const detail = clamp01((size - 256) / 256);
     for (let py = 0; py < size; py++) {
       const fy = (py + 0.5) * scale - 0.5;
       const y0 = Math.floor(fy), ty = fy - y0;
@@ -241,9 +385,15 @@ export function generateMonsterMaps(spec: MonsterSurfaceSpec, size: number): Mon
         const o00 = i00 * 4, o10 = i10 * 4, o01 = i01 * 4, o11 = i11 * 4;
         const i = py * size + px;
         const m2 = hash2i(px >> 1, py >> 1, spec.seed + 403) - 0.5;
-        // Only low-amplitude 2x2 grain: per-pixel noise in the height field turned the normal map into static at 4K.
-        height[i] = clamp01(heightB[i00] * w00 + heightB[i10] * w10 + heightB[i01] * w01 + heightB[i11] * w11 + m2 * 0.014);
-        const tone = 1 + m2 * 0.07;
+        let hFine = 0, lFine = 0, dFine = 0;
+        if (detail > 0) {
+          const fd = sampleFine(spec.pattern, px / size, py / size, spec.seed);
+          hFine = fd.h * detail; lFine = fd.l * detail; dFine = fd.d * detail;
+        }
+        // Fine pattern detail at output resolution (pores, strands, scale edges, cracks, weave) on top of the
+        // smooth 256 px base, plus low-amplitude 2x2 grain. Keeps close-ups crisp without turning into static.
+        height[i] = clamp01(heightB[i00] * w00 + heightB[i10] * w10 + heightB[i01] * w01 + heightB[i11] * w11 + m2 * 0.012 + hFine);
+        const tone = 1 + m2 * 0.05 + lFine - dFine * 0.35;
         const o = i * 4;
         for (let k = 0; k < 3; k++) {
           const c = albedoB[o00 + k] * w00 + albedoB[o10 + k] * w10 + albedoB[o01 + k] * w01 + albedoB[o11 + k] * w11;
