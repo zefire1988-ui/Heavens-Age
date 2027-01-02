@@ -1074,14 +1074,134 @@ function kitMantle(t: Bin, look: ClassLook, c: KitCtx): void {
   }
 }
 
+/** Hood fit in torso space (the head centre sits at torso y 0.97, the skull front at z 0.158, the ears at x ±0.117).
+ * The hood is a hood-shaped cloth shell: covered crown and brow, a wider arched face opening, open lower front so the
+ * ears and jaw stay free, and a soft fold at the back. */
+export const HOOD_FIT = {
+  cx: 0, cy: 0.975, cz: -0.022, rx: 0.200, ry: 0.255, rz: 0.215,
+  thetaBrow: 1.12, thetaOpen: 1.62, thetaMax: 2.34, openHalf: 1.02,
+  ringThetas: [0.16, 0.42, 0.68, 0.90, 1.04, 1.12, 1.28, 1.44, 1.62, 1.86, 2.10, 2.34],
+  lowRingThetas: [0.16, 0.68, 0.90, 1.12, 1.28, 1.44, 1.62, 1.86, 2.10, 2.34],
+  cols: 16, trimHalf: 0.085, trimReach: 0.012,
+  cowlTop: 0.82, cowlHeight: 0.15, cowlRadiusTop: 0.165, cowlRadiusBottom: 0.235, cowlZ: -0.045, cowlSquash: 0.88,
+} as const;
+
+const hoodSmooth = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** Half-angle of the face opening at height theta: closed over the crown and brow, arching open below the brow. */
+export function hoodOpeningHalf(theta: number, f = HOOD_FIT): number { return f.openHalf * hoodSmooth(f.thetaBrow, f.thetaOpen, theta); }
+/** Point on the hood shell in torso space. a = 0 is the face front (+Z), a = PI is the back. */
+export function hoodShellPoint(theta: number, a: number, f = HOOD_FIT): THREE.Vector3 {
+  const s = Math.sin(theta), c = Math.cos(theta);
+  return new THREE.Vector3(f.cx + f.rx * s * Math.sin(a), f.cy + f.ry * c, f.cz + f.rz * s * Math.cos(a));
+}
+
+/** Hood shell geometry (torso space): closed crown, arched face opening, open lower front, draped sides and back. */
+export function makeClassHoodGeo(f = HOOD_FIT, low = false): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const n = low ? 12 : f.cols;
+  const thetas = low ? f.lowRingThetas : f.ringThetas;
+  // Top pole.
+  pos.push(f.cx, f.cy + f.ry, f.cz); uv.push(0.5, 0);
+  const ringRows = thetas.length;
+  for (let j = 0; j < ringRows; j++) {
+    const u = j / (ringRows - 1);
+    const theta = thetas[j];
+    const w = hoodOpeningHalf(theta, f);
+    const a0 = w, a1 = Math.PI * 2 - w;
+    for (let i = 0; i <= n; i++) {
+      const a = a0 + (a1 - a0) * (i / n);
+      const p = hoodShellPoint(theta, a, f);
+      pos.push(p.x, p.y, p.z); uv.push(i / n, 0.12 + u * 0.88);
+    }
+  }
+  const rowStart = (j: number): number => 1 + j * (n + 1);
+  // Cap from the top pole to the first ring.
+  for (let i = 0; i < n; i++) idx.push(0, rowStart(0) + i + 1, rowStart(0) + i);
+  // Bands between rings (outward winding).
+  for (let j = 0; j < ringRows - 1; j++) {
+    for (let i = 0; i < n; i++) {
+      const a = rowStart(j) + i, b = rowStart(j + 1) + i, c = a + 1, d = b + 1;
+      idx.push(a, b, c, b, d, c);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+/** Trim ribbon that follows the face opening rim on the hood shell (same bronze trim colour), in torso space. */
+export function makeClassHoodTrimGeo(f = HOOD_FIT, low = false): THREE.BufferGeometry {
+  const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+  const steps = low ? 7 : 12;
+  const seam: { theta: number; a: number; sgn: number }[] = [];
+  // From the lower right rim up around the brow arch and down to the lower left rim.
+  for (let i = 0; i <= steps; i++) { const theta = f.thetaMax + (f.thetaBrow - f.thetaMax) * (i / steps); seam.push({ theta, a: hoodOpeningHalf(theta, f), sgn: 1 }); }
+  for (let i = 1; i <= steps; i++) { const theta = f.thetaBrow + (f.thetaMax - f.thetaBrow) * (i / steps); seam.push({ theta, a: -hoodOpeningHalf(theta, f), sgn: -1 }); }
+  const k = 1 + f.trimReach / ((f.rx + f.rz) * 0.5);
+  for (let s = 0; s < seam.length; s++) {
+    const q = seam[s];
+    // Column 0 is the opening side, column 1 the cloth side, so both rims wind outward.
+    for (const d of [-q.sgn * f.trimHalf, q.sgn * f.trimHalf]) {
+      const p = hoodShellPoint(q.theta, q.a + d, f);
+      p.x = f.cx + (p.x - f.cx) * k; p.z = f.cz + (p.z - f.cz) * k;
+      pos.push(p.x, p.y, p.z); uv.push(0.5 + d, s / seam.length);
+    }
+  }
+  for (let s = 0; s < seam.length - 1; s++) {
+    const a = s * 2, b = a + 1, c = a + 2, d = a + 3;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
 /** Open-front cloth hood around the head, built in torso space (head centre is torso y 0.9 + 0.07). */
-function kitHood(t: Bin, m: ArmorMats, trim: boolean): void {
-  // Opening faces +Z (the face): the gap is centred on phi = PI/2.
-  const g = new THREE.SphereGeometry(1, 16, 11, Math.PI * 0.86, Math.PI * 1.28, 0, Math.PI * 0.66);
-  t.add(g, m.cloth, 0, 0.985, -0.02, 0.06, 0, 0, 0.178, 0.215, 0.19);
-  t.add(cone(0.085, 0.3, 8), m.cloth, 0, 1.03, -0.2, 0.95, 0, 0);
-  t.add(cyl(0.17, 0.24, 0.2, 14, true), m.cloth, 0, 0.82, -0.02, 0, 0, 0, 1, 1, 0.9);
-  if (trim) t.b(tor(0.155, 0.011, 20, 6), 0, 0.935, 0.155, 0.42, 0, 0, 1, 1, 1);
+function kitHood(t: Bin, m: ArmorMats, trim: boolean, low = false): void {
+  t.add(makeClassHoodGeo(HOOD_FIT, low), m.cloth, 0, 0, 0);
+  // Soft fold at the back: one broad, low cloth fold draped at the nape, tilted off-centre (no cone spike).
+  t.add(sph(12, 7), m.cloth, 0, 0.925, -0.212, 0.35, 0, 0.12, 0.175, 0.065, 0.04);
+  // Shoulder cowl sits below the jaw so the chin and mouth stay clear.
+  const f = HOOD_FIT;
+  t.add(cyl(f.cowlRadiusTop, f.cowlRadiusBottom, f.cowlHeight, 12, true), m.cloth, 0, f.cowlTop - f.cowlHeight / 2, f.cowlZ, 0, 0, 0, 1, 1, f.cowlSquash);
+  if (trim) t.b(makeClassHoodTrimGeo(HOOD_FIT, low), 0, 0, 0);
+}
+
+/** Tiara fit data in head space (headCore local). The band is a torus in the XZ plane at y 0.178; the side spikes
+ *  start on the band centre line and taper out along the band line to a point. */
+export const TIARA_FIT = {
+  bandRadius: 0.126, bandTube: 0.008, bandY: 0.178, bandZ: -0.005,
+  spikeAngle: 0.68, spikeHeight: 0.15, spikeBaseRadius: 0.019, spikeSink: 0.004, spikeTilt: 0.62, spikeForward: 0.10,
+} as const;
+
+export interface TiaraSideSpike {
+  sx: number;
+  base: THREE.Vector3;
+  axis: THREE.Vector3;
+  tip: THREE.Vector3;
+  baseRadius: number;
+  height: number;
+}
+
+/** Both side spikes of the tiara. Their base centres sit on the band ring and their axes point up and outward, so
+ *  each spike continues the band line and ends in a single apex. */
+export function tiaraSideSpikes(): TiaraSideSpike[] {
+  const f = TIARA_FIT;
+  const cy = Math.cos(f.spikeTilt), sy = Math.sin(f.spikeTilt);
+  const fy = Math.cos(f.spikeForward), fz = Math.sin(f.spikeForward);
+  const out: TiaraSideSpike[] = [];
+  for (const sx of [-1, 1]) {
+    const a = sx * f.spikeAngle;
+    const base = new THREE.Vector3(Math.sin(a) * f.bandRadius, f.bandY, f.bandZ + Math.cos(a) * f.bandRadius);
+    const axis = new THREE.Vector3(sx * sy, cy * fy, cy * fz).normalize();
+    const tip = base.clone().addScaledVector(axis, f.spikeHeight - f.spikeSink);
+    out.push({ sx, base, axis, tip, baseRadius: f.spikeBaseRadius, height: f.spikeHeight });
+  }
+  return out;
 }
 
 /** Crown, tiara or antlers, in head space (the skull in head space sits at y 0.07 with radii 0.104 / 0.147 / 0.137). */
@@ -1096,9 +1216,13 @@ function kitHeadgear(hc: Bin, look: ClassLook, c: KitCtx): void {
     hc.b(tor(0.131, 0.007, 22, 5), 0, 0.175, 0, Math.PI / 2, 0, 0);
     hc.add(octGeo, m.gem, 0, 0.19, 0.132, 0, 0, 0, 0.022, 0.028, 0.016);
   } else if (look.head === 'tiara') {
-    hc.g(tor(0.126, 0.008, 22, 6), 0, 0.178, -0.005, Math.PI / 2, 0, 0);
+    const f = TIARA_FIT;
+    hc.g(tor(f.bandRadius, f.bandTube, 22, 6), 0, f.bandY, f.bandZ, Math.PI / 2, 0, 0);
     hc.g(cone(0.032, 0.15, 6), 0, 0.245, 0.1, 0.2, 0, 0);
-    for (const sx of [-1, 1]) hc.g(cone(0.022, 0.09, 6), sx * 0.062, 0.212, 0.084, 0.15, 0, sx * -0.3);
+    for (const sp of tiaraSideSpikes()) {
+      const lift = sp.height / 2 - f.spikeSink;
+      hc.g(cone(sp.baseRadius, sp.height, 6), sp.base.x + sp.axis.x * lift, sp.base.y + sp.axis.y * lift, sp.base.z + sp.axis.z * lift, f.spikeForward, 0, sp.sx * -f.spikeTilt);
+    }
     hc.add(octGeo, m.gem, 0, 0.182, 0.124, 0, 0, 0, 0.022, 0.027, 0.016);
   } else if (look.head === 'antlers') {
     for (const sx of [-1, 1]) {
@@ -1949,7 +2073,7 @@ export class HeroRig {
       // Soft cloth trim line along the wavy capelet hem (bronze, follows the hem curve).
       t.add(loftClothGeo([[0.452, 0.331, 0.205, 0, 0.0, 0.211], [0.462, 0.335, 0.208, 0, 0.0, 0.214]], Math.max(14, Math.round(24 * Math.max(0.55, cfg.seg))), 1, { amp: 0.045, n: 8, n2: 13, phase: 0.4 }, 0.7, Math.PI * 2 - 1.4), m.armor, 0, 0, 0, 0, 0, 0, 1, 1, 1, pal.bronze);
     } else kitMantle(t, look, kit);
-    if (hoodUp) kitHood(t, m, trim);
+    if (hoodUp) kitHood(t, m, trim, this.detail === 'low');
     // Shoulder armor is the slim yoke trim stitched onto the sleeves (no bulky pauldrons on any look).
 
     if (longCoat) {
