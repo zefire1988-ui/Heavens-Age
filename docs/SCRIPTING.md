@@ -285,8 +285,11 @@ names are given for each item. Paths are relative to the repository root.
 - **Deploy**: Render Blueprint `render.yaml` (service `heavens-age`, build `npm ci --include=dev --no-audit
   --no-fund && npm run build`, start `npm start`, disk at `/var/data`, `DATABASE_PATH`, `HEAVENS_AGE_DATA_DIR`).
   The live site `https://heavens-age.onrender.com` rebuilds from `main`. See `DEPLOY.md` for env vars
-  (`POLAR_*`, `RESEND_API_KEY`, `MAIL_FROM`, `GOOGLE_CLIENT_*`, `BADWORDS_FILE`), GM account creation and the
-  Fly.io / Docker alternative. Never commit secrets, the database or `data/`.
+  (`POLAR_*`, `BREVO_API_KEY`, `RESEND_API_KEY`, `MAIL_FROM`, `GOOGLE_CLIENT_*`, `BADWORDS_FILE`), GM account creation and the
+  Fly.io / Docker alternative. Never commit secrets, the database or `data/`. Mail sender: Brevo is primary
+  (`BREVO_API_KEY` + plain `MAIL_FROM`, free plan, 300 mails a day, no card); Resend (`RESEND_API_KEY`) is the
+  fallback when Brevo is missing or fails. Render's free plan blocks outbound SMTP ports, so only the Brevo and
+  Resend HTTPS REST APIs are used (no SMTP, no nodemailer).
 
 ---
 
