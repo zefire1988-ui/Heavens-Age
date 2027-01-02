@@ -1,7 +1,7 @@
 // HUD, loading screen, chat, minimap and panel routing. The login and character screens live in src/core/startflow.ts. Heavy panels live in ./panels (lazy-loaded).
 import type { Game, GameUi, InteractTarget } from '../core/game';
 import type { DungeonDef, QuestDef } from '../../shared/types';
-import { CONTINENTS, ATTR_INFO, JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL } from '../../shared/constants';
+import { CONTINENTS, ATTR_INFO, JOB_LINES, LEVEL_CAP, REBIRTH_LEVEL, continentCenter } from '../../shared/constants';
 import { skillsFor, BASIC_ATTACKS } from '../../shared/jobs';
 import { formatCoins } from '../../shared/formulas';
 import type { Panels } from './panels';
@@ -14,6 +14,7 @@ import { promptText } from '../../shared/npcPrompt';
 import { clearChunkReloadMark, isChunkLoadError, recoverChunkLoad } from '../core/chunkReload';
 import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
 import { safeZoneRadius } from '../core/spawnRules';
+import { drawContinentMap } from './mapShape';
 
 /** Idle time before the HUD fades to half (ms). */
 const HUD_DIM_IDLE_MS = 4000;
@@ -879,6 +880,9 @@ export class UI implements GameUi {
     bg.addColorStop(0, 'rgba(34,58,84,0.92)'); bg.addColorStop(1, 'rgba(6,12,22,0.95)');
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
     ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // The continent's real coastline and sub-biome regions around the hero.
+    const ctr = continentCenter(g.continentId);
+    drawContinentMap(ctx, g.continentId, cx + (ctr.x - 2000 - g.pos.x) * k, cy + (ctr.z - 2500 - g.pos.z) * k, 4000 * k, 5000 * k);
     // Grid rings.
     ctx.strokeStyle = 'rgba(160,200,240,0.14)'; ctx.lineWidth = 1;
     for (let r = 28; r < R; r += 28) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }

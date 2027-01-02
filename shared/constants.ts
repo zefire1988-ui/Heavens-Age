@@ -257,7 +257,7 @@ export const CONTINENTS: ContinentDef[] = [
   },
   {
     id: 2, name: 'Mirefen', biome: 'Misty swamp and fungal woods', blurb: 'Black water, glowing fungus, and ruins swallowed by the fen.',
-    levels: [35, 60], seed: 303, baseHeight: 16, hillAmp: 14, ridgeAmp: 28,
+    levels: [35, 60], seed: 303, baseHeight: 13, hillAmp: 14, ridgeAmp: 28,
     sky: { top: 0x162a2a, horizon: 0x7f9a82, sun: 0xe6f0d0, sunI: 2.3, ambI: 0.7, fog: 0x6c8378, fogDensity: 0.0024, waterDeep: 0x172a22, waterShallow: 0x4a6a4e },
     ground: { low: 0x2c3626, mid: 0x4f5c36, high: 0x64704a, rock: 0x454a44, sand: 0x5a5646, accent: 0x94c06a },
     tree: 'dead', treeDensity: 0.55, rockDensity: 0.4, grassDensity: 0.55,

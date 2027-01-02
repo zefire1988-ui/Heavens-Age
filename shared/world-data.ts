@@ -2,6 +2,8 @@
 import { CONTINENTS, TOWN_PLACES, WORLD, continentCenter } from './constants';
 import { clamp, smoothstep, hash2 } from './rng';
 import { CITADEL_SPEC } from './citadelSpec';
+import { landFieldAt, SHORE_HEIGHT, SHORE_SLOPE, SEA_BED_HEIGHT } from './continentShapes';
+import { subBiomeAt } from './biomes';
 
 export interface TownFlat { x: number; z: number; y: number; r0: number; r1: number; id: string; continent: number; capital: boolean; }
 /** Flat plateau radii: a capital plateau covers its whole 500 m square (corner 353.6 m) plus margin; small towns keep 52/100. */
@@ -88,7 +90,38 @@ function rawContinentHeight(c: number, x: number, z: number): number {
   const ridgeRaw = fbm2(x * 0.0021, z * 0.0021, s + 17, 4);
   const ridge = Math.pow(1 - Math.abs(ridgeRaw * 2 - 1), 2.2);
   const edgeRidge = smoothstep(0.55, 0.9, Math.max(Math.abs(fbm2(x * 0.0014 + 11, z * 0.0014, s + 41, 3) - 0.5) * 2, 0));
-  return d.baseHeight + (broad - 0.5) * d.hillAmp + (hills - 0.5) * d.hillAmp * 0.9 + ridge * d.ridgeAmp * (0.35 + edgeRidge * 0.65);
+  const base = d.baseHeight + (broad - 0.5) * d.hillAmp + (hills - 0.5) * d.hillAmp * 0.9 + ridge * d.ridgeAmp * (0.35 + edgeRidge * 0.65);
+  // Each biome gets its own relief from the same four cheap noise fields (no extra noise calls).
+  switch (c) {
+    case 0: // Vardfjell: sharp glacial ridges and broken fjord highlands
+      return base + (ridge - 0.3) * 10 + Math.max(0, hills - 0.62) * d.ridgeAmp * 0.35;
+    case 1: // Sylvanor: soft rolling forest hills with broad green mounds
+      return base * 0.92 + Math.sin(broad * Math.PI * 2) * 3 + (hills - 0.5) * 4;
+    case 2: { // Mirefen: flat wetland broken by shallow bog pools that dip below the water line
+      const pool = smoothstep(0.42, 0.64, broad) * smoothstep(0.30, 0.60, hills);
+      return base - pool * 18;
+    }
+    case 3: { // Solmara: open gold plains with flat-topped mesas
+      const mesa = smoothstep(0.60, 0.64, broad + (hills - 0.5) * 0.12);
+      return base - 4 + mesa * 9;
+    }
+    case 4: // Frostspine: glacier shelves under sharp crevasse ridges
+      return base + smoothstep(0.35, 0.55, broad) * 6 + ridge * d.ridgeAmp * 0.25;
+    case 5: { // Emberreach: volcanic cones rising from ash flats
+      const cone = Math.pow(Math.max(0, 1 - Math.abs(broad - 0.5) * 5.6), 2);
+      return base + cone * 16;
+    }
+    case 6: { // Stormreach: stepped sea cliffs with flat terraces
+      const stepped = broad * 0.35 + (Math.floor(broad * 5) / 5) * 0.65;
+      return base + (stepped - broad) * d.hillAmp * 1.2;
+    }
+    case 7: { // Sah'Rim: red canyon plateau cut by narrow channels
+      const cut = Math.pow(Math.max(0, 1 - Math.abs(hills - 0.5) * 7.5), 2);
+      return base + smoothstep(0.48, 0.68, broad) * 8 - cut * 11;
+    }
+    default: // Aetheris: crystal spires and sharp star-broken peaks
+      return base + Math.pow(ridge, 2.2) * d.ridgeAmp * 0.55 + Math.max(0, hills - 0.66) * 26;
+  }
 }
 
 export function continentAt(x: number, z: number): number {
@@ -119,6 +152,17 @@ export function worldHeight(x: number, z: number): number {
   if (wr > 0 && wu > 0) h += rawContinentHeight(Math.max(0, row - 1) * 3 + Math.min(2, col + 1), x, z) * wr * wu;
   if (wl > 0 && wd > 0) h += rawContinentHeight(Math.min(2, row + 1) * 3 + Math.max(0, col - 1), x, z) * wl * wd;
   if (wr > 0 && wd > 0) h += rawContinentHeight(Math.min(2, row + 1) * 3 + Math.min(2, col + 1), x, z) * wr * wd;
+
+  // Coastline: land rises to the shore shelf, the sea outside falls below the water plane. The shore stays
+  // walkable (at least SHORE_HEIGHT) and the sea bed is always under the water surface.
+  const land = landFieldAt(x, z);
+  if (land < 0) {
+    const t = smoothstep(0, SHORE_SLOPE, -land);
+    h = SHORE_HEIGHT + (SEA_BED_HEIGHT - SHORE_HEIGHT) * t;
+  } else if (h < SHORE_HEIGHT) {
+    const inland = smoothstep(0, 140, land);
+    h = SHORE_HEIGHT + (h - SHORE_HEIGHT) * inland;
+  }
 
   // Town plateaus.
   for (let i = 0; i < TOWN_FLATS.length; i++) {
@@ -165,20 +209,44 @@ export function hexToLinear(hex: number, out: [number, number, number]): void {
 // Ground color at a world point. Writes linear RGB into out.
 export function groundColor(x: number, z: number, h: number, slope: number, out: [number, number, number], tmp: [number, number, number], tmp2: [number, number, number]): void {
   const c = CONTINENTS[continentAt(x, z)];
+  const land = landFieldAt(x, z);
+  if (land < 0) {
+    // Sea bed: pale sand near the shore fading into the continent's deep water colour.
+    const depth = clamp(-land / 90, 0, 1);
+    hexToLinear(c.ground.sand, tmp); hexToLinear(c.sky.waterDeep, tmp2);
+    out[0] = tmp[0] * 0.42 + (tmp2[0] - tmp[0] * 0.42) * depth;
+    out[1] = tmp[1] * 0.42 + (tmp2[1] - tmp[1] * 0.42) * depth;
+    out[2] = tmp[2] * 0.42 + (tmp2[2] - tmp[2] * 0.42) * depth;
+    return;
+  }
   const g = c.ground;
+  const sb = subBiomeAt(x, z);
+  const sg = sb.ground;
   const n = fbm2(x * 0.02, z * 0.02, c.seed + 5, 2);
   const band = clamp((h - c.baseHeight + 10) / (c.hillAmp * 1.3 + c.ridgeAmp * 0.45), 0, 1);
-  let a: number, b: number, t: number;
-  if (band < 0.45) { a = g.low; b = g.mid; t = band / 0.45; }
-  else { a = g.mid; b = g.high; t = (band - 0.45) / 0.55; }
-  hexToLinear(a, tmp); hexToLinear(b, tmp2);
-  out[0] = tmp[0] + (tmp2[0] - tmp[0]) * t;
-  out[1] = tmp[1] + (tmp2[1] - tmp[1]) * t;
-  out[2] = tmp[2] + (tmp2[2] - tmp[2]) * t;
+  // Sub-biome palette blended with the continent palette so each region reads clearly while keeping the biome base.
+  const mix = 0.68 + (fbm2(x * 0.008, z * 0.008, c.seed + 71, 2) - 0.5) * 0.16;
+  const pick = (base: number, local: number, atmp: [number, number, number], btmp: [number, number, number], dst: [number, number, number]): void => {
+    hexToLinear(base, atmp); hexToLinear(local, btmp);
+    dst[0] = atmp[0] + (btmp[0] - atmp[0]) * mix;
+    dst[1] = atmp[1] + (btmp[1] - atmp[1]) * mix;
+    dst[2] = atmp[2] + (btmp[2] - atmp[2]) * mix;
+  };
+  if (band < 0.45) {
+    const t = band / 0.45;
+    pick(g.low, sg.low, tmp, tmp2, out);
+    pick(g.mid, sg.mid, tmp, tmp2, tmp);
+    out[0] += (tmp[0] - out[0]) * t; out[1] += (tmp[1] - out[1]) * t; out[2] += (tmp[2] - out[2]) * t;
+  } else {
+    const t = (band - 0.45) / 0.55;
+    pick(g.mid, sg.mid, tmp, tmp2, out);
+    pick(g.high, sg.high, tmp, tmp2, tmp);
+    out[0] += (tmp[0] - out[0]) * t; out[1] += (tmp[1] - out[1]) * t; out[2] += (tmp[2] - out[2]) * t;
+  }
   // Rock on steep faces and patches.
   const rockMix = clamp((slope - 0.38) * 2.2 + (n > 0.64 ? (n - 0.64) * 2.2 : 0), 0, 0.88);
   if (rockMix > 0) {
-    hexToLinear(g.rock, tmp);
+    pick(g.rock, sg.rock, tmp, tmp2, tmp);
     out[0] += (tmp[0] - out[0]) * rockMix;
     out[1] += (tmp[1] - out[1]) * rockMix;
     out[2] += (tmp[2] - out[2]) * rockMix;
@@ -186,10 +254,10 @@ export function groundColor(x: number, z: number, h: number, slope: number, out:
   // Accent crystals / snow sparkle patches on high ground.
   const accMix = clamp((band - 0.82) * 1.8 + (n < 0.24 ? 0.2 : 0), 0, 0.65);
   if (accMix > 0) {
-    hexToLinear(g.accent, tmp2);
-    out[0] += (tmp2[0] - out[0]) * accMix;
-    out[1] += (tmp2[1] - out[1]) * accMix;
-    out[2] += (tmp2[2] - out[2]) * accMix;
+    pick(g.accent, sg.accent, tmp, tmp2, tmp);
+    out[0] += (tmp[0] - out[0]) * accMix;
+    out[1] += (tmp[1] - out[1]) * accMix;
+    out[2] += (tmp[2] - out[2]) * accMix;
   }
   // Subtle world-space variation so large fields do not look flat.
   const v = 0.92 + (fbm2(x * 0.006, z * 0.006, c.seed + 31, 2) - 0.5) * 0.22;
