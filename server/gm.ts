@@ -12,6 +12,7 @@ import { ensureExt } from './quests';
 import { PETS, MOUNTS, findPet, findMount } from '../shared/pets';
 import { FASHION_SETS, findFashion } from '../shared/fashion';
 import { continentAt } from '../shared/world-data';
+import { GM_ZONE_TELEPORT_MESSAGE } from '../shared/continentZones';
 
 export interface GmCtx { announce: (text: string) => void; kick: (name: string) => string | null; mute: (name: string) => string | null; spawn: (monsterId: string) => string | null; }
 
@@ -53,7 +54,7 @@ const HELP = [
   '/givestone <id> [count] — give an upgrade stone',
   '/givecoins <amount> — add Omega Coins',
   '/setlevel <n> — set your level (1-200)',
-  '/teleport <x> <y> <z> — teleport to world coordinates',
+  '/teleport <x> <y> <z> — teleport within your current continent',
   '/spawn <monsterId> — spawn a monster near you',
   '/heal — restore your health and mana',
   '/invisible — toggle GM invisibility',
@@ -132,6 +133,8 @@ export function runGmCommand(account: any, rawCmd: string, ctx: GmCtx): GmResult
       if (![x, y, z].every(Number.isFinite)) return deny('Usage: /teleport <x> <y> <z>');
       const cx = Math.max(-5950, Math.min(5950, x)), cz = Math.max(-7450, Math.min(7450, z));
       const continent = continentAt(cx, cz);
+      // Zones are closed: GM teleport stays on the GM's current continent. Cross-zone travel uses a citadel crystal.
+      if (continent !== continentAt(save.pos.x, save.pos.z)) return deny(GM_ZONE_TELEPORT_MESSAGE);
       save.pos = { x: cx, y: Number.isFinite(y) ? y : 26, z: cz, yaw: save.pos?.yaw ?? 0 };
       ensureExt(save); save.flags['pos_continent'] = continent;
       return done(`Teleported to (${cx.toFixed(0)}, ${y.toFixed(0)}, ${cz.toFixed(0)}) on continent ${continent}.`, { teleport: { x: cx, y, z: cz, continent } });

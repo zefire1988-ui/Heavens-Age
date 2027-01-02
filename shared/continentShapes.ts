@@ -2,6 +2,10 @@
 // its own outline: headlands, bays, fjords, canyons or broken shores, with sea between it and its neighbours.
 // The shape is a cheap closed-form field (a superellipse radius with a few fixed angular terms), so the terrain
 // generator, the scenery scatter, the spawner, the map and the tests all read the same outline without arrays.
+//
+// Zones: every outline stops at least SEA_CHANNEL_HALF short of its cell edge, so every continent is an island
+// with SEA_CHANNEL_MIN of open sea between it and any other continent. Walking cannot leave a zone: the sea is
+// not walkable and clampWalkStep also refuses to enter another continent's grid cell.
 import { WORLD, continentCenter } from './constants';
 
 /** Sea level of the drawn water plane in world.ts (metres). Land edges stand above this. */
@@ -102,6 +106,11 @@ const SHAPES: readonly ShapeDef[] = [
 
 const CELL_HALF_X = WORLD.contW / 2;
 const CELL_HALF_Z = WORLD.contH / 2;
+/** Highest outline threshold allowed: leaves at least (1 - 0.97) * 2000 = 60 m of sea to the cell edge on every side. */
+const OUTLINE_MAX = 0.97;
+/** Minimum open-sea distance (m) between any land and its cell border, and between any two continents (120 m). */
+export const SEA_CHANNEL_HALF = Math.min(CELL_HALF_X, CELL_HALF_Z) * (1 - OUTLINE_MAX);
+export const SEA_CHANNEL_MIN = SEA_CHANNEL_HALF * 2;
 
 /** Gaussians are limited to +-3 sigma so distant features cost nothing and never overlap far away. */
 function gauss(theta: number, centre: number, width: number): number {
@@ -130,7 +139,7 @@ function outlineThreshold(def: ShapeDef, theta: number, u: number, v: number): n
   // Small coast roughness from two cheap waves, unique to the continent seed.
   const s = def.seed * 0.001;
   t += def.rough * (Math.sin(u * 17.0 + s) * Math.cos(v * 13.0 + s * 1.7) + 0.5 * Math.sin((u + v) * 29.0 + s * 2.3));
-  return t < 0.78 ? 0.78 : t > 0.985 ? 0.985 : t;
+  return t < 0.78 ? 0.78 : t > OUTLINE_MAX ? OUTLINE_MAX : t;
 }
 
 /**
@@ -160,6 +169,30 @@ export function landFieldAt(x: number, z: number): number {
 /** True when (x, z) is land of any continent. */
 export function isLandAt(x: number, z: number): boolean {
   return landFieldAt(x, z) >= 0;
+}
+
+/** Grid cell (continent index) that contains (x, z). Same math as continentAt in shared/world-data.ts. */
+function cellIndexAt(x: number, z: number): number {
+  const col = Math.max(0, Math.min(2, Math.floor((x - WORLD.minX) / WORLD.contW)));
+  const row = Math.max(0, Math.min(2, Math.floor((z - WORLD.minZ) / WORLD.contH)));
+  return row * 3 + col;
+}
+
+/**
+ * Clamps one walking step for a hero on `continent`. Writes the resulting x/z into `out` and returns it (no per-frame
+ * allocation). Two rules: the sea is not walkable (the step stops at the shoreline and slides along it), and a walking
+ * step can never enter another continent's grid cell (the zone border). Both checks are cheap closed-form lookups.
+ */
+export function clampWalkStep(continent: number, px: number, pz: number, nx: number, nz: number, out: { x: number; z: number }): { x: number; z: number } {
+  out.x = nx; out.z = nz;
+  if (landFieldAt(nx, nz) < 0 && landFieldAt(px, pz) >= 0) {
+    if (landFieldAt(nx, pz) >= 0) out.z = pz;
+    else if (landFieldAt(px, nz) >= 0) out.x = px;
+    else { out.x = px; out.z = pz; }
+  }
+  // Zone border: walking can never cross into another continent's cell, even if a coastline ever reached it.
+  if (cellIndexAt(out.x, out.z) !== continent) { out.x = px; out.z = pz; }
+  return out;
 }
 
 /** The outline threshold for a continent at world angle/coord (used by the map raster). */
