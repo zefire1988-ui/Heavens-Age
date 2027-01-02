@@ -22,6 +22,8 @@ import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
 import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
+import { landFieldAt, isLandAt } from '../../shared/continentShapes';
+import { subBiomeAt, subBiomeForMonster } from '../../shared/biomes';
 import { COURT_PROPS } from '../../shared/citadelSpec';
 import { pickTapInteract, NPC_TALK_RANGE } from './tapInteract';
 import { applyFloorSurface, CLIMB_LIMIT, STEP_LIMIT, stepOnFloor, type FallState, type FloorMoveResult, type FloorSample } from '../world/floorField';
@@ -1081,11 +1083,13 @@ export class Game {
       for (let tries = 0; tries < 12; tries++) { if (this.spawnOneMonster(true)) break; }
     }
   }
-  /** Picks the monster definition for one hunting-ground member: its pack's level, inside the ground's level band. */
-  private huntingMonster(list: MonsterDef[], ground: HuntingGround, level: number, seed: number): MonsterDef | null {
-    const band = list.filter((d) => d.level >= ground.levelMin && d.level <= ground.levelMax);
+  /** Picks the monster definition for one hunting-ground member: its pack's level and the sub-biome where it stands. */
+  private huntingMonster(list: MonsterDef[], ground: HuntingGround, level: number, seed: number, x: number, z: number): MonsterDef | null {
+    const here = subBiomeAt(x, z);
+    const local = list.filter((d) => subBiomeForMonster(this.continentId, d.habitat).id === here.id);
+    const band = local.filter((d) => d.level >= ground.levelMin && d.level <= ground.levelMax);
     const pool = band.filter((d) => d.level === level);
-    const use = pool.length > 0 ? pool : band.length > 0 ? band : list;
+    const use = pool.length > 0 ? pool : band;
     if (use.length === 0) return null;
     let best = use[0], bd = Math.abs(best.level - level);
     for (const d of use) { const dd = Math.abs(d.level - level); if (dd < bd) { bd = dd; best = d; } }
@@ -1105,9 +1109,11 @@ export class Game {
         for (let mi = 0; mi < pack.members.length; mi++) {
           const member = pack.members[mi];
           if (inTownSpawnExclusion(member.x, member.z, TOWN_FLATS)) continue;
+          if (!isLandAt(member.x, member.z) || landFieldAt(member.x, member.z) < 20) continue;
           const seed = ground.packs.length * 17 + pi * 7 + mi;
-          const def = this.huntingMonster(list, ground, member.level, seed);
+          const def = this.huntingMonster(list, ground, member.level, seed, member.x, member.z);
           if (!def) continue;
+          if (subBiomeAt(member.x, member.z).id !== subBiomeForMonster(this.continentId, def.habitat).id) continue;
           const mob = this.createMonsterMob(def, member.level === def.level ? undefined : member.level);
           mob.x = member.x; mob.z = member.z; mob.y = groundHeight(member.x, member.z);
           mob.homeX = mob.x; mob.homeZ = mob.z; mob.yaw = (seed * 1.7) % (Math.PI * 2);
@@ -1126,6 +1132,7 @@ export class Game {
       if (continentAt(x, z) !== this.continentId) continue;
       if (inTownSpawnExclusion(x, z, TOWN_FLATS)) continue;
       if (inHuntingGroundReserve(x, z)) continue;
+      if (landFieldAt(x, z) < 18) continue; // stay off the shore and out of the sea
       const y = groundHeight(x, z);
       if (y < 3 || slopeAt(x, z) > 0.55) continue;
       return { x, y, z };
@@ -1135,17 +1142,21 @@ export class Game {
   private spawnOneMonster(initial = false): boolean {
     const list = this.content.monstersByContinent[this.continentId];
     if (!list || list.length === 0) return false;
-    // Prefer monsters near the player's level.
-    const near = list.filter((d) => Math.abs(d.level - this.level) <= Math.max(6, this.level * 0.08));
-    const pool = near.length >= 3 ? near : list;
     const pt = this.pickSpawnPoint(initial ? 16 : 26, initial ? 36 : 52);
     if (!pt) return false;
+    // Only monsters whose own sub-biome covers the spawn point may spawn here.
+    const here = subBiomeAt(pt.x, pt.z);
+    const inSub = list.filter((d) => subBiomeForMonster(this.continentId, d.habitat).id === here.id);
+    if (inSub.length === 0) return false;
+    // Prefer monsters near the player's level.
+    const near = inSub.filter((d) => Math.abs(d.level - this.level) <= Math.max(6, this.level * 0.08));
+    const pool = near.length >= 3 ? near : inSub;
     // Starter zone (250 m around any town): only the town's low level band, small packs of 2-3, never elite/champion.
     const starter = starterTownAt(pt.x, pt.z);
     let spawnDef: MonsterDef;
     if (starter) {
       const band = starterLevelBand(starter);
-      const low = list.filter((d) => d.level >= band.min && d.level <= band.max);
+      const low = inSub.filter((d) => d.level >= band.min && d.level <= band.max);
       const use = low.length > 0 ? low : pool;
       spawnDef = use[Math.floor(Math.random() * use.length)];
     } else spawnDef = pool[Math.floor(Math.random() * pool.length)];
@@ -1164,6 +1175,7 @@ export class Game {
       if (continentAt(mx, mz) !== this.continentId) continue;
       if (inTownSpawnExclusion(mx, mz, TOWN_FLATS)) continue;
       if (inHuntingGroundReserve(mx, mz)) continue;
+      if (subBiomeAt(mx, mz).id !== here.id) continue; // each pack member stays in the monster's own sub-biome
       const mob = this.createMonsterMob(spawnDef);
       const roll = Math.random();
       // Elites and champions: tougher with a visible aura. Rewards and drop chances stay exactly the same.
@@ -2748,6 +2760,12 @@ export class Game {
       nx = clamp(nx, -17.5, 17.5); nz = clamp(nz, -33, 35);
     } else {
       nx = clamp(nx, -5950, 5950); nz = clamp(nz, -7450, 7450);
+      // The sea is not walkable: stop at the shoreline and slide along it.
+      if (landFieldAt(nx, nz) < 0 && landFieldAt(this.pos.x, this.pos.z) >= 0) {
+        if (landFieldAt(nx, this.pos.z) >= 0) nz = this.pos.z;
+        else if (landFieldAt(this.pos.x, nz) >= 0) nx = this.pos.x;
+        else { nx = this.pos.x; nz = this.pos.z; }
+      }
     }
     if (this.dungeon || this.arena) { this.pos.x = nx; this.pos.z = nz; this.heroSampleFresh = false; return; }
     const field = this.world.floorFieldAt(nx, nz);

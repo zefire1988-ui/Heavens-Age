@@ -2,6 +2,8 @@
 // Builds terrain chunk geometry off the main thread.
 import { worldHeight, groundColor } from '../../shared/world-data';
 import { CONTINENTS } from '../../shared/constants';
+import { landFieldAt } from '../../shared/continentShapes';
+import { subBiomeAt } from '../../shared/biomes';
 
 interface ChunkRequest { key: string; gen: number; x0: number; z0: number; size: number; seg: number; cont: number; }
 
@@ -59,10 +61,24 @@ self.onmessage = (ev: MessageEvent<ChunkRequest>) => {
       if (cold) snow = (c.id === 4 ? 1 : 0.42 + 0.58 * smooth(0.05, 0.55, alt)) * (1 - rock * 0.8);
       if (!hotNoSnow(c.id)) snow = Math.max(snow, rock * smooth(0.86, 1.0, alt) * 0.75);
       rock *= 1 - snow * 0.5;
-      const grass = desert ? 0 : (1 - rock) * (1 - snow) * (mire ? 0.62 : 1);
-      const soil = Math.max(0, 1 - rock - snow - grass);
-      const sum = rock + snow + grass + soil || 1;
-      splats[vi * 4] = grass / sum; splats[vi * 4 + 1] = soil / sum; splats[vi * 4 + 2] = rock / sum; splats[vi * 4 + 3] = snow / sum;
+      let grass = desert ? 0 : (1 - rock) * (1 - snow) * (mire ? 0.62 : 1);
+      let soil = Math.max(0, 1 - rock - snow - grass);
+      let sum = rock + snow + grass + soil || 1;
+      grass /= sum; soil /= sum; rock /= sum; snow /= sum;
+      // Sub-biome ground texture mix: blend the continent splat toward the sub-biome's own mix.
+      const land = landFieldAt(wx, wz);
+      if (land < 0) {
+        // Sea bed: no grass or snow, mostly rock and sand.
+        const depth = clamp(-land / 70, 0, 1);
+        splats[vi * 4] = 0; splats[vi * 4 + 1] = 0.35 * (1 - depth); splats[vi * 4 + 2] = 1 - splats[vi * 4 + 1]; splats[vi * 4 + 3] = 0;
+      } else {
+        const sb = subBiomeAt(wx, wz);
+        const sp = sb.splat;
+        const k = 0.78;
+        const g2 = grass + (sp[0] - grass) * k, s2 = soil + (sp[1] - soil) * k, r2 = rock + (sp[2] - rock) * k, n2 = snow + (sp[3] - snow) * k;
+        const t = g2 + s2 + r2 + n2 || 1;
+        splats[vi * 4] = g2 / t; splats[vi * 4 + 1] = s2 / t; splats[vi * 4 + 2] = r2 / t; splats[vi * 4 + 3] = n2 / t;
+      }
     }
   }
   const indices = new Uint32Array(seg * seg * 6);

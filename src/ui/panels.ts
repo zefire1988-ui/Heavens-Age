@@ -22,6 +22,8 @@ import { findInstance, countItem, countCarried } from '../systems/inventory';
 import { api } from '../net/account';
 import { huntingGroundsForContinent, roadPlans } from '../core/wilds';
 import { safeZoneRadius } from '../core/spawnRules';
+import { drawContinentMap } from './mapShape';
+import { subBiomesForContinent } from '../../shared/biomes';
 import type { QuestDef } from '../../shared/types';
 import { COLLECTION_ENTRIES, collectionEntry, type CollectionEntry, type CollectionGroup } from '../../shared/collectionCatalog';
 import { CollectionStage } from '../core/collectionStage';
@@ -624,7 +626,7 @@ export class Panels {
     const body = `<div class="tabs" style="padding:0 0 10px">${tabs}</div>
       <div class="map-wrap">
         <div><canvas id="bigmap" width="640" height="800"></canvas>
-          <div class="small muted" style="margin-top:8px">🟨 Town · 🟪 Dungeon portal · 🔷 Landmark · 🔴 World boss · 🟢 Hunting ground · 🟡 Safe zone (75 ft) and roads · ⬜ You. Continent ${cont.name}: ${cont.blurb}</div></div>
+          <div class="small muted" style="margin-top:8px">🟨 Town · 🟪 Dungeon portal · 🔷 Landmark · 🔴 World boss · 🟢 Hunting ground · 🟡 Safe zone (75 ft) and roads · ⬜ You. The land outline is the continent coastline; each coloured region is a sub-biome. Continent ${cont.name}: ${cont.blurb}</div></div>
         <div>
           <div class="card"><h3>${escapeHtml(cont.name)} <span class="pill-note" style="float:right">Lv ${cont.levels[0]}–${cont.levels[1]}</span></h3>
             <div class="small muted" style="line-height:1.5">${escapeHtml(cont.biome)} · Levels ${cont.levels[0]}–${cont.levels[1]}<br>Dungeons cleared: ${cleared}/${dungeons.length} · World bosses: ${bosses.length}</div></div>
@@ -656,10 +658,10 @@ export class Panels {
     const W = cv.width, H = cv.height;
     const u = (x: number): number => ((x - (center.x - 2000)) / 4000) * W;
     const v = (z: number): number => ((z - (center.z - 2500)) / 5000) * H;
-    const grad = ctx.createLinearGradient(0, 0, 0, H); grad.addColorStop(0, `#${c.sky.top.toString(16).padStart(6, '0')}`); grad.addColorStop(0.6, `#${c.sky.horizon.toString(16).padStart(6, '0')}`); grad.addColorStop(1, `#${c.ground.mid.toString(16).padStart(6, '0')}`);
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
-    // Soft land band + grid.
-    ctx.fillStyle = 'rgba(10,20,32,0.28)'; ctx.fillRect(0, H * 0.42, W, H * 0.58);
+    // Deep sea to the horizon, then the continent's real land outline and sub-biome regions.
+    const sea = ctx.createLinearGradient(0, 0, 0, H); sea.addColorStop(0, `#${c.sky.top.toString(16).padStart(6, '0')}`); sea.addColorStop(1, `#${c.sky.waterDeep.toString(16).padStart(6, '0')}`);
+    ctx.fillStyle = sea; ctx.fillRect(0, 0, W, H);
+    drawContinentMap(ctx, this.mapCont, 0, 0, W, H);
     ctx.strokeStyle = 'rgba(255,255,255,0.07)'; ctx.lineWidth = 1;
     for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo((W * i) / 8, 0); ctx.lineTo((W * i) / 8, H); ctx.stroke(); }
     for (let i = 1; i < 10; i++) { ctx.beginPath(); ctx.moveTo(0, (H * i) / 10); ctx.lineTo(W, (H * i) / 10); ctx.stroke(); }
@@ -668,6 +670,12 @@ export class Panels {
     ctx.font = '700 26px Cinzel, Georgia, serif'; ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,240,210,0.9)'; ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 8; ctx.fillText(c.name.toUpperCase(), W / 2, 44); ctx.shadowBlur = 0;
     ctx.font = '500 13px Inter, sans-serif'; ctx.fillStyle = 'rgba(230,240,255,0.8)'; ctx.fillText(`${c.biome} · Levels ${c.levels[0]}–${c.levels[1]}`, W / 2, 66);
     const txt = (x: number, y: number, s: string, color: string, size = 12): void => { ctx.font = `600 ${size}px Inter, sans-serif`; ctx.textAlign = 'center'; ctx.shadowColor = 'rgba(0,0,0,0.9)'; ctx.shadowBlur = 4; ctx.fillStyle = color; ctx.fillText(s, x, y + 4); ctx.shadowBlur = 0; };
+    // Sub-biome names at each region's main zone, so the five regions of the continent read on the map.
+    for (const sb of subBiomesForContinent(this.mapCont)) {
+      const z0 = sb.zones[0]; const x = u(center.x + z0.x), y = v(center.z + z0.z);
+      ctx.font = '600 10px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.shadowColor = 'rgba(0,0,0,0.95)'; ctx.shadowBlur = 5;
+      ctx.fillStyle = `#${sb.ground.high.toString(16).padStart(6, '0')}`; ctx.fillText(sb.name, x, y + 26); ctx.shadowBlur = 0;
+    }
     // Wilderness layer: safe-zone rings and roads first (under the town and landmark icons), then hunting grounds.
     const mapTowns = g.content.towns.filter((t) => t.continent === this.mapCont);
     const mapScale = W / 4000;

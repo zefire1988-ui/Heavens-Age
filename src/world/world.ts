@@ -27,6 +27,8 @@ import { ensureCrystalTexLoad, crystalTexTierFor } from '../core/crystalTex4k';
 import { animateTeleportCrystal, CRYSTAL_NODE } from './teleportCrystal';
 import { applyGateOpenings, fieldHalfForTown } from './townGates';
 import { buildTownWilds } from './wildsBuild';
+import { landFieldAt } from '../../shared/continentShapes';
+import { subBiomeAt, type SubBiomeDef } from '../../shared/biomes';
 
 /**
  * Soft pale-gold ground ribbon on the terrain at a town's safe-zone edge (built-up edge + 75 ft). One mesh per town,
@@ -67,6 +69,7 @@ const MAX_ROCKS = 900;
 const MAX_GRASS = 8000;
 const _dummy = new THREE.Object3D();
 const _col = new THREE.Color();
+const _subCol = new THREE.Color();
 // Scratch objects for the water reflection camera (no per-frame allocation).
 const _vN = new THREE.Vector3(), _vM = new THREE.Vector3(), _vC = new THREE.Vector3(), _vV = new THREE.Vector3(), _vL = new THREE.Vector3(), _vT = new THREE.Vector3();
 const _rot = new THREE.Matrix4();
@@ -507,6 +510,16 @@ export class World {
   weather: THREE.Points | null = null;
   weatherMat: THREE.ShaderMaterial | null = null;
   weatherGen = 0;
+  // Sub-biome local character: fog density multiplier, ambient ground tint and weather particle tint/opacity.
+  private subKey = '';
+  private subBiome: SubBiomeDef | null = null;
+  private subFog = 1;
+  private subLight = new THREE.Color(0xffffff);
+  private subWeatherTint = new THREE.Color(0xffffff);
+  private subWeatherOpacity = 1;
+  private weatherBaseColor = new THREE.Color(0xffffff);
+  private weatherBaseOpacity = 0.6;
+  private baseGroundLow = new THREE.Color(0x4a5a4a);
   sunDir = new THREE.Vector3(0.45, 0.62, 0.35).normalize();
   moonDir = new THREE.Vector3(-0.4, 0.55, -0.35).normalize();
   /** 0 = full day, 1 = deep night. Driven by the day-night clock below. */
@@ -1177,6 +1190,8 @@ export class World {
     this.scene.fog = new THREE.FogExp2(s.fog, s.fogDensity);
     (this.waterMat.uniforms.uFogColor.value as THREE.Color).setHex(s.fog);
     (this.waterMat.uniforms.uFogDensity.value as number) = s.fogDensity;
+    this.baseGroundLow.setHex(c.ground.low);
+    this.subKey = ''; this.subBiome = null; this.subFog = 1; this.subLight.setHex(0xffffff); this.subWeatherTint.setHex(0xffffff); this.subWeatherOpacity = 1;
     this.hemi.color.setHex(s.horizon); this.hemi.groundColor.setHex(c.ground.low); this.hemi.intensity = s.ambI * HEMI_SCALE;
     this.sun.color.setHex(s.sun); this.sun.intensity = s.sunI;
     this.sunDir.set(0.45, 0.62, 0.35).normalize();
@@ -1224,6 +1239,8 @@ export class World {
     geo.setAttribute('aOffset', new THREE.BufferAttribute(offsets, 3));
     geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
     const w = c.weather;
+    this.weatherBaseColor.setHex(w.color);
+    this.weatherBaseOpacity = w.type === 'rain' ? 0.5 : w.type === 'dust' || w.type === 'sand' ? 0.28 : 0.6;
     const fall = w.type === 'rain' ? w.speed : w.type === 'snow' ? w.speed * 0.45 : w.type === 'ember' ? -w.speed * 0.35 : w.type === 'star' ? w.speed * 0.3 : w.speed * 0.25;
     this.weatherMat = new THREE.ShaderMaterial({
       vertexShader: WEATHER_VERT, fragmentShader: WEATHER_FRAG,
@@ -1918,6 +1935,9 @@ export class World {
           const h1 = hash2(cx * 7 + i, cz * 13 + i * 3, seed + 21), h2 = hash2(cx * 11 + i * 5, cz * 5 + i, seed + 22), h3 = hash2(cx + i * 17, cz + i * 23, seed + 23);
           const tx = ox + h1 * CELL, tz = oz + h2 * CELL;
           if (inTownTreeClear(tx, tz)) continue; // no tree inside a citadel or on the ground around its walls
+          if (landFieldAt(tx, tz) < 25) continue; // keep the shore and the sea free of trees
+          const tsub = subBiomeAt(tx, tz);
+          if (h3 > Math.min(1, tsub.tree)) continue; // sub-biome tree density
           const th = worldHeight(tx, tz);
           if (th < 2.5 || th > c.baseHeight + c.hillAmp * 0.9 + c.ridgeAmp * 0.5) continue;
           if (slopeAt(tx, tz) > 0.6) continue;
@@ -1940,7 +1960,7 @@ export class World {
             _dummy.position.set(tx, th + 1.2 + h3 * 0.9, tz); _dummy.rotation.set(0, h2 * 6.28, 0.03); _dummy.scale.set(s * 1.75, ch2, s * 1.75); _dummy.updateMatrix();
             this.coneMesh.setMatrixAt(nCone, _dummy.matrix);
             if (treeKind === 'crystal') _col.copy(accent).lerp(new THREE.Color(0xb46aff), 0.45).multiplyScalar(0.8 + h1 * 0.35);
-            else _col.copy(groundLow).lerp(groundMid, 0.55).multiplyScalar(0.72 + h1 * 0.36);
+            else _col.copy(groundLow).lerp(groundMid, 0.55).lerp(_subCol.setHex(tsub.ground.mid), 0.3).multiplyScalar(0.72 + h1 * 0.36);
             this.coneMesh.setColorAt(nCone, _col); nCone++;
             if (snowy && nSnow < MAX_TREES) {
               // Snow cap shares the canopy transform so it sways with the branches.
@@ -1952,7 +1972,7 @@ export class World {
             const flat = treeKind === 'acacia' || treeKind === 'palm';
             _dummy.position.set(tx, th + (flat ? 3.0 + h3 * 1.6 : 3.4 + h3 * 2.0), tz); _dummy.rotation.set(h1, h2 * 6.28, h3 * 0.5); _dummy.scale.set(flat ? 3.3 : 2.6 + h3 * 1.0, flat ? 1.35 : 2.7 + h1 * 0.9, flat ? 3.3 : 2.6 + h3 * 1.0); _dummy.updateMatrix();
             this.roundMesh.setMatrixAt(nRound, _dummy.matrix);
-            _col.copy(groundMid).lerp(groundHigh, 0.3).multiplyScalar(0.72 + h2 * 0.35);
+            _col.copy(groundMid).lerp(groundHigh, 0.3).lerp(_subCol.setHex(tsub.ground.high), 0.3).multiplyScalar(0.72 + h2 * 0.35);
             this.roundMesh.setColorAt(nRound, _col); nRound++;
           }
         }
@@ -1962,11 +1982,13 @@ export class World {
           const h1 = hash2(cx * 19 + i * 3, cz * 7 + i, seed + 51), h2 = hash2(cx * 3 + i * 11, cz * 17 + i * 5, seed + 52), h3 = hash2(cx + i * 29, cz + i * 31, seed + 53);
           const rx = ox + h1 * CELL, rz = oz + h2 * CELL;
           if (nearTown(rx, rz)) continue;
+          const rlf = landFieldAt(rx, rz); if (rlf < 8) continue;
+          const rsub = subBiomeAt(rx, rz);
           const rh = worldHeight(rx, rz); if (rh < 1.2) continue;
           const s = h3 < 0.32 ? 0.16 + h3 * 0.9 : 0.55 + (h3 - 0.32) * 2.6;
           _dummy.position.set(rx, rh + s * 0.2, rz); _dummy.rotation.set(h1 * 3, h2 * 6.28, h3 * 2); _dummy.scale.set(s * (0.8 + h1 * 0.5), s * (0.55 + h2 * 0.5), s * (0.85 + h3 * 0.3)); _dummy.updateMatrix();
           this.rockMesh.setMatrixAt(nRock, _dummy.matrix);
-          _col.copy(groundRock).lerp(groundHigh, h2 * 0.35).multiplyScalar(0.85 + h3 * 0.25);
+          _col.copy(groundRock).lerp(groundHigh, h2 * 0.35).lerp(_subCol.setHex(rsub.ground.rock), 0.45).multiplyScalar(0.85 + h3 * 0.25);
           this.rockMesh.setColorAt(nRock, _col); nRock++;
         }
         // Grass tufts (skip for high quality ultra? keep, instanced).
@@ -1976,20 +1998,66 @@ export class World {
             const h1 = hash2(cx * 23 + i, cz * 29 + i * 7, seed + 71), h2 = hash2(cx * 31 + i * 3, cz * 13 + i, seed + 72), h3 = hash2(cx + i * 37, cz + i * 41, seed + 73);
             const gx = ox + h1 * CELL, gz = oz + h2 * CELL;
             if (nearTown(gx, gz)) continue;
+            if (landFieldAt(gx, gz) < 10) continue;
+            const gsub = subBiomeAt(gx, gz);
             const gh = worldHeight(gx, gz); if (gh < 2) continue;
-            const s = 0.7 + h3 * 1.3;
-            if (cold) {
-              // Cold zones: low snow drift patches instead of grass tufts.
+            const tall = gsub.prop === 'reed' || gsub.prop === 'tallgrass' || gsub.prop === 'windgrass' || gsub.prop === 'dunegrass' || gsub.prop === 'palmgrass';
+            const s = (0.7 + h3 * 1.3) * (tall ? 1.55 : 1);
+            if (cold && gsub.splat[3] > 0.4) {
+              // Cold snow sub-biomes: low snow drift patches instead of grass tufts.
               _dummy.position.set(gx, gh, gz); _dummy.rotation.set(0, h1 * 6.28, 0); _dummy.scale.set(s * 6.5, s * 0.34, s * 5.2); _dummy.updateMatrix();
               this.grassMesh.setMatrixAt(nGrass, _dummy.matrix);
               _col.setRGB(0.88, 0.92, 0.98).multiplyScalar(0.82 + h2 * 0.14);
             } else {
               _dummy.position.set(gx, gh, gz); _dummy.rotation.set(0, h1 * 6.28, 0); _dummy.scale.set(s * 1.5, s, s * 1.5); _dummy.updateMatrix();
               this.grassMesh.setMatrixAt(nGrass, _dummy.matrix);
-              _col.copy(accent).lerp(groundMid, 0.55 - c.grassDensity * 0.2).multiplyScalar(0.75 + h2 * 0.3);
+              _col.copy(accent).lerp(groundMid, 0.55 - c.grassDensity * 0.2).lerp(_subCol.setHex(gsub.ground.accent), 0.4).multiplyScalar(0.75 + h2 * 0.3);
               if (desert) _col.lerp(groundHigh, 0.4);
             }
             this.grassMesh.setColorAt(nGrass, _col); nGrass++;
+          }
+        }
+        // Small sub-biome props: a few cheap instances per cell drawn with the existing instanced meshes.
+        for (let i = 0; i < 4; i++) {
+          const p1 = hash2(cx * 37 + i * 5, cz * 41 + i, seed + 91), p2 = hash2(cx * 43 + i, cz * 47 + i * 3, seed + 92), p3 = hash2(cx + i * 53, cz + i * 59, seed + 93);
+          const px2 = ox + p1 * CELL, pz2 = oz + p2 * CELL;
+          if (inTownTreeClear(px2, pz2) || nearTown(px2, pz2)) continue;
+          if (landFieldAt(px2, pz2) < 14) continue;
+          const psub = subBiomeAt(px2, pz2);
+          if (p3 > psub.propDensity * (lowScatter ? 0.6 : 0.85)) continue;
+          const ph = worldHeight(px2, pz2); if (ph < 2) continue;
+          if (slopeAt(px2, pz2) > 0.55) continue;
+          const prop = psub.prop;
+          const grassProp = prop === 'reed' || prop === 'tallgrass' || prop === 'windgrass' || prop === 'dunegrass' || prop === 'palmgrass' || prop === 'flower' || prop === 'lilypad' || prop === 'snowdrift';
+          if (grassProp) {
+            if (nGrass >= MAX_GRASS) continue;
+            const s = 0.9 + p3 * 1.1;
+            _dummy.position.set(px2, ph, pz2); _dummy.rotation.set(0, p1 * 6.28, 0);
+            _dummy.scale.set(s * (prop === 'snowdrift' ? 5.5 : 1.7), s * (prop === 'snowdrift' ? 0.3 : 1.65), s * (prop === 'snowdrift' ? 4.5 : 1.7)); _dummy.updateMatrix();
+            this.grassMesh.setMatrixAt(nGrass, _dummy.matrix);
+            _col.setHex(psub.ground.accent).lerp(groundMid, 0.3).multiplyScalar(0.8 + p1 * 0.3);
+            this.grassMesh.setColorAt(nGrass, _col); nGrass++;
+          } else if (prop === 'crystal' || prop === 'starshard' || prop === 'spire' || prop === 'ice') {
+            if (nCone >= MAX_TREES) continue;
+            const s = 0.35 + p3 * 0.5;
+            _dummy.position.set(px2, ph + s * 1.6, pz2); _dummy.rotation.set(0, p1 * 6.28, 0.08); _dummy.scale.set(s * 1.5, s * 4.2, s * 1.5); _dummy.updateMatrix();
+            this.coneMesh.setMatrixAt(nCone, _dummy.matrix);
+            _col.setHex(psub.ground.accent).lerp(_subCol.setHex(0xffffff), 0.25).multiplyScalar(0.8 + p2 * 0.3);
+            this.coneMesh.setColorAt(nCone, _col); nCone++;
+          } else if (prop === 'mushroom' || prop === 'root' || prop === 'deadwood' || prop === 'driftwood' || prop === 'pinecone' || prop === 'ruinstone') {
+            if (nRound >= MAX_TREES + 300) continue;
+            const s = 0.14 + p3 * 0.26;
+            _dummy.position.set(px2, ph + s * 0.7, pz2); _dummy.rotation.set(p1, p2 * 6.28, p3 * 0.5); _dummy.scale.set(s * 2.2, s * (prop === 'mushroom' ? 1.4 : 1.8), s * 2.2); _dummy.updateMatrix();
+            this.roundMesh.setMatrixAt(nRound, _dummy.matrix);
+            _col.setHex(prop === 'mushroom' ? psub.ground.accent : psub.ground.rock).lerp(groundRock, 0.35).multiplyScalar(0.8 + p1 * 0.3);
+            this.roundMesh.setColorAt(nRound, _col); nRound++;
+          } else {
+            if (nRock >= MAX_ROCKS) continue;
+            const s = 0.5 + p3 * 1.3;
+            _dummy.position.set(px2, ph + s * 0.2, pz2); _dummy.rotation.set(p1 * 3, p2 * 6.28, p3 * 2); _dummy.scale.set(s * (0.9 + p1 * 0.5), s * (0.6 + p2 * 0.5), s * (0.9 + p3 * 0.3)); _dummy.updateMatrix();
+            this.rockMesh.setMatrixAt(nRock, _dummy.matrix);
+            _col.setHex(prop === 'lava' || prop === 'emberrock' ? psub.ground.accent : psub.ground.rock).lerp(groundHigh, p2 * 0.3).multiplyScalar(0.85 + p3 * 0.25);
+            this.rockMesh.setColorAt(nRock, _col); nRock++;
           }
         }
       }
@@ -2110,6 +2178,29 @@ export class World {
     }
   }
 
+  /**
+   * Local sub-biome character: as the hero walks into another sub-biome the ground light, fog thickness and
+   * weather particles shift a little (no allocations, one lookup per 12 m and a few colour lerps per frame).
+   */
+  private updateSubBiome(px: number, pz: number): void {
+    const key = `${Math.round(px / 12)}_${Math.round(pz / 12)}`;
+    if (key !== this.subKey) {
+      this.subKey = key;
+      const sb = subBiomeAt(px, pz);
+      this.subBiome = sb;
+      this.subFog = sb.fog;
+      this.subLight.setHex(sb.light);
+      this.subWeatherTint.setHex(sb.weather.tint);
+      this.subWeatherOpacity = sb.weather.opacity;
+    }
+    if (this.weatherMat) {
+      (this.weatherMat.uniforms.uColor.value as THREE.Color).copy(this.weatherBaseColor).lerp(this.subWeatherTint, 0.55);
+      this.weatherMat.uniforms.uOpacity.value = this.weatherBaseOpacity * this.subWeatherOpacity;
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) this.scene.fog.density *= this.subFog;
+    this.hemi.groundColor.copy(this.baseGroundLow).lerp(this.subLight, 0.3);
+  }
+
   /** True when (x, z) is inside a capital's curtain walls. */
   private inCitadelSquare(x: number, z: number): boolean {
     for (let i = 0; i < TOWN_FLATS.length; i++) {
@@ -2143,6 +2234,7 @@ export class World {
     if (playerContin !== this.continentId) this.setContinent(playerContin);
     this.updateTownLook(dt, px, pz);
     this.updateDayNight(dt, px, py, pz);
+    this.updateSubBiome(px, pz);
     this.sky.position.set(px, py, pz);
     this.skyMat.uniforms.uTime.value = time;
     this.water.position.x = px; this.water.position.z = pz;
