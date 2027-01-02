@@ -3,7 +3,7 @@
 // (heads with jaw and teeth, horns, weapons with a real hand grip, shields, wings, armour, family accents).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { bindMonsterMaterial, type MonsterFamily, type MonsterBody } from '../core/monsterTex4k';
+import { bindMonsterMaterial, bindClothMaterial, type MonsterFamily, type MonsterBody } from '../core/monsterTex4k';
 
 export type Slot = 'skin' | 'hide' | 'dark' | 'metal' | 'bronze' | 'cloth' | 'bone' | 'glow';
 
@@ -21,14 +21,16 @@ function indexed(g: THREE.BufferGeometry): THREE.BufferGeometry {
 // Low-poly bases keep each creature under a few thousand triangles while the 4K normal maps carry the fine detail.
 const P = {
   box: new THREE.BoxGeometry(1, 1, 1),
-  sph: new THREE.SphereGeometry(1, 10, 6),
+  sph: new THREE.SphereGeometry(1, 8, 6),
   sphLo: new THREE.SphereGeometry(1, 6, 4),
   cone: new THREE.ConeGeometry(1, 1, 8, 1),
   cyl: new THREE.CylinderGeometry(0.82, 1, 1, 8, 1),
-  tor: new THREE.TorusGeometry(1, 0.12, 4, 10),
+  tor: new THREE.TorusGeometry(1, 0.12, 4, 8),
   oct: indexed(new THREE.OctahedronGeometry(1, 0)),
   ico: indexed(new THREE.IcosahedronGeometry(1, 0))
 };
+export type SocketKind = 'horn' | 'antler' | 'claw' | 'wing';
+export interface SocketRecord { kind: SocketKind; slot: Slot; x: number; y: number; z: number; r: number; attach?: string; }
 export type PrimName = keyof typeof P;
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler(), _p = new THREE.Vector3(), _sv = new THREE.Vector3();
@@ -40,7 +42,27 @@ function mat4(x: number, y: number, z: number, rx: number, ry: number, rz: numbe
 /** Accumulates transformed primitives per material slot and merges them into one mesh per slot on build. */
 export class PartBag {
   private items = new Map<Slot, THREE.BufferGeometry[]>();
+  readonly sockets: SocketRecord[] = [];
   constructor(public readonly mats: KitMats, public readonly parent: THREE.Object3D) {}
+  /** Tapered cylinder between two points (no caps: the ends sit inside neighbouring segments or the socket). */
+  seg(slot: Slot, ax: number, ay: number, az: number, bx: number, by: number, bz: number, ra: number, rb: number): this {
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-5) return this;
+    const g = new THREE.CylinderGeometry(rb, ra, len, 8, 1, true);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / len, dy / len, dz / len));
+    g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), q, new THREE.Vector3(1, 1, 1)));
+    let list = this.items.get(slot);
+    if (!list) { list = []; this.items.set(slot, list); }
+    list.push(g);
+    return this;
+  }
+  /** Sockets a horn, antler, claw or wing root into the bone/hide: adds a real raised socket collar and records the anchor. */
+  socket(kind: SocketKind, slot: Slot, x: number, y: number, z: number, r: number, attach?: string): this {
+    this.ico(slot, r * 1.9, r * 1.5, r * 1.9, x, y - r * 0.1, z, 0, 0, 0);
+    this.sockets.push({ kind, slot, x, y, z, r, attach });
+    return this;
+  }
   add(slot: Slot, prim: PrimName, sx: number, sy: number, sz: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): this {
     const g = P[prim].clone();
     g.applyMatrix4(mat4(x, y, z, rx, ry, rz, sx, sy, sz));
@@ -68,6 +90,10 @@ export class PartBag {
       out.push(mesh);
     }
     this.items.clear();
+    if (this.sockets.length) {
+      const prev = (this.parent.userData.sockets as SocketRecord[] | undefined) ?? [];
+      this.parent.userData.sockets = prev.concat(this.sockets.map((s) => ({ ...s, node: this.parent.name || 'root' })));
+    }
     return out;
   }
 }
@@ -115,6 +141,7 @@ export function makeKitMats(palette: number[], family: MonsterFamily, body: Mons
   bindMonsterMaterial(hide, { map: true, normal: true, rough: true, normalScale: 0.85 }, family, body);
   bindMonsterMaterial(darkM, { map: true, normal: true, rough: true, normalScale: 0.7 }, family, body);
   bindMonsterMaterial(cloth, { map: true, normal: true, rough: true, normalScale: 0.55 }, family, body);
+  bindClothMaterial(cloth);
   bindMonsterMaterial(bone, { map: true, normal: true, rough: true, normalScale: 0.6 }, family, body);
   bindMonsterMaterial(metal, { normal: true, normalScale: 0.16 }, family, body);
   bindMonsterMaterial(bronzeM, { normal: true, normalScale: 0.16 }, family, body);
@@ -148,6 +175,13 @@ export class Kit {
   has(part: string): boolean { return this.parts.has(part); }
   finish(): { group: THREE.Group; height: number; floats: boolean; baseY: number } {
     for (const b of this.bags) b.build();
+    const sockets: (SocketRecord & { node: string })[] = [];
+    for (const b of this.bags) {
+      const node = b.parent.name || 'root';
+      for (const s of b.sockets) sockets.push({ ...s, node });
+    }
+    this.g.userData.sockets = sockets;
+    this.g.userData.rig = { bodyPlan: this.bodyPlan, family: this.family, parts: [...this.parts], role: this.role };
     this.g.scale.setScalar(this.scale);
     return { group: this.g, height: this.height, floats: this.floats, baseY: this.baseY };
   }
@@ -155,22 +189,38 @@ export class Kit {
 
 // ---------------- Reusable detail helpers ----------------
 
-/** A curved horn or antler made of 3 tapering segments, growing up and out from (x, y, z). */
+/** A curved horn growing out of a real socket on the skull: one connected chain of tapering segments (no gaps). */
 export function horn(bag: PartBag, slot: Slot, x: number, y: number, z: number, len: number, r: number, side: number, curl = 0.55, back = 0.35): void {
   const s = side;
-  bag.cyl(slot, r, len * 0.45 / Math.cos(0.3), r, x + s * 0.06, y + len * 0.2, z, -0.25, 0, s * (curl * 0.45));
-  bag.cyl(slot, r * 0.78, len * 0.42, r * 0.78, x + s * (0.1 + curl * 0.28), y + len * 0.44, z - back * 0.16, -0.5, 0, s * (curl * 0.78));
-  bag.cone(slot, r * 0.58, len * 0.5, r * 0.58, x + s * (0.12 + curl * 0.5), y + len * 0.76, z - back * 0.38, -0.85, 0, s * (curl * 1.05));
+  bag.socket('horn', slot, x, y, z, r);
+  const p0: [number, number, number] = [x, y, z];
+  const p1: [number, number, number] = [x + s * 0.09, y + len * 0.28, z - back * 0.1];
+  const p2: [number, number, number] = [x + s * (0.12 + curl * 0.26), y + len * 0.58, z - back * 0.28];
+  const p3: [number, number, number] = [x + s * (0.16 + curl * 0.48), y + len * 0.9, z - back * 0.48];
+  const p4: [number, number, number] = [x + s * (0.16 + curl * 0.64), y + len * 1.1, z - back * 0.7];
+  bag.seg(slot, ...p0, ...p1, r, r * 0.86);
+  bag.seg(slot, ...p1, ...p2, r * 0.86, r * 0.68);
+  bag.seg(slot, ...p2, ...p3, r * 0.68, r * 0.42);
+  bag.seg(slot, ...p3, ...p4, r * 0.42, r * 0.12);
 }
 
-/** A branch of an antler with tines. */
+/** A branching antler rooted in a skull socket: the beam is continuous and every tine starts inside the beam. */
 export function antler(bag: PartBag, slot: Slot, x: number, y: number, z: number, len: number, r: number, side: number): void {
   const s = side;
-  bag.cyl(slot, r, len * 0.6, r, x + s * 0.1, y + len * 0.3, z, -0.2, 0, s * 0.45);
-  bag.cyl(slot, r * 0.8, len * 0.5, r * 0.8, x + s * 0.36, y + len * 0.68, z - 0.06, -0.3, 0, s * 0.8);
-  bag.cone(slot, r * 0.6, len * 0.5, r * 0.6, x + s * 0.62, y + len * 0.98, z - 0.1, -0.45, 0, s * 0.95);
-  bag.cone(slot, r * 0.5, len * 0.36, r * 0.5, x + s * 0.16, y + len * 0.8, z + 0.06, 0.25, 0, s * 0.15);
-  bag.cone(slot, r * 0.45, len * 0.32, r * 0.45, x + s * 0.52, y + len * 0.6, z + 0.12, 0.45, 0, s * 0.8);
+  bag.socket('antler', slot, x, y, z, r);
+  const p0: [number, number, number] = [x, y, z];
+  const p1: [number, number, number] = [x + s * 0.1, y + len * 0.3, z];
+  const p2: [number, number, number] = [x + s * 0.34, y + len * 0.62, z - 0.05];
+  const p3: [number, number, number] = [x + s * 0.58, y + len * 0.94, z - 0.1];
+  const p4: [number, number, number] = [x + s * 0.78, y + len * 1.22, z - 0.14];
+  bag.seg(slot, ...p0, ...p1, r, r * 0.86);
+  bag.seg(slot, ...p1, ...p2, r * 0.86, r * 0.64);
+  bag.seg(slot, ...p2, ...p3, r * 0.64, r * 0.42);
+  bag.seg(slot, ...p3, ...p4, r * 0.42, r * 0.14);
+  // Tines branch from inside the beam so they never float.
+  bag.seg(slot, ...p1, x + s * 0.04, y + len * 0.64, z + 0.18, r * 0.56, r * 0.1);
+  bag.seg(slot, ...p2, x + s * 0.3, y + len * 1.0, z + 0.2, r * 0.5, r * 0.09);
+  bag.seg(slot, ...p2, x + s * 0.98, y + len * 0.8, z - 0.02, r * 0.46, r * 0.08);
 }
 
 /** A row of teeth along x at height y, pointing down (dir = -1) or up (dir = 1). */
@@ -181,6 +231,12 @@ export function teeth(bag: PartBag, slot: Slot, count: number, width: number, he
     const hh = height * (1 - Math.abs(t) * 0.35);
     bag.cone(slot, height * 0.2, hh, height * 0.2, x, y + dir * hh * 0.42, z - Math.abs(t) * curve, dir > 0 ? 0 : Math.PI, 0, 0);
   }
+}
+
+/** Seats a wing pivot into the back with a real hide socket and records the anchor for tests. */
+export function wingSocket(K: Kit, side: number, x: number, y: number, z: number, r = 0.24): void {
+  const slot: Slot = K.bodyPlan === 'undead' ? 'dark' : 'hide';
+  K.bodyBag.socket('wing', slot, x, y, z, r, side < 0 ? 'wing0' : 'wing1');
 }
 
 export interface HeadOpts {
@@ -199,6 +255,11 @@ export function addHead(K: Kit, parent: THREE.Object3D, x: number, y: number, z:
   // Skull and cranium.
   head.ell(skin, 0.27 * sc, 0.3 * sc, 0.32 * sc, 0, 0.1 * sc, 0);
   head.ell(opts.skeletal ? 'bone' : 'hide', 0.23 * sc, 0.19 * sc, 0.2 * sc, 0, 0.02 * sc, 0.22 * sc);
+  // Brow shelf, cheekbone wedge and snout bridge: hard planes that break the sphere silhouette.
+  head.box('hide', 0.36 * sc, 0.075 * sc, 0.16 * sc, 0, 0.235 * sc, 0.17 * sc, 0.22, 0, 0);
+  head.box(skin, 0.16 * sc, 0.095 * sc, 0.34 * sc, 0, 0.035 * sc, 0.33 * sc, 0.14, 0, 0);
+  head.box('hide', 0.14 * sc, 0.075 * sc, 0.2 * sc, 0, -0.085 * sc, 0.33 * sc, -0.1, 0, 0);
+  for (const sx of [-1, 1]) head.box('hide', 0.09 * sc, 0.11 * sc, 0.22 * sc, sx * 0.205 * sc, 0.04 * sc, 0.16 * sc, 0, sx * 0.34, sx * -0.18 * sc); // cheekbone plane
   head.ell('hide', 0.27 * sc, 0.07 * sc, 0.14 * sc, 0, 0.21 * sc, 0.23 * sc); // brow ridge
   head.ell(opts.skeletal ? 'bone' : 'skin', 0.17 * sc, 0.13 * sc, 0.28 * sc, 0, -0.05 * sc, 0.34 * sc); // muzzle
   if (opts.beak) {
@@ -321,11 +382,14 @@ export function buildShield(bag: PartBag): void {
   bag.box('metal', 0.2, 0.055, 0.04, 0, 0.14, -0.045);
 }
 
-/** Clawed hand or paw: palm plus curved bone claws. */
+/** Clawed hand or paw: each curved bone claw is rooted in a raised knuckle socket on the paw. */
 export function addClaws(bag: PartBag, x: number, y: number, z: number, count: number, spread: number, len: number, r: number, dirZ = 1): void {
   for (let i = 0; i < count; i++) {
     const t = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
-    bag.cone('bone', r, len, r, x + t * spread * 0.5, y, z + dirZ * len * 0.32, dirZ > 0 ? Math.PI / 2 - 0.5 : -Math.PI / 2 + 0.5, 0, t * 0.16);
+    const bx = x + t * spread * 0.5, bz = z + dirZ * len * 0.1;
+    // Knuckle socket (bone, merged into the existing bone slot: no extra draw call).
+    bag.socket('claw', 'bone', bx, y, bz, r, `claw${i}`);
+    bag.cone('bone', r, len, r, bx, y - r * 0.15, z + dirZ * len * 0.4, dirZ > 0 ? Math.PI / 2 - 0.5 : -Math.PI / 2 + 0.5, 0, t * 0.16);
   }
 }
 

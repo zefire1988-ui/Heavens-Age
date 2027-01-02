@@ -1,6 +1,6 @@
 // Serpent, golem, elemental and insect creature rigs: layered scales and belly scutes, stone and gold-bronze
 // construct plates, a crystal-cored floating being with ornate mask and rings, and a chitin-plated insect.
-import { addClaws, addCrown, addFamilyAccents, addHead, buildShield, buildWeapon, horn, type Kit, weaponKindForRole } from './creatureKitBase';
+import { addClaws, addCrown, addFamilyAccents, addHead, buildShield, buildWeapon, horn, wingSocket, type Kit, weaponKindForRole } from './creatureKitBase';
 
 export function buildSerpent(K: Kit): void {
   const body = K.bodyBag;
@@ -44,6 +44,7 @@ export function buildSerpent(K: Kit): void {
   if (K.has('crown')) addCrown(head, 1.05, 0.3, 0.0);
   if (K.has('wings')) {
     for (const side of [-1, 1]) {
+      wingSocket(K, side, side * 0.44, 2.42, -0.42, 0.24);
       const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.44, 2.42, -0.42);
       wing.cyl('dark', 0.06, 0.9, 0.06, side * 0.36, 0.4, -0.08, -0.35, 0, side * -0.6);
       for (let i = 0; i < 3; i++) {
@@ -140,6 +141,12 @@ export function buildGolem(K: Kit): void {
     for (const sx of [-1, 1]) { body.ell('hide', 0.36, 0.24, 0.38, sx * 0.8, 2.62, 0.02); body.tor('bronze', 0.3, 0.2, 0.3, sx * 0.78, 2.64, 0.02, 0.3, 0, sx * 0.4); }
     for (let i = 0; i < 6; i++) body.tor('bronze', 0.1, 0.1, 0.1, -0.42 + i * 0.17, 2.62 - Math.abs(i - 2.5) * 0.05, 0.34, 0.4, 0.4, 0);
   }
+  // Neck and shoulder mass so the stone head sits on a real neck instead of floating on the torso.
+  body.ell('hide', 0.34, 0.3, 0.34, 0, 2.86, 0.04);
+  for (const sx of [-1, 1]) {
+    body.box('skin', 0.4, 0.34, 0.42, sx * 0.74, 2.52, 0.04, 0.1, 0, sx * 0.28);
+    body.box('hide', 0.34, 0.3, 0.38, sx * 0.52, 1.62, -0.1, -0.12, 0, sx * 0.22);
+  }
   // ---------------- Head ----------------
   const { head } = addHead(K, K.body, 0, 3.12, 0.1, { scale: 1.08, ears: 'none' });
   // Helmet plates over the stone head.
@@ -159,6 +166,7 @@ export function buildGolem(K: Kit): void {
     arm.ico('hide', 0.31, 0.44, 0.33, 0, -1.18, 0.06);
     arm.ico('hide', 0.38, 0.34, 0.4, 0, -1.6, 0.1);
     for (let i = 0; i < 3; i++) arm.box('bone', 0.17, 0.2, 0.2, (i - 1) * 0.22, -1.64, 0.44);
+    addClaws(arm, 0, -1.68, 0.36, 3, 0.3, 0.3, 0.085, 1);
     arm.box('metal', 0.5, 0.1, 0.5, 0, -1.0, 0.06);
     if (armor) { arm.ell('metal', 0.33, 0.4, 0.24, 0, -1.18, 0.24); arm.box('metal', 0.5, 0.08, 0.48, 0, -0.86, 0.08); arm.ell('metal', 0.4, 0.3, 0.22, 0, -1.6, 0.3); }
     if (side > 0 && K.has('weapon')) {
@@ -184,6 +192,7 @@ export function buildGolem(K: Kit): void {
   if (K.has('spikes')) for (let i = 0; i < 4; i++) body.cone('bone', 0.14, 0.55, 0.16, 0, 2.78 - i * 0.14, -0.36 - i * 0.04, -0.9, 0, 0);
   if (K.has('wings')) {
     for (const side of [-1, 1]) {
+      wingSocket(K, side, side * 0.56, 2.62, -0.34, 0.3);
       const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.56, 2.62, -0.34);
       wing.cyl('dark', 0.09, 1.25, 0.09, side * 0.46, 0.56, -0.14, -0.4, 0, side * -0.6);
       for (let i = 0; i < 3; i++) wing.ell(i === 1 ? 'metal' : 'hide', 0.5, 0.11, 0.6, side * (0.9 + i * 0.05), 0.66 - i * 0.18, -0.42, -0.35, 0, side * -0.42);
@@ -210,6 +219,9 @@ export function buildElemental(K: Kit): void {
     body.oct('hide', 0.27, 0.62, 0.24, Math.cos(a) * 0.66, 2.22 + Math.sin(a * 2) * 0.24, Math.sin(a) * 0.62, 0.2, a, 0.3);
     body.oct('skin', 0.15, 0.42, 0.14, Math.cos(a + 0.4) * 0.86, 1.92 + (i % 3) * 0.26, Math.sin(a + 0.4) * 0.8, 0.3, a, -0.25);
   }
+  // Shoulder crest and neck collar mass under the crystal shell.
+  body.ell('hide', 0.34, 0.26, 0.32, 0, 2.74, 0.06);
+  for (const sx of [-1, 1]) body.box('hide', 0.26, 0.36, 0.34, sx * 0.58, 2.2, 0.04, 0.1, 0, sx * 0.3);
   // Orbiting shards.
   for (let i = 0; i < 6; i++) {
     const a = i * 1.047 + 0.3;
@@ -288,7 +300,12 @@ export function buildInsect(K: Kit): void {
   for (let i = 0; i < 4; i++) body.tor('dark', 0.56 - i * 0.04, 0.45 - i * 0.03, 0.5, 0, 0.96, -0.24 - i * 0.24, 0.1, 0, 0);
   body.ell('skin', 0.56, 0.18, 0.74, 0, 1.38, -0.56);
   body.ell('hide', 0.44, 0.16, 0.46, 0, 1.38, 0.28);
-  for (const sx of [-1, 1]) body.cone('hide', 0.14, 0.34, 0.1, sx * 0.42, 1.22, -0.2, 0.3, 0, sx * 0.9);
+  for (const sx of [-1, 1]) {
+    body.cone('hide', 0.14, 0.34, 0.1, sx * 0.42, 1.22, -0.2, 0.3, 0, sx * 0.9);
+    // Shoulder and hip carapace plates (hard planes over the socket joints).
+    body.box('hide', 0.3, 0.16, 0.36, sx * 0.4, 1.26, 0.42, 0.16, 0, sx * 0.28);
+    body.box('hide', 0.1, 0.3, 0.42, sx * 0.56, 1.1, -0.36, 0, 0, sx * 0.2);
+  }
   // Neck and head with mandibles and antennae.
   body.cyl('hide', 0.24, 0.3, 0.24, 0, 1.22, 0.66);
   const { head, jaw } = addHead(K, K.body, 0, 1.36, 0.84, { scale: 0.88, ears: 'none' });
@@ -299,7 +316,11 @@ export function buildInsect(K: Kit): void {
     head.cone('hide', 0.055, 0.86, 0.055, sx * 0.18, 0.66, 0.22, 0.7, 0, sx * -0.35);
     head.ell('hide', 0.06, 0.08, 0.06, sx * 0.34, 0.86, 0.44);
   }
-  if (K.has('horns')) { head.cone('bone', 0.09, 0.56, 0.09, 0, 0.42, 0.34, 0.7, 0, 0); head.cyl('bone', 0.07, 0.46, 0.07, 0, 0.52, 0.14, -0.25, 0, 0); }
+  if (K.has('horns')) {
+    // Two socketed horns: a forward brow horn and a swept-back crest horn.
+    horn(head, 'bone', 0, 0.38, 0.32, 0.52, 0.085, 1, 0.15, 0.2);
+    horn(head, 'bone', 0, 0.46, 0.12, 0.56, 0.08, -1, 0.25, 0.1);
+  }
   if (K.has('crown')) addCrown(head, 0.95, 0.28, 0.02);
   if (armor) {
     body.ell('metal', 0.44, 0.26, 0.42, 0, 1.2, 0.34);
@@ -314,10 +335,13 @@ export function buildInsect(K: Kit): void {
     const side = i % 2 ? 1 : -1;
     const z = lz[Math.floor(i / 2)];
     const leg = K.node('leg' + i, K.body, side * 0.48, 0.92, z);
+    // Muscled thigh, knee joint and shin with a hooked claw: no straight tube limb.
+    leg.ell('hide', 0.14, 0.22, 0.14, side * 0.16, 0.02, 0, 0, 0, side * -0.85);
     leg.cyl('hide', 0.1, 0.56, 0.1, side * 0.28, 0.06, 0, 0, 0, side * -1.05);
-    leg.ell('hide', 0.12, 0.12, 0.12, side * 0.6, -0.12, 0);
+    leg.ell('hide', 0.145, 0.145, 0.145, side * 0.6, -0.12, 0);
     leg.cyl('hide', 0.08, 0.62, 0.08, side * 0.76, -0.42, 0, 0, 0, side * 0.38);
-    leg.ell('dark', 0.1, 0.08, 0.13, side * 0.86, -0.74, 0.02);
+    leg.ell('hide', 0.11, 0.085, 0.14, side * 0.86, -0.74, 0.02);
+    leg.socket('claw', 'bone', side * 0.96, -0.79, 0.05, 0.055);
     leg.cone('bone', 0.06, 0.22, 0.05, side * 0.92, -0.8, 0.07, 0.2, 0, side * -1.4);
     if (armor) { leg.ell('metal', 0.12, 0.26, 0.12, side * 0.3, 0.06, 0, 0, 0, side * -1.05); leg.box('metal', 0.24, 0.06, 0.2, side * 0.62, -0.12, 0); }
   }
@@ -346,6 +370,7 @@ export function buildInsect(K: Kit): void {
   // Wings or chitin wing covers.
   if (K.has('wings')) {
     for (const side of [-1, 1]) {
+      wingSocket(K, side, side * 0.32, 1.36, -0.08, 0.15);
       const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.32, 1.36, -0.08);
       wing.cyl('dark', 0.045, 0.72, 0.045, side * 0.28, 0.2, -0.08, -0.2, 0, side * -1.15);
       wing.ell('hide', 0.62, 0.05, 0.36, side * 0.64, 0.34, -0.2, 0, side * -0.25, side * -0.16);

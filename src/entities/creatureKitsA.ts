@@ -1,6 +1,6 @@
 // Biped and undead creature rigs: heavy gold-and-bronze plate, layered hide and cloth, a detailed head with jaw
 // and teeth, jointed limbs with claws, a weapon held in a real hand grip and a strapped shield.
-import { addClaws, addCrown, addFamilyAccents, addHead, buildShield, buildWeapon, horn, type Kit, type Slot, weaponKindForRole } from './creatureKitBase';
+import { addClaws, addCrown, addFamilyAccents, addHead, buildShield, buildWeapon, horn, wingSocket, type Kit, type Slot, weaponKindForRole } from './creatureKitBase';
 
 export function buildHumanoid(K: Kit, skeletal: boolean): void {
   const body = K.bodyBag;
@@ -62,6 +62,16 @@ export function buildHumanoid(K: Kit, skeletal: boolean): void {
     body.box('dark', 0.03, 0.26, 0.02, 0.3, 1.84, 0.29, 0, 0, 0.45);
     body.box('dark', 0.03, 0.2, 0.02, -0.33, 1.75, 0.24, 0, 0, -0.3);
     body.box('dark', 0.03, 0.22, 0.02, 0.2, 2.02, 0.37, 0, 0, -0.5);
+  }
+  // Readable shoulder, neck and hip mass: trapezius wedges, a thick neck root and glute/hip caps.
+  if (skeletal) {
+    for (const sx of [-1, 1]) body.ell('dark', 0.25, 0.15, 0.22, sx * 0.28, 2.34, -0.06);
+    body.ell('dark', 0.25, 0.2, 0.24, 0, 2.4, -0.02);
+    for (const sx of [-1, 1]) body.ell('dark', 0.22, 0.18, 0.24, sx * 0.3, 1.42, -0.04);
+  } else {
+    for (const sx of [-1, 1]) body.ell('hide', 0.27, 0.21, 0.27, sx * 0.3, 2.38, -0.04);
+    body.ell('hide', 0.27, 0.22, 0.27, 0, 2.44, 0);
+    for (const sx of [-1, 1]) { body.ell('skin', 0.25, 0.21, 0.27, sx * 0.53, 2.3, 0.02); body.ell('hide', 0.25, 0.22, 0.27, sx * 0.28, 1.42, -0.05); }
   }
   // Belt with a gold buckle and glowing gem.
   body.box('cloth', 0.8, 0.13, 0.58, 0, 1.52, 0);
@@ -180,6 +190,7 @@ export function buildHumanoid(K: Kit, skeletal: boolean): void {
   // ---------------- Back parts: wings, tail, spikes, crystals ----------------
   if (K.has('wings')) {
     for (const side of [-1, 1]) {
+      wingSocket(K, side, side * 0.34, 2.34, -0.24, 0.2);
       const wing = K.node('wing' + (side < 0 ? 0 : 1), K.body, side * 0.34, 2.34, -0.24);
       wing.cyl('dark', 0.05, 0.9, 0.05, side * 0.3, 0.38, -0.12, -0.35, 0, side * -0.65);
       for (let i = 0; i < 3; i++) {

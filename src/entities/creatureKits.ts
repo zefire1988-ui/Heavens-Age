@@ -1,7 +1,7 @@
 // Dispatcher for the redesigned 4K creature rigs. One Kit per body plan builds the detailed geometry; the
 // shared material set comes from the habitat family + body plan (see shared/monsterLook.ts).
 import {
-  Kit, makeKitMats, type MonsterFamily, type MonsterBody
+  Kit, makeKitMats, type KitMats, type MonsterFamily, type MonsterBody
 } from './creatureKitBase';
 import { isMonsterBody, monsterFamilyFor, monsterFamilyForBoss } from '../../shared/monsterLook';
 import { buildHumanoid } from './creatureKitsA';
@@ -19,10 +19,10 @@ export function resolveFamily(spec: CreatureSpec): MonsterFamily {
   return monsterFamilyForBoss(spec.continent ?? 0, spec.palette);
 }
 
-export function buildCreatureRig(spec: CreatureSpec): { group: import('three').Group; height: number; floats: boolean; baseY: number; family: MonsterFamily; body: MonsterBody } {
+export function buildCreatureRig(spec: CreatureSpec, matsOverride?: KitMats): { group: import('three').Group; height: number; floats: boolean; baseY: number; family: MonsterFamily; body: MonsterBody } {
   const body: MonsterBody = isMonsterBody(spec.body) ? spec.body : 'quad';
   const family = resolveFamily(spec);
-  const mats = makeKitMats(spec.palette, family, body);
+  const mats = matsOverride ?? makeKitMats(spec.palette, family, body);
   const K = new Kit(mats, family, body, new Set(spec.parts), spec.role ?? 'beast', spec.palette, spec.scale);
   switch (body) {
     case 'biped': buildHumanoid(K, false); break;

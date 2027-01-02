@@ -100,6 +100,7 @@ export function monsterTexSizeFor(quality: QualityName = qualityNow): number { r
 export function clearMonsterTexCache(): void {
   for (const s of [...cache.values()]) { s.albedo.dispose(); s.normal.dispose(); s.roughness.dispose(); }
   cache.clear(); stats.bytes = 0;
+  clearClothWeaveCache();
 }
 
 // ---- Worker-backed lazy builds ----
@@ -158,6 +159,41 @@ export function prefetchMonsterTex(id: string, quality: QualityName = qualityNow
   waiting.set(key, onReady ? [onReady] : []);
   jobQueue.push({ key, id, quality });
   pumpJobs();
+}
+
+/** Shared cloth weave tile (neutral detail, tinted by each cloth material colour). Capped at 512 px and shared
+ *  by every cloth strap, tabard and robe, so it costs no per-creature texture set budget. */
+let weaveCache: { key: string; albedo: THREE.DataTexture; normal: THREE.DataTexture; roughness: THREE.DataTexture } | null = null;
+export function clothWeaveSizeFor(quality: QualityName = qualityNow): number { return Math.min(512, monsterTexTierFor(quality).size); }
+export function bindClothMaterial(mat: THREE.MeshStandardMaterial): void {
+  const q = qualityNow;
+  const size = clothWeaveSizeFor(q);
+  const key = `${q}:${size}`;
+  if (!weaveCache || weaveCache.key !== key) {
+    weaveCache?.albedo.dispose(); weaveCache?.normal.dispose(); weaveCache?.roughness.dispose();
+    const spec: MonsterSurfaceSpec = {
+      id: 'weave', family: 'alpine', body: 'biped', pattern: 'cloth', overlay: 'none',
+      seed: 4177, tint: [1, 1, 1], rough: 0.95, normal: 0.95
+    };
+    const data = generateMonsterMaps(spec, size);
+    const aniso = monsterTexTierFor(q).anisotropy;
+    const albedo = makeTexture(data.albedo, size, true, aniso);
+    const normal = makeTexture(data.normal, size, false, aniso);
+    const roughness = makeTexture(data.roughness, data.roughSize, false, aniso);
+    for (const t of [albedo, normal, roughness]) t.repeat.set(3, 3);
+    albedo.name = 'cloth_weave_d'; normal.name = 'cloth_weave_n'; roughness.name = 'cloth_weave_r';
+    weaveCache = { key, albedo, normal, roughness };
+  }
+  mat.map = weaveCache.albedo;
+  mat.normalMap = weaveCache.normal;
+  mat.roughnessMap = weaveCache.roughness;
+  mat.normalScale.set(0.85, 0.85);
+  mat.roughness = 1;
+  mat.needsUpdate = true;
+}
+export function clearClothWeaveCache(): void {
+  weaveCache?.albedo.dispose(); weaveCache?.normal.dispose(); weaveCache?.roughness.dispose();
+  weaveCache = null;
 }
 
 export interface MonsterMapFlags { map?: boolean; normal?: boolean; rough?: boolean; normalScale?: number; }
