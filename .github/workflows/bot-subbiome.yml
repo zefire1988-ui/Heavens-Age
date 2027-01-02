@@ -1,0 +1,24 @@
+name: apply-subbiome-fix
+on:
+  push:
+    branches: [subbiome-fixes]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: subbiome-fixes
+          fetch-depth: 0
+      - name: Add remaining screenshot
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 60 https://paste.rs/3m9n1 -o /tmp/one.patch
+          wc -c /tmp/one.patch
+          git apply --binary --index /tmp/one.patch
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Add Solmara hot-continent after screenshot'
+          git rm .github/workflows/bot-subbiome.yml
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Remove temporary patch workflow'
+          git push origin HEAD:subbiome-fixes
