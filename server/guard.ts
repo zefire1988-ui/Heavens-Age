@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { logGuard } from './db';
 import { HOLIDAY_BOSSES } from '../shared/holidayBosses';
+import { HERO_SPRINT_MPS } from '../shared/movement';
+import { MOUNT_SPEED_MPS } from '../shared/pets';
 
 const ROOT = process.cwd();
 function readJson(rel: string): any { try { return JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')); } catch { return null; } }
@@ -26,12 +28,23 @@ const lootPool = new Set<string>();
 })();
 
 interface Bucket { tokens: number; last: number; }
-interface MoveState { x: number; z: number; t: number; continent: number; mounted: boolean; inDungeon: boolean; speed: number; distSinceTp: number; }
-const MAX_FOOT_SPEED = 11.5;   // run 7.8 m/s * 1.22 sprint = 9.52, plus margin
-const MAX_MOUNT_SPEED = 25.0;  // 50 mph = 22.352 m/s, plus margin
+interface MoveState {
+  x: number; z: number; t: number; continent: number; mounted: boolean; inDungeon: boolean; speed: number;
+  travelDist: number;      // metres reported since the last reset
+  travelAllowance: number; // time-based metres allowed since the last reset
+  jumpDist: number;        // total length of long unflagged steps since the last reset
+}
+// Server speed limits: the real client speeds from shared/movement.ts and shared/pets.ts, plus a 10% margin for
+// frame spikes and rounding. A future speed change on the client updates the guard with it.
+const SPEED_MARGIN = 1.1;
+const MAX_FOOT_SPEED = HERO_SPRINT_MPS * SPEED_MARGIN;   // 20 mph run * 1.22 Shift sprint, plus margin
+const MAX_MOUNT_SPEED = MOUNT_SPEED_MPS * SPEED_MARGIN;  // 50 mph mount, plus margin
 const ACCEL_LIMIT = 60;        // m/s^2 between reports
 const TELEPORT_STEP = 140;     // a single jump larger than this is a teleport unless flagged
-const TELEPORT_TOTAL = 600;    // cumulative unflagged travel since the last flagged teleport
+const JUMP_STEP = 60;          // a single report larger than this is a jump, not one frame of normal running
+const JUMP_BUDGET = 150;       // total unflagged jump distance allowed since the last reset
+const PACKET_GRACE = 2.5;      // metres per report for packet jitter
+const TRAVEL_GRACE = 30;       // metres of head start in the time-based travel budget after each reset
 
 export interface GuardResult { ok: boolean; reason?: string; }
 
@@ -69,34 +82,60 @@ export class TitanGuard {
     try { console.warn(`[titan-guard] REFUSED account=${account} reason=${kind} at=${new Date().toISOString()} detail=${detail}`); } catch { /* ignore */ }
   }
 
-  /** Checks one movement report. Rejects speed hacks, impossible acceleration and unflagged teleports. */
+  /**
+   * Checks one movement report. Rejects speed hacks, impossible acceleration and unflagged teleports.
+   *
+   * Travel budget: there is no fixed total-distance cap. Every report adds speedLimit * dt to travelAllowance
+   * (starting at TRAVEL_GRACE) and adds its distance to travelDist. A player who walks, sprints or rides a mount
+   * at or below the allowed speed never runs out of budget, no matter how far they go. The budget catches
+   * sustained over-speed travel instead. A single report longer than TELEPORT_STEP is always a teleport; a report
+   * longer than JUMP_STEP is a jump and counts against JUMP_BUDGET, so a chain of small unflagged jumps is refused
+   * as teleport even when each jump is slower than running.
+   *
+   * Refusal rule: a refused packet is not accepted (the server does not store that position), the refusal is
+   * logged, and the movement anchor is resynced to the reported position and time. This means an honest player
+   * is never frozen by a false positive: the next normal packet from where they really are is accepted. The
+   * travel counters and jump distance are kept across the resync, so repeating the cheat does not clear it.
+   * Movement state resets on a flagged fast travel (tp), a continent change, a dungeon/arena enter or leave, and
+   * on the first report for an account.
+   */
   checkMove(account: string, x: number, z: number, continent: number, inDungeon: boolean, mounted: boolean, tpFlag: boolean, now = Date.now()): GuardResult {
     if (!Number.isFinite(x) || !Number.isFinite(z) || Math.abs(x) > 6200 || Math.abs(z) > 7700) { this.refuse(account, 'movement_bounds', `out of bounds x=${x} z=${z}`); return { ok: false, reason: 'movement_bounds' }; }
+    // Fresh state: first report for the account, or a legitimate scene change (continent change, dungeon/arena
+    // enter or leave, or a flagged fast travel/teleport). Everything, including the travel budget, starts clean.
+    const fresh = (): MoveState => ({ x, z, t: now, continent, mounted, inDungeon, speed: 0, travelDist: 0, travelAllowance: TRAVEL_GRACE, jumpDist: 0 });
     const prev = this.moves.get(account);
-    if (!prev) { this.moves.set(account, { x, z, t: now, continent, mounted, inDungeon, speed: 0, distSinceTp: 0 }); return { ok: true }; }
+    if (!prev) { this.moves.set(account, fresh()); return { ok: true }; }
+    if (continent !== prev.continent || inDungeon !== prev.inDungeon || tpFlag) { this.moves.set(account, fresh()); return { ok: true }; }
     const dt = Math.max(0.02, (now - prev.t) / 1000);
-    // Legitimate scene changes: continent change, dungeon/arena enter or leave, or a flagged fast travel/teleport.
-    if (continent !== prev.continent || inDungeon !== prev.inDungeon || tpFlag) {
-      this.moves.set(account, { x, z, t: now, continent, mounted, inDungeon, speed: 0, distSinceTp: 0 });
-      return { ok: true };
-    }
     const dx = x - prev.x, dz = z - prev.z; const dist = Math.hypot(dx, dz);
-    if (dist > TELEPORT_STEP) { this.refuse(account, 'teleport', `jump of ${dist.toFixed(0)} m in ${dt.toFixed(2)} s`); return { ok: false, reason: 'teleport' }; }
-    const total = prev.distSinceTp + dist;
-    if (total > TELEPORT_TOTAL) { this.refuse(account, 'teleport', `unflagged travel of ${total.toFixed(0)} m`); return { ok: false, reason: 'teleport' }; }
-    const maxSpeed = (prev.mounted && mounted) ? MAX_MOUNT_SPEED : Math.max(prev.mounted ? MAX_MOUNT_SPEED : MAX_FOOT_SPEED, mounted ? MAX_FOOT_SPEED : MAX_FOOT_SPEED);
-    const allowed = (mounted ? MAX_MOUNT_SPEED : maxSpeed) * dt + 2.5; // small grace for packet jitter
+    // Reject this packet, log it, and resync the anchor to the reported position and time (see checkMove header).
+    const resync = (reason: string, detail: string): GuardResult => {
+      this.refuse(account, reason, detail);
+      this.moves.set(account, { ...prev, x, z, t: now, continent, mounted, inDungeon });
+      return { ok: false, reason };
+    };
+    if (dist > TELEPORT_STEP) return resync('teleport', `jump of ${dist.toFixed(0)} m in ${dt.toFixed(2)} s`);
+    // One step may use the mount limit while mounted or on the report that mounts/dismounts; otherwise foot limit.
+    const speedLimit = (mounted || prev.mounted) ? MAX_MOUNT_SPEED : MAX_FOOT_SPEED;
+    const allowed = speedLimit * dt + PACKET_GRACE; // small grace for packet jitter
     if (dist > allowed) {
-      this.refuse(account, 'speed', `${(dist / dt).toFixed(1)} m/s over ${dist.toFixed(1)} m in ${dt.toFixed(2)} s (allowed ${allowed.toFixed(1)} m)`);
-      // Do not advance the anchor on a refused packet, so a speed hack cannot keep re-anchoring.
-      return { ok: false, reason: 'speed' };
+      return resync('speed', `${(dist / dt).toFixed(1)} m/s over ${dist.toFixed(1)} m in ${dt.toFixed(2)} s (allowed ${allowed.toFixed(1)} m)`);
     }
     const speed = dist / dt;
     if (prev.speed > 0 && speed - prev.speed > ACCEL_LIMIT && speed > 13) {
-      this.refuse(account, 'acceleration', `${prev.speed.toFixed(1)} -> ${speed.toFixed(1)} m/s in ${dt.toFixed(2)} s`);
-      return { ok: false, reason: 'acceleration' };
+      return resync('acceleration', `${prev.speed.toFixed(1)} -> ${speed.toFixed(1)} m/s in ${dt.toFixed(2)} s`);
     }
-    this.moves.set(account, { x, z, t: now, continent, mounted, inDungeon, speed, distSinceTp: total });
+    // Time-based travel budget: distance since reset must stay within the speed limit for the elapsed time.
+    const travelAllowance = prev.travelAllowance + speedLimit * dt;
+    const travelDist = prev.travelDist + dist;
+    if (travelDist > travelAllowance) {
+      return resync('speed', `travel budget exceeded: ${travelDist.toFixed(1)} m travelled, ${travelAllowance.toFixed(1)} m allowed`);
+    }
+    // Chain protection: long steps share a small budget, so repeated small unflagged jumps are refused as teleport.
+    const jumpDist = prev.jumpDist + (dist > JUMP_STEP ? dist : 0);
+    if (jumpDist > JUMP_BUDGET) return resync('teleport', `unflagged jumps total ${jumpDist.toFixed(0)} m`);
+    this.moves.set(account, { x, z, t: now, continent, mounted, inDungeon, speed, travelDist, travelAllowance, jumpDist });
     return { ok: true };
   }
 
