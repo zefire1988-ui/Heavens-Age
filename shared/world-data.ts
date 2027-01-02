@@ -130,7 +130,9 @@ export function continentAt(x: number, z: number): number {
   return row * 3 + col;
 }
 
-// Smooth world height with 200m border blending between neighbouring continents and flat town plateaus.
+// Smooth world height with 200 m border blending between neighbouring cells and flat town plateaus. The border
+// blend never joins two continents: every coastline stops at least SEA_CHANNEL_HALF short of its cell edge, and
+// the landField branch below forces the sea bed there, so a sea channel of at least SEA_CHANNEL_MIN separates them.
 export function worldHeight(x: number, z: number): number {
   const fx = clamp((x - WORLD.minX) / WORLD.contW, 0, 2.999999);
   const fz = clamp((z - WORLD.minZ) / WORLD.contH, 0, 2.999999);

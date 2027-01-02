@@ -28,6 +28,7 @@ import type { QuestDef } from '../../shared/types';
 import { COLLECTION_ENTRIES, collectionEntry, type CollectionEntry, type CollectionGroup } from '../../shared/collectionCatalog';
 import { CollectionStage } from '../core/collectionStage';
 import type { GearLookSlot } from '../../shared/armorSets';
+import { ZONE_RULE_LINE, OTHER_CONTINENT_TRAVEL_MESSAGE } from '../../shared/continentZones';
 
 // ------------------------------------------------------------------ Forge 3D preview (rendered with the main WebGL renderer into a render target)
 class ForgePreview {
@@ -617,25 +618,31 @@ export class Panels {
     const dungeons = g.content.dungeonsByContinent[this.mapCont];
     const cleared = dungeons.filter((d) => g.save.clearedDungeons.includes(d.id)).length;
     const bosses = g.content.worldBossesByContinent[this.mapCont];
+    const zoneName = CONTINENTS[Math.max(0, Math.min(8, g.continentId))].name;
     const townRows = towns.map((t) => {
       const visited = g.save.visitedTowns.includes(t.id);
+      const sameZone = t.continent === g.continentId;
+      const canGo = visited && sameZone;
+      const label = canGo ? 'Travel' : !sameZone ? 'Crystal only' : 'Not visited';
+      const title = canGo ? 'Fast travel to this town' : !sameZone ? OTHER_CONTINENT_TRAVEL_MESSAGE : 'Visit this town on foot first';
       return `<div class="town-row"><span>${t.capital ? '🏛' : '🏘'} ${escapeHtml(t.name)} <span class="muted small">Lv ${CONTINENTS[t.continent].levels[0]}–${CONTINENTS[t.continent].levels[1]}</span></span>
-        <button class="btn tiny ${visited ? 'primary' : ''}" data-a="travel" data-town="${t.id}" ${visited ? '' : 'disabled'} title="${visited ? 'Fast travel to this town' : 'Visit this town on foot first'}">${visited ? 'Travel' : 'Not visited'}</button></div>`;
+        <button class="btn tiny ${canGo ? 'primary' : ''}" data-a="travel" data-town="${t.id}" ${canGo ? '' : 'disabled'} title="${title}">${label}</button></div>`;
     }).join('');
     const tabs = CONTINENTS.map((c) => `<button class="tab ${c.id === this.mapCont ? 'active' : ''}" data-a="mapCont" data-c="${c.id}" style="padding:5px 9px;font-size:11px">${escapeHtml(c.name)}</button>`).join('');
     const body = `<div class="tabs" style="padding:0 0 10px">${tabs}</div>
+      <div class="card" style="padding:8px 12px;margin-bottom:10px"><div class="small" style="line-height:1.5"><b>🔒 ${escapeHtml(ZONE_RULE_LINE)}</b></div></div>
       <div class="map-wrap">
         <div><canvas id="bigmap" width="640" height="800"></canvas>
           <div class="small muted" style="margin-top:8px">🟨 Town · 🟪 Dungeon portal · 🔷 Landmark · 🔴 World boss · 🟢 Hunting ground · 🟡 Safe zone (75 ft) and roads · ⬜ You. The land outline is the continent coastline; each coloured region is a sub-biome. Continent ${cont.name}: ${cont.blurb}</div></div>
         <div>
           <div class="card"><h3>${escapeHtml(cont.name)} <span class="pill-note" style="float:right">Lv ${cont.levels[0]}–${cont.levels[1]}</span></h3>
             <div class="small muted" style="line-height:1.5">${escapeHtml(cont.biome)} · Levels ${cont.levels[0]}–${cont.levels[1]}<br>Dungeons cleared: ${cleared}/${dungeons.length} · World bosses: ${bosses.length}</div></div>
-          <div class="card"><h3>Fast Travel</h3><div class="town-list">${townRows}</div></div>
+          <div class="card"><h3>Fast Travel</h3><div class="small muted" style="line-height:1.5;margin-bottom:6px">Fast travel stays inside ${escapeHtml(zoneName)}. Use a teleport crystal in a citadel to travel to another continent.</div><div class="town-list">${townRows}</div></div>
           <div class="card"><h3>Dungeons</h3><div class="small muted" style="line-height:1.6;max-height:170px;overflow:auto">${dungeons.map((d) => `<div>${g.save.clearedDungeons.includes(d.id) ? '✔' : '◇'} ${escapeHtml(d.name)} <span class="muted">· Lv ${d.level}</span></div>`).join('')}</div></div>
           <div class="card"><h3>World Bosses</h3>${bosses.map((b) => `<div class="small" style="line-height:1.6">☠ ${escapeHtml(b.name)} <span class="muted">· Lv ${b.level} · ${escapeHtml(b.spawn ? `at (${Math.round(b.spawn.x)}, ${Math.round(b.spawn.z)})` : '')}</span></div>`).join('') || '<div class="small muted">None.</div>'}</div>
         </div>
       </div>`;
-    return this.wrap({ title: 'World Map', sub: 'Pick a continent, then fast travel to any town you have visited on foot.', size: 'wide', body });
+    return this.wrap({ title: 'World Map', sub: 'Pick a continent to view it. Fast travel visits towns you walked to in your own zone.', size: 'wide', body });
   }
   // ============================================================ TELEPORT CRYSTALS
   private renderTeleportCrystal(): string {
@@ -647,7 +654,8 @@ export class Panels {
       return `<div class="town-row"><span>✦ ${escapeHtml(t.name)} <span class="muted small">${escapeHtml(c.name)} · Lv ${c.levels[0]}–${c.levels[1]}</span>${here ? ' <span class="pill-note">Here</span>' : ''}</span>
         <button class="btn tiny ${here ? '' : 'primary'}" data-a="crystalGo" data-town="${t.id}">${here ? 'Return' : 'Teleport'}</button></div>`;
     }).join('');
-    const body = `<div class="card"><div class="small muted" style="line-height:1.5">One crystal stands in every citadel. Pick a crystal and the light carries you to the paving beside it. You land next to the crystal with the prompt in reach.</div></div>
+    const body = `<div class="card" style="padding:8px 12px"><div class="small" style="line-height:1.5"><b>🔒 ${escapeHtml(ZONE_RULE_LINE)}</b></div></div>
+      <div class="card"><div class="small muted" style="line-height:1.5">One crystal stands in every citadel. Pick a crystal and the light carries you to the paving beside it. You land next to the crystal with the prompt in reach.</div></div>
       <div class="card"><h3>Citadel Crystals</h3><div class="town-list">${rows}</div></div>`;
     return this.wrap({ title: 'Teleport Crystal', sub: `${caps.length} citadel crystals`, body });
   }

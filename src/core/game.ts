@@ -22,7 +22,8 @@ import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
 import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
 import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
-import { landFieldAt, isLandAt } from '../../shared/continentShapes';
+import { landFieldAt, isLandAt, clampWalkStep } from '../../shared/continentShapes';
+import { fastTravelRefusal, nearestTownInZone } from '../../shared/continentZones';
 import { subBiomeAt, subBiomeForMonster } from '../../shared/biomes';
 import { COURT_PROPS } from '../../shared/citadelSpec';
 import { pickTapInteract, NPC_TALK_RANGE } from './tapInteract';
@@ -208,6 +209,8 @@ export class Game {
   premiumCid: string | null = null;
   private intentChain: Promise<any> = Promise.resolve();
   private netTp = false;
+  /** Reused output for clampWalkStep: no allocation on the walk path. */
+  private readonly walkStep = { x: 0, z: 0 };
   networkConnected = false;
   gmInvisible = false;
   duel: { foeToken: string; foeName: string; myHp: number; foeHp: number; foeMaxHp: number } | null = null;
@@ -888,6 +891,7 @@ export class Game {
       const list = this.content.dungeonsByContinent[this.continentId].filter((d) => !this.save.clearedDungeons.includes(d.id));
       const target = list[0] ?? this.content.dungeonsByContinent[this.continentId][0];
       if (!target) return { ok: false, message: 'No dungeon found.' };
+      // Dungeon sigil: stays on the current continent; it is not a way between zones.
       this.teleport(target.pos.x, target.pos.z + 8, this.continentId); msg = `The sigil pulls you toward ${target.name}.`; this.audio.play('portal');
     } else return { ok: false, message: 'Nothing happens.' };
     removeByUid(this.save.inventory, uid, 1);
@@ -1455,11 +1459,10 @@ export class Game {
     this.cancelLock();
     if (this.arena) { this.finishArena(false); return; }
     if (this.dungeon) { this.exitDungeon(true); }
-    // Respawn at the nearest visited town (or Hearthvale).
-    const town = this.content.towns.reduce((best, t) => {
-      const d = (t.x - this.pos.x) ** 2 + (t.z - this.pos.z) ** 2;
-      return d < best.d ? { t, d } : best;
-    }, { t: this.content.towns[0], d: Infinity }).t;
+    // Respawn at the nearest town in the hero's current zone. Respawn never crosses zones: use a teleport crystal
+    // to travel to another continent.
+    const town = nearestTownInZone(this.content.towns, this.pos.x, this.pos.z, this.continentId)
+      ?? this.content.towns.find((t) => t.continent === this.continentId) ?? this.content.towns[0];
     const arrival = this.world.townArrival(town.id);
     this.yaw = 0; this.camYaw = 0;
     this.teleport(arrival ? arrival.x : town.x, arrival ? arrival.z : town.z + 34, town.continent);
@@ -1468,6 +1471,8 @@ export class Game {
     this.ui?.flash(0x000000, 0.55);
     this.persist();
   }
+  /** Deliberate teleport-class travel. Callers must keep the continent the same (dungeon sigil, respawn, fast travel
+   *  inside a zone) or use the citadel crystal route (teleportToCrystal), which is the only cross-zone path. */
   teleport(x: number, z: number, continent: number): void {
     this.cancelLock();
     const cont = continent !== undefined ? continent : continentAt(x, z);
@@ -2528,7 +2533,8 @@ export class Game {
     if (this.dungeon || inArena) this.pos.y = 0;
     else this.updateHeroFloor(dt);
 
-    // Continent switching.
+    // Zone guard: walking cannot change continent. moveHero stops at the shoreline and at the cell border, and open
+    // sea surrounds every continent, so this branch never fires from walking. It stays as a harmless safety net.
     if (!this.dungeon && !inArena) {
       const cont = continentAt(this.pos.x, this.pos.z);
       if (cont !== this.continentId) this.switchContinent(cont);
@@ -2760,12 +2766,9 @@ export class Game {
       nx = clamp(nx, -17.5, 17.5); nz = clamp(nz, -33, 35);
     } else {
       nx = clamp(nx, -5950, 5950); nz = clamp(nz, -7450, 7450);
-      // The sea is not walkable: stop at the shoreline and slide along it.
-      if (landFieldAt(nx, nz) < 0 && landFieldAt(this.pos.x, this.pos.z) >= 0) {
-        if (landFieldAt(nx, this.pos.z) >= 0) nz = this.pos.z;
-        else if (landFieldAt(this.pos.x, nz) >= 0) nx = this.pos.x;
-        else { nx = this.pos.x; nz = this.pos.z; }
-      }
+      // Closed zone: stop at the shoreline (the sea is not walkable) and at the continent cell border.
+      clampWalkStep(this.continentId, this.pos.x, this.pos.z, nx, nz, this.walkStep);
+      nx = this.walkStep.x; nz = this.walkStep.z;
     }
     if (this.dungeon || this.arena) { this.pos.x = nx; this.pos.z = nz; this.heroSampleFresh = false; return; }
     const field = this.world.floorFieldAt(nx, nz);
@@ -3166,9 +3169,11 @@ export class Game {
     }
   }
   closeService(): void { this.leaveJobMaster(); this.ui?.panelDirty(); }
+  /** World Map fast travel: same continent only. A town on another continent is refused with the crystal message. */
   travelToTown(townId: string): { ok: boolean; message: string } {
     const t = this.content.townsById.get(townId); if (!t) return { ok: false, message: 'Unknown town.' };
-    if (!this.save.visitedTowns.includes(townId)) return { ok: false, message: 'Visit this town on foot before using fast travel.' };
+    const refusal = fastTravelRefusal(this.continentId, t.continent, this.save.visitedTowns.includes(townId));
+    if (refusal) return { ok: false, message: refusal };
     if (this.arena) return { ok: false, message: 'You cannot fast travel from the arena.' };
     if (this.inCombat) return { ok: false, message: 'You cannot fast travel in combat.' };
     const arrival = this.world.townArrival(t.id);
@@ -3177,7 +3182,8 @@ export class Game {
     this.audio.play('portal');
     return { ok: true, message: `Travelled to ${t.name}.` };
   }
-  /** Citadel crystal travel: opens all nine crystals and lands the hero beside the chosen one. */
+  /** Citadel crystal travel: opens all nine crystals and lands the hero beside the chosen one. This is the only
+   *  route across continent zones; it keeps its rules (not in combat, not in a dungeon, not in the arena). */
   teleportToCrystal(townId: string): { ok: boolean; message: string } {
     const t = this.content.townsById.get(townId);
     if (!t || !t.capital) return { ok: false, message: 'Unknown citadel crystal.' };

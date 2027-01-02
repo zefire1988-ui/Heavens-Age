@@ -231,7 +231,9 @@ test('hunting grounds are reachable on land from every town gate; spawner only s
   assert.ok(/subBiomeAt\(mx, mz\)\.id !== here\.id/.test(game), 'pack members stay in the monster sub-biome');
   assert.ok(/huntingMonster\(list, ground, member\.level, seed, member\.x, member\.z\)/.test(game), 'hunting ground picks a monster from the member sub-biome');
   assert.ok(/landFieldAt\(x, z\) < 18/.test(game), 'random spawns stay off the shore');
-  assert.ok(/landFieldAt\(nx, nz\) < 0/.test(game), 'hero cannot walk into the sea');
+  const shapes = readFileSync(new URL('../shared/continentShapes.ts', import.meta.url), 'utf8');
+  assert.ok(/clampWalkStep\(this\.continentId, this\.pos\.x, this\.pos\.z, nx, nz, this\.walkStep\)/.test(game), 'moveHero clamps walk steps with the shared zone helper');
+  assert.ok(/landFieldAt\(nx, nz\) < 0/.test(shapes) && /cellIndexAt\(out\.x, out\.z\) !== continent/.test(shapes), 'hero cannot walk into the sea or across a zone border');
 });
 
 test('world map and minimap draw the continent outline and sub-biome regions', () => {
