@@ -221,8 +221,14 @@ names are given for each item. Paths are relative to the repository root.
   or `BADWORDS_FILE`, whole-word masking with the same number of asterisks, lazy reload on file change).
   `tests/guild-filter.test.ts` and `tests/party-filter.test.ts` cover the filter.
 - **Titan Guard** (`server/guard.ts`, class `TitanGuard`): server-side anti-cheat. `checkMove` (bounds
-  |x| <= 6200, |z| <= 7700, speed <= 11.5 m/s on foot / 25 m/s mounted, acceleration <= 60 m/s^2, teleport step
-  > 140 m or unflagged total > 600 m), `checkArenaHit` / `checkBossHit` (90 ms / 60 ms cooldowns, damage caps,
+  |x| <= 6200, |z| <= 7700; speed limits from `shared/movement.ts` and `shared/pets.ts` plus a 10% margin:
+  `HERO_SPRINT_MPS * 1.1` on foot, `MOUNT_SPEED_MPS * 1.1` mounted; acceleration <= 60 m/s^2; a single step
+  > 140 m is a teleport; a step > 60 m is a jump and all jumps since the last reset share a 150 m budget.
+  There is no fixed total-distance cap: a time-based travel budget adds speed limit * elapsed time plus a 30 m
+  grace, so walking or riding as far as you like is accepted. A refused packet is rejected and logged, then the
+  anchor is resynced to the reported position and time so the player is not frozen; the travel and jump counters
+  are kept. State resets on a flagged fast travel (`tp`), a continent change, a dungeon/arena enter or leave,
+  and on the first report for an account), `checkArenaHit` / `checkBossHit` (90 ms / 60 ms cooldowns, damage caps,
   action rate), `checkXp` (amount and per-level cap, rate), `checkLoot` (item must exist in a drop table,
   count 1..10, rate), `checkCoinReward` (amount, cap, rate), `allowAction` (per-key sliding windows). Every
   refusal is written to `guard_log` (`player`, `reason`, `detail`, `ts`) and the console via `refuse`.
