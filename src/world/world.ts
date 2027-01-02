@@ -30,7 +30,7 @@ import { buildTownWilds } from './wildsBuild';
 import { landFieldAt } from '../../shared/continentShapes';
 import { subBiomeAt, subBiomeBlendAt, subBiomesForContinent, type SubBiomeDef } from '../../shared/biomes';
 import { continentLookFor, subBiomeLookOf, type ContinentLook, type SubBiomeLook } from '../../shared/biomeLook';
-import { biomeTexTierFor, getBiomeTex, prefetchBiomeTex, requestBiomeTex, setBiomeTexQuality, type BiomeTexSet } from '../core/biomeTex4k';
+import { biomeTexTierFor, getBiomeTex, prefetchBiomeTex, requestBiomeTex, setBiomeTexPins, setBiomeTexQuality, type BiomeTexSet } from '../core/biomeTex4k';
 import { setMonsterTexQuality } from '../core/monsterTex4k';
 
 /**
@@ -849,6 +849,9 @@ export class World {
   private buildPools(): void {
     const tex = getTextures();
     const white = new THREE.DataTexture(new Uint8Array([191, 191, 191, 255]), 1, 1); white.needsUpdate = true;
+    // Safe neutral ground colour for the biome uniforms before a set is bound. It is never pure white, so a missing
+    // or evicted texture can never flash a flat white sheet across the terrain.
+    const groundFallback = new THREE.DataTexture(new Uint8Array([112, 124, 112, 255]), 1, 1); groundFallback.needsUpdate = true; groundFallback.name = 'ground_fallback';
     const flatN = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1); flatN.needsUpdate = true;
     this.terrainU = {
       uTGrass: { value: white }, uTSoil: { value: white }, uTRock: { value: white }, uTSnow: { value: white },
@@ -856,9 +859,9 @@ export class World {
       uLow: { value: this.quality === 'low' ? 1 : 0 },
       uSnowCol: { value: new THREE.Color(0.82, 0.87, 0.93) }, uSnowK: { value: 0.6 },
       // 4K biome and sub-biome material sets (albedo with roughness in alpha, plus normal maps).
-      uBiomeAlbedo: { value: white }, uBiomeNormal: { value: flatN },
-      uSubAAlbedo: { value: white }, uSubANormal: { value: flatN },
-      uSubBAlbedo: { value: white }, uSubBNormal: { value: flatN },
+      uBiomeAlbedo: { value: groundFallback }, uBiomeNormal: { value: flatN },
+      uSubAAlbedo: { value: groundFallback }, uSubANormal: { value: flatN },
+      uSubBAlbedo: { value: groundFallback }, uSubBNormal: { value: flatN },
       uSubAIdx: { value: 0 }, uSubBIdx: { value: 1 },
       uBiomeTile: { value: 20 }, uSubTile: { value: 16 }, uSubBTile: { value: 16 }, u4kOn: { value: 0 }
     };
@@ -891,26 +894,44 @@ export class World {
     float g4kWa = 0.0; float g4kWb = 0.0;
     if (u4kOn > 0.5) {
       vec2 wUv = vWPos.xz;
-      vec4 b4 = texture2D(uBiomeAlbedo, wUv / uBiomeTile);
-      vec3 alb = b4.rgb; float rgh = b4.a;
-      if (abs(vZone.z - uSubAIdx) < 0.25) g4kWa += vZone.x;
-      if (abs(vZone.w - uSubAIdx) < 0.25) g4kWa += vZone.y;
-      if (abs(vZone.z - uSubBIdx) < 0.25) g4kWb += vZone.x;
-      if (abs(vZone.w - uSubBIdx) < 0.25) g4kWb += vZone.y;
+      float wa = 0.0; float wb = 0.0;
+      if (abs(vZone.z - uSubAIdx) < 0.25) wa += vZone.x;
+      if (abs(vZone.w - uSubAIdx) < 0.25) wa += vZone.y;
+      if (abs(vZone.z - uSubBIdx) < 0.25) wb += vZone.x;
+      if (abs(vZone.w - uSubBIdx) < 0.25) wb += vZone.y;
+      wa = clamp(wa, 0.0, 1.0); wb = clamp(wb, 0.0, 1.0);
+      // The same sub-biome on both slots: fold B into A so no weight is counted twice.
+      if (abs(uSubAIdx - uSubBIdx) < 0.25) { wa = clamp(wa + wb, 0.0, 1.0); wb = 0.0; }
+      g4kWa = wa; g4kWb = wb;
       vec4 a4 = texture2D(uSubAAlbedo, wUv / uSubTile);
-      float wa = clamp(g4kWa, 0.0, 1.0);
-      alb = mix(alb, a4.rgb, wa); rgh = mix(rgh, a4.a, wa);
       if (uLow < 0.5) {
+        vec4 b4 = texture2D(uBiomeAlbedo, wUv / uBiomeTile);
         vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);
-        float wb = clamp(g4kWb, 0.0, 1.0);
+        vec3 alb = b4.rgb; float rgh = b4.a;
+        alb = mix(alb, a4.rgb, wa); rgh = mix(rgh, a4.a, wa);
         alb = mix(alb, b4s.rgb, wb); rgh = mix(rgh, b4s.a, wb);
         // Existing splat: the four original detail layers add micro grain and drive rock/snow cover over the 4K set.
         alb *= 0.55 + 0.6 * wDet;
         rgh = clamp(rgh + wSp.z * 0.08 - wSp.w * 0.12, 0.05, 1.0);
         alb = mix(alb, uSnowCol * (0.6 + 0.3 * alb), clamp(wSp.w * uSnowK * 0.4, 0.0, 0.7));
+        diffuseColor.rgb = alb;
+        g4kRough = rgh;
+      } else {
+        // Phone path: the same two texture taps as before, now one per sub-biome set and cross-faded by the
+        // zone weights. The vertex palette carries the shore and any third sub-biome in view, and cheap
+        // world-space grain keeps snow and rock from washing out to a flat sheet.
+        vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);
+        float total = wa + wb;
+        vec3 subAlb = total > 0.0001 ? (a4.rgb * wa + b4s.rgb * wb) / total : vColor.rgb;
+        float subRgh = total > 0.0001 ? (a4.a * wa + b4s.a * wb) / total : roughness;
+        vec3 alb = mix(vColor.rgb, subAlb, clamp(total, 0.0, 1.0));
+        float g4kGrain = sin(wUv.x * 2.7 + sin(wUv.y * 1.9)) * sin(wUv.y * 2.3 + sin(wUv.x * 1.7));
+        float g4kDrift = sin(wUv.x * 0.43 + wUv.y * 0.31) * sin(wUv.y * 0.37 - wUv.x * 0.29);
+        alb *= 0.92 + 0.10 * g4kGrain + 0.06 * g4kDrift;
+        alb = mix(alb, uSnowCol * (0.55 + 0.35 * alb), clamp(wSp.w * uSnowK * 0.2, 0.0, 0.4));
+        diffuseColor.rgb = alb;
+        g4kRough = clamp(subRgh, 0.05, 1.0);
       }
-      diffuseColor.rgb = alb;
-      g4kRough = rgh;
     } else {
       diffuseColor.rgb *= (0.25 + wDet) * 1.06;
       // Snow cover tint: cold zones and high peaks pull the biome colour toward snow white.
@@ -923,7 +944,8 @@ export class World {
         .replace('#include <color_fragment>', `
     if (u4kOn > 0.5) {
       // The 4K texture already carries the palette; keep a light vertex tint so borders and fields still vary.
-      diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb * 1.45 + 0.18, 0.16);
+      float g4kTint = uLow > 0.5 ? 0.26 : 0.16;
+      diffuseColor.rgb *= mix(vec3(1.0), vColor.rgb * 1.45 + 0.18, g4kTint);
     } else {
       diffuseColor *= vColor;
     }
@@ -956,7 +978,7 @@ export class World {
     }
         `);
     };
-    this.terrainMat.customProgramCacheKey = () => 'terrain-splat-v2';
+    this.terrainMat.customProgramCacheKey = () => 'terrain-splat-v3';
 
     // Wind sway: bend the top of the tree in the vertex shader from the instance position.
     const wind = this.windU, timeU = this.timeU;
@@ -1040,23 +1062,29 @@ export class World {
     if (this.continentId < 0 || !this.terrainU.uBiomeAlbedo) return;
     const q = this.quality;
     const biomeId = `biome_${this.continentId}`;
+    // Pin the three sets the active look needs before asking for new ones, so cache eviction drops the old
+    // neighbour instead of the continent set or a set that is still on screen.
+    setBiomeTexPins([biomeId, this.subSetAId, this.subSetBId], q);
     const biome = getBiomeTex(biomeId, q);
     if (!biome) {
       this.terrainU.u4kOn.value = 0;
       prefetchBiomeTex(biomeId, q, () => this.onBiomeSetReady());
       return;
     }
-    let setA = this.subSetAId ? getBiomeTex(this.subSetAId, q) : null;
-    const setB = this.subSetBId ? getBiomeTex(this.subSetBId, q) : null;
+    const rawA = this.subSetAId ? getBiomeTex(this.subSetAId, q) : null;
+    const rawB = this.subSetBId ? getBiomeTex(this.subSetBId, q) : null;
+    const setA = rawA && rawA.size === biome.size ? rawA : null;
+    const setB = rawB && rawB.size === biome.size ? rawB : null;
     if (this.subSetAId && !setA) { prefetchBiomeTex(this.subSetAId, q, () => this.onBiomeSetReady()); }
     if (this.subSetBId && !setB) { prefetchBiomeTex(this.subSetBId, q, () => this.onBiomeSetReady()); }
-    if (setA && setB && setA.size !== biome.size) setA = null;
+    // A missing sub-biome set is never replaced by white or by the continent texture under a sub-biome index:
+    // its index is disabled (-999), so the shader falls back to the vertex palette until the set arrives.
     const a = setA ?? biome, b = setB ?? biome;
     this.terrainU.uBiomeAlbedo.value = biome.albedo;
     this.terrainU.uBiomeNormal.value = biome.normal;
     this.terrainU.uBiomeTile.value = biome.tile;
-    this.terrainU.uSubAIdx.value = this.subBlendA;
-    this.terrainU.uSubBIdx.value = this.subBlendB;
+    this.terrainU.uSubAIdx.value = setA ? this.subBlendA : -999;
+    this.terrainU.uSubBIdx.value = setB ? this.subBlendB : -999;
     this.terrainU.uSubAAlbedo.value = a.albedo; this.terrainU.uSubANormal.value = a.normal; this.terrainU.uSubTile.value = a.tile;
     this.terrainU.uSubBAlbedo.value = b.albedo; this.terrainU.uSubBNormal.value = b.normal; this.terrainU.uSubBTile.value = b.tile;
     this.terrainU.u4kOn.value = 1;
@@ -1478,7 +1506,7 @@ export class World {
       else this.buildMainLandmark(l, c);
     }
   }
-  private groundAt(x: number, z: number): number { return groundHeight(x, z); }
+  private groundAt(x: number, z: number): number { return this.surfaceY(x, z); }
 
   /**
    * Height of the ground the player sees under (x, z): the town/citadel floor slab height inside towns, and the
