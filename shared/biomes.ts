@@ -170,21 +170,61 @@ function continentOfWorld(x: number, z: number): number {
   return row * 3 + col;
 }
 
-/** Sub-biome index (0..4) at continent-local coordinates. Weighted Voronoi with a small organic wobble. */
-export function subBiomeIndexIn(continent: number, lx: number, lz: number): number {
+/** Width of the soft material blend on each side of a sub-biome zone border (metres). */
+export const SUB_BIOME_BLEND_METRES = 70;
+
+/** Best Voronoi score (radius minus distance, with the same organic wobble as subBiomeIndexIn) for each sub-biome. */
+function subBiomeScores(continent: number, lx: number, lz: number): number[] {
   const list = subBiomesForContinent(continent);
   const wob = 46 * Math.sin(lx * 0.0052 + continent * 1.7) * Math.cos(lz * 0.0048 - continent * 0.9) + 20 * Math.sin((lx + lz) * 0.011 + continent);
-  let best = 0, bestScore = -Infinity;
+  const scores = new Array<number>(list.length).fill(-Infinity);
   for (let i = 0; i < list.length; i++) {
     const zs = list[i].zones;
     for (let j = 0; j < zs.length; j++) {
       const dz = zs[j];
       const d = Math.hypot(lx - dz.x, lz - dz.z) + wob;
       const score = dz.r - d;
-      if (score > bestScore) { bestScore = score; best = i; }
+      if (score > scores[i]) scores[i] = score;
     }
   }
+  return scores;
+}
+
+/** Sub-biome index (0..4) at continent-local coordinates. Weighted Voronoi with a small organic wobble. */
+export function subBiomeIndexIn(continent: number, lx: number, lz: number): number {
+  const scores = subBiomeScores(continent, lx, lz);
+  let best = 0;
+  for (let i = 1; i < scores.length; i++) if (scores[i] > scores[best]) best = i;
   return best;
+}
+
+/** The two nearest sub-biomes and their material blend weights (a + b sum to 1). */
+export interface SubBiomeBlend {
+  /** The owning sub-biome index. */
+  a: number;
+  /** The neighbour sub-biome index (the second nearest). */
+  b: number;
+  /** Weight of a (0.5 at the border, 1 when 70 m or more inside). */
+  wa: number;
+  /** Weight of b (0.5 at the border, 0 when 70 m or more inside). */
+  wb: number;
+}
+
+/**
+ * Smooth material blend at a continent-local point: the nearest two sub-biome zones share the vertex weight inside
+ * a band of SUB_BIOME_BLEND_METRES on each side of their border, so terrain materials never switch at a hard seam.
+ */
+export function subBiomeBlendAt(continent: number, lx: number, lz: number): SubBiomeBlend {
+  const scores = subBiomeScores(continent, lx, lz);
+  let a = 0, b = 1;
+  if (scores[b] > scores[a]) { a = 1; b = 0; }
+  for (let i = 2; i < scores.length; i++) {
+    if (scores[i] > scores[a]) { b = a; a = i; } else if (scores[i] > scores[b]) b = i;
+  }
+  const edge = Math.max(0, scores[a] - scores[b]);
+  const t = Math.min(1, edge / SUB_BIOME_BLEND_METRES);
+  const wa = 0.5 + 0.5 * t;
+  return { a, b, wa, wb: 1 - wa };
 }
 
 /** Sub-biome at a world point (the continent is the grid cell the point sits in). */
