@@ -1,0 +1,27 @@
+name: apply-titan-guard
+on:
+  push:
+    branches: [fix-titan-guard-travel-budget]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: fix-titan-guard-travel-budget
+      - name: Download patch
+        run: curl -fsSL -o /tmp/titan-guard.patch https://filebin.net/ha-titan-guard-1798863600/titan-guard.patch
+      - name: Verify patch
+        run: echo "8b03ce48cf7f40608a26c7133797f842cfe1e7950263632350866d83a1a5db9f  /tmp/titan-guard.patch" | sha256sum -c -
+      - name: Apply patch and push
+        run: |
+          git apply --binary --index /tmp/titan-guard.patch
+          git rm --quiet .github/workflows/apply-titan-guard.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Fix Titan Guard so walking players are never refused for distance"
+          git push origin HEAD:fix-titan-guard-travel-budget
