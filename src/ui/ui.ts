@@ -872,7 +872,7 @@ export class UI implements GameUi {
 
   // ============================================================ MINIMAP
   private drawMinimap(): void {
-    const g = this.game; const ctx = this.elMinimapCtx; const W = 186, H = 150; const cx = W / 2, cy = H / 2; const R = 70; const range = 560; const k = R / range;
+    const g = this.game; const ctx = this.elMinimapCtx; const W = 186, H = 150; const cx = W / 2, cy = H / 2; const R = 70; const range = 900; const k = R / range;
     ctx.save();
     ctx.clearRect(0, 0, W, H);
     const cont = CONTINENTS[Math.max(0, Math.min(8, g.continentId))];

@@ -66,6 +66,9 @@ export interface BiomeTexSet {
 const cache = new Map<string, BiomeTexSet>();
 const stats = { built: 0, hits: 0, evictions: 0, bytes: 0 };
 let materialSeed = 0;
+// Keys the world is currently drawing (continent + active sub-biome pair). They are evicted last, so a border
+// crossing drops the old neighbour instead of reloading the continent or a set that is still on screen.
+let pinned = new Set<string>();
 
 function setKey(id: string, quality: QualityName): string {
   return `${id}@${biomeTexSizeFor(quality)}`;
@@ -81,6 +84,23 @@ function disposeSet(s: BiomeTexSet): void {
 }
 
 /** Builds a set (or returns the cached one). Safe to call every frame: it is a cache lookup when warm. */
+/** Evicts the oldest set that is not pinned (or the oldest other set when every entry is pinned). */
+function evictOne(keepKey: string): boolean {
+  for (const s of cache.values()) {
+    if (setKey(s.id, s.quality) !== keepKey && !pinned.has(setKey(s.id, s.quality))) { disposeSet(s); return true; }
+  }
+  for (const s of cache.values()) {
+    if (setKey(s.id, s.quality) !== keepKey) { disposeSet(s); return true; }
+  }
+  return false;
+}
+
+/** Sets the texture keys the world is drawing now; they stay resident across LRU eviction. */
+export function setBiomeTexPins(ids: readonly (string | null | undefined)[], quality: QualityName): void {
+  pinned = new Set<string>();
+  for (const id of ids) if (id) pinned.add(setKey(id, quality));
+}
+
 export function requestBiomeTex(id: string, quality: QualityName): BiomeTexSet | null {
   const spec = materialSpecFor(id);
   if (!spec) return null;
@@ -98,9 +118,8 @@ export function requestBiomeTex(id: string, quality: QualityName): BiomeTexSet |
   for (const s of [...cache.values()]) if (s.size !== keepSize) { disposeSet(s); stats.evictions++; }
   const bytes = biomeTexSetBytes(tier.size);
   while (cache.size > 0 && (cache.size >= tier.maxSets || stats.bytes + bytes > bytes * tier.maxSets)) {
-    const oldest = cache.values().next().value as BiomeTexSet | undefined;
-    if (!oldest) break;
-    disposeSet(oldest); stats.evictions++;
+    if (!evictOne(key)) break;
+    stats.evictions++;
   }
   const data = generateBiomeMaps(spec, tier.size);
   const set = registerBiomeTex(id, quality, data);
@@ -118,9 +137,8 @@ function registerBiomeTex(id: string, quality: QualityName, data: BiomeMapsData)
   for (const s of [...cache.values()]) if (s.size !== tier.size) { disposeSet(s); stats.evictions++; }
   const bytes = biomeTexSetBytes(tier.size);
   while (cache.size > 0 && (cache.size >= tier.maxSets || stats.bytes + bytes > bytes * tier.maxSets)) {
-    const oldest = cache.values().next().value as BiomeTexSet | undefined;
-    if (!oldest) break;
-    disposeSet(oldest); stats.evictions++;
+    if (!evictOne(key)) break;
+    stats.evictions++;
   }
   const albedo = makeTexture(data.albedo, tier.size, true, tier.anisotropy);
   const normal = makeTexture(data.normal, tier.size, false, tier.anisotropy);
@@ -145,6 +163,7 @@ export function getBiomeTex(id: string, quality: QualityName): BiomeTexSet | nul
 /** Drops cached sets built for another tier (called when the player changes quality preset). */
 export function setBiomeTexQuality(quality: QualityName): void {
   const size = biomeTexSizeFor(quality);
+  pinned = new Set<string>();
   for (const s of [...cache.values()]) if (s.size !== size) disposeSet(s);
 }
 
@@ -154,6 +173,7 @@ export function clearBiomeTexCache(): void {
     s.albedo.dispose(); s.normal.dispose(); s.material.dispose();
   }
   cache.clear();
+  pinned = new Set<string>();
   stats.bytes = 0;
 }
 

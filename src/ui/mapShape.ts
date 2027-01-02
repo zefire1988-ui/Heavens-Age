@@ -47,8 +47,15 @@ function buildRaster(c: number): ContinentRaster {
       const sb = sbs[regions[i]];
       const edge = ix === 0 || iz === 0 || ix === size - 1 || iz === size - 1
         || !lands[i - 1] || !lands[i + 1] || !lands[i - size] || !lands[i + size];
+      let border = false;
+      if (!edge) {
+        const r = regions[i];
+        if ((lands[i - 1] && regions[i - 1] !== r) || (lands[i + 1] && regions[i + 1] !== r)
+          || (lands[i - size] && regions[i - size] !== r) || (lands[i + size] && regions[i + size] !== r)) border = true;
+      }
       let rgb = shade(sb.ground.mid, 1);
       if (edge) rgb = shade(sb.ground.high, 1.05);
+      else if (border) rgb = shade(sb.ground.high, 1.12);
       const o = i * 4;
       data[o] = rgb[0]; data[o + 1] = rgb[1]; data[o + 2] = rgb[2]; data[o + 3] = 255;
     }
