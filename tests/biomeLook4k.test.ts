@@ -126,7 +126,9 @@ test('splat and zone weights blend smoothly across sub-biome borders and fade at
   assert.ok(workerSrc.includes('spB') && workerSrc.includes('const k = 0.78'), 'splat mix blends the two nearest sub-biome splats');
   assert.ok(worldSrc.includes("geo.setAttribute('aZone'") && worldSrc.includes('aSplat'), 'terrain geometry carries both splat and zone weights');
   assert.ok(/attribute vec4 aZone/.test(worldSrc) && /vZone\.x/.test(worldSrc) && /vZone\.z - uSubAIdx/.test(worldSrc), 'terrain shader blends by zone weights');
-  assert.ok(/mix\(alb, a4\.rgb, wa\)/.test(worldSrc) && /mix\(mapN, nB/.test(worldSrc), 'shader cross-fades sub-biome albedo and normal');
+  assert.ok(/vec3 subAlb = wSum > 0\.0001 \? \(a4\.rgb \* wa \+ b4s\.rgb \* wb\) \/ wSum : vColor\.rgb;/.test(worldSrc)
+    && /vec3 alb = mix\(baseAlb, subAlb, wMix\);/.test(worldSrc), 'shader cross-fades sub-biome albedo over the vertex palette');
+  assert.ok(/mix\(mapN, nA, clamp\(g4kWa/.test(worldSrc) && /mix\(mapN, nB, clamp\(g4kWb/.test(worldSrc), 'shader cross-fades sub-biome normals');
   assert.ok(/uBiomeAlbedo/.test(worldSrc) && /uSubAAlbedo/.test(worldSrc) && /uSubBAlbedo/.test(worldSrc), 'terrain draws the 4K biome and sub-biome materials');
 });
 
@@ -170,7 +172,8 @@ test('lazy build and cache reuse: sets build on request, repeat lookups reuse th
   // The latest set is still cached, and a tier change drops the old tier.
   assert.ok(getBiomeTex('sb_2_0', q));
   const med = requestBiomeTex('sb_0_0', 'medium');
-  assert.ok(med && med.size === 1024, 'medium tier builds its own 1024 px set');
+  assert.ok(med && med.size === BIOME_TEX_TIERS.medium.size, 'medium tier builds its own capped phone-safe set');
+  assert.equal(med!.size, 512, 'medium tier caps at 512 px so a phone builds three sets quickly');
   assert.equal(getBiomeTex('sb_2_0', q), null, 'old tier sets are dropped when the tier changes');
   clearBiomeTexCache();
   assert.equal(biomeTexStats().sets, 0);
@@ -185,13 +188,13 @@ test('phone quality tiers cap texture size, anisotropy and cache budget', () => 
     assert.equal(biomeTexSizeFor(q), BIOME_TEX_TIERS[q].size);
   }
   assert.ok(BIOME_TEX_TIERS.low.size <= 512, 'low tier caps at 512 px');
-  assert.ok(BIOME_TEX_TIERS.medium.size <= 1024, 'medium tier caps at 1024 px');
+  assert.ok(BIOME_TEX_TIERS.medium.size <= 512, 'medium (phone default) caps at 512 px so three sets build fast on a phone core');
   assert.ok(BIOME_TEX_TIERS.high.size <= 2048, 'high tier caps at 2048 px');
   assert.ok(BIOME_TEX_TIERS.ultra.size <= 4096, 'ultra tier caps at 4096 px');
-  assert.ok(BIOME_TEX_TIERS.low.size < BIOME_TEX_TIERS.medium.size && BIOME_TEX_TIERS.medium.size < BIOME_TEX_TIERS.high.size && BIOME_TEX_TIERS.high.size < BIOME_TEX_TIERS.ultra.size, 'sizes rise with the tier');
+  assert.ok(BIOME_TEX_TIERS.low.size <= BIOME_TEX_TIERS.medium.size && BIOME_TEX_TIERS.medium.size < BIOME_TEX_TIERS.high.size && BIOME_TEX_TIERS.high.size < BIOME_TEX_TIERS.ultra.size, 'phone tiers stay at 512 px, desktop tiers rise');
   assert.ok(BIOME_TEX_TIERS.low.anisotropy <= 2 && BIOME_TEX_TIERS.medium.anisotropy <= 4 && BIOME_TEX_TIERS.high.anisotropy >= 8, 'anisotropy is capped by tier');
   assert.ok(BIOME_TEX_TIERS.low.maxSets <= 3 && BIOME_TEX_TIERS.medium.maxSets <= 3 && BIOME_TEX_TIERS.ultra.maxSets <= 2, 'phones hold few sets, ultra holds fewer large sets');
-  assert.ok(biomeTexBudgetBytes('low') < biomeTexBudgetBytes('medium') && biomeTexBudgetBytes('medium') < biomeTexBudgetBytes('high'), 'cache budget grows with the tier');
+  assert.ok(biomeTexBudgetBytes('low') <= biomeTexBudgetBytes('medium') && biomeTexBudgetBytes('medium') < biomeTexBudgetBytes('high'), 'cache budget grows with the tier');
   // Built textures really take the capped size and anisotropy.
   clearBiomeTexCache();
   const low = requestBiomeTex('biome_0', 'low')!;

@@ -298,7 +298,11 @@ export interface BiomeTexTier {
 }
 export const BIOME_TEX_TIERS: Record<QualityName, BiomeTexTier> = {
   low: { size: 512, anisotropy: 2, maxSets: 3 },
-  medium: { size: 1024, anisotropy: 4, maxSets: 3 },
+  // Medium is the tier a modern phone picks. A 1024 px set takes seconds to generate on a phone core and
+  // holds ~10.5 MB, so three sets cannot load inside the first seconds of play. 512 px keeps the same three
+  // sets at ~2.6 MB each (7.9 MB total) and builds about four times faster; the richer medium shader still
+  // adds three texture taps, normal maps, shadows and post effects over the low tier.
+  medium: { size: 512, anisotropy: 4, maxSets: 3 },
   high: { size: 2048, anisotropy: 8, maxSets: 3 },
   ultra: { size: 4096, anisotropy: 8, maxSets: 2 }
 };
