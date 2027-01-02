@@ -21,10 +21,5 @@ jobs:
           git config user.email "noreply@freebuff.com"
           git apply --binary --index /tmp/biome4k.patch
           git rm .github/workflows/apply-biome4k.yml
-          git commit -m "Add 4K biome and sub-biome look sets and wire them into the wilds
-
-Each of the 9 continent biomes and 45 sub-biomes now has its own procedural 4K material set (albedo with packed roughness plus normal, built lazily in a Web Worker and cached per quality tier), sky/sun/fog/water lighting, weather, and a landmark touch drawn with the existing instanced props. Terrain blends the biome and two nearest sub-biome sets through a soft 70 m border band and fades to continent ground at the shoreline; props and trees reuse the same cached maps, and the 4K town and crystal sets are untouched.
-
-🤖 Generated with Freebuff
-Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git commit -m "Add 4K biome and sub-biome look sets and wire them into the wilds" -m "Each continent biome and sub-biome has its own procedural 4K material set, sky/sun/fog/water lighting, weather, and a landmark touch. Terrain blends the biome and nearest sub-biome sets through a soft 70 m border band and fades at the shoreline. Props and trees reuse the cached maps; the 4K town and crystal sets are untouched." -m "Generated with Freebuff"
           git push origin HEAD:biome-4k-look
