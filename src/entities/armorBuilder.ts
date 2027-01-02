@@ -39,9 +39,14 @@ export const ARMOR_SOLE_Y = -0.621;
 
 type Knot = [number, number, number, number?, number?, number?]; // [y, rx, rzFront, rzBack?, ox?, oz?]
 type FootKnot = [number, number, number, number];                 // [z, rx, ry, cy]
+type Fold = { amp?: number; n?: number; phase?: number; hemWave?: number };
+/** Extra per-piece options: dark tint multiplier for vertex colours, and a fit tag used by the armor fit tests. */
+type AddOpts = { tint?: number; fit?: { kind: 'hem' | 'clasp'; label: string; refs: THREE.BufferGeometry[] } };
+type AddFn = (part: ArmorPiece, key: ArmorMatKey | 'gem', geo: THREE.BufferGeometry, x?: number, y?: number, z?: number, rx?: number, ry?: number, rz?: number, sx?: number, sy?: number, sz?: number, opts?: AddOpts) => void;
+export interface ArmorFitFeature { kind: 'hem' | 'clasp'; label: string; piece: ArmorPiece; geo: THREE.BufferGeometry; refs: THREE.BufferGeometry[]; }
 
 // ---------------------------------------------------------------- geometry helpers
-function loftY(knotsIn: Knot[], seg: number, rows: number, thetaStart = 0, thetaLen = Math.PI * 2, fold: { amp?: number; n?: number; phase?: number; hemWave?: number } = {}): THREE.BufferGeometry {
+function loftY(knotsIn: Knot[], seg: number, rows: number, thetaStart = 0, thetaLen = Math.PI * 2, fold: Fold = {}): THREE.BufferGeometry {
   // Knots may be listed bottom-to-top or top-to-bottom in the builder; sort them once so the loft always interpolates by y.
   const knots = [...knotsIn].sort((a, b) => a[0] - b[0]);
   const y0 = knots[0][0], y1 = knots[knots.length - 1][0];
@@ -69,6 +74,47 @@ function loftY(knotsIn: Knot[], seg: number, rows: number, thetaStart = 0, theta
       const ct = Math.cos(th);
       const rz = rzB + (rzF - rzB) * (0.5 + 0.5 * ct);
       pos.push(rx * k * Math.sin(th) + ox, y + wy, rz * k * ct + oz);
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
+// A trim band that follows an existing loft exactly: same knots, same theta range, same fold and hem wave, with a
+// small outward grow. Used for hems and edge bands so they sit on the cloth instead of standing off it.
+function loftBand(knotsIn: Knot[], y0: number, y1: number, seg: number, rows: number, thetaStart: number, thetaLen: number, fold: Fold = {}, grow = 0.003): THREE.BufferGeometry {
+  const knots = [...knotsIn].sort((a, b) => a[0] - b[0]);
+  const minY = knots[0][0], maxY = knots[knots.length - 1][0];
+  const amp = fold.amp ?? 0, fn = fold.n ?? 6, ph = fold.phase ?? 0.4, hem = fold.hemWave ?? 0;
+  const at = (y: number): [number, number, number, number, number] => {
+    let k = 0;
+    while (k < knots.length - 2 && y > knots[k + 1][0]) k++;
+    const a = knots[k], b = knots[k + 1];
+    const t = Math.max(0, Math.min(1, (y - a[0]) / Math.max(1e-6, b[0] - a[0])));
+    const s = t * t * (3 - 2 * t);
+    const L = (u: number, v: number): number => u + (v - u) * s;
+    return [L(a[1], b[1]), L(a[2], b[2]), L(a[4] ?? 0, b[4] ?? 0), L(a[5] ?? 0, b[5] ?? 0), L(a[3] ?? a[2], b[3] ?? b[2])];
+  };
+  const pos: number[] = [], idx: number[] = [];
+  for (let j = 0; j <= rows; j++) {
+    const y = y0 + (y1 - y0) * (j / rows);
+    const tg = Math.max(0, Math.min(1, (y - minY) / Math.max(1e-6, maxY - minY)));
+    const drape = Math.pow(1 - tg, 1.25);
+    const [rx0, rzF, ox, oz, rzB] = at(y);
+    for (let i = 0; i <= seg; i++) {
+      const th = thetaStart + thetaLen * (i / seg);
+      const f = amp * drape * (0.62 * Math.sin(fn * th + ph + 2.1 * tg) + 0.38 * Math.sin((fn + 3) * th + ph * 1.7 - 2.6 * tg));
+      const k = 1 + f;
+      const wy = hem ? hem * drape * Math.sin(fn * th + ph + 0.7) : 0;
+      const ct = Math.cos(th);
+      const rz = rzB + (rzF - rzB) * (0.5 + 0.5 * ct);
+      pos.push((rx0 + grow) * k * Math.sin(th) + ox, y + wy, (rz + grow) * k * ct + oz);
     }
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
@@ -210,11 +256,12 @@ function cleanGeo(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
     if (!g.attributes.normal) g.computeVertexNormals();
     const pos = g.attributes.position, nrm = g.attributes.normal;
     const col = new Float32Array(pos.count * 3);
+    const tint = (g0.userData?.tint as number | undefined) ?? 1;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
       const grain = 0.5 + 0.5 * Math.sin(x * 149.1 + y * 83.7 + z * 61.3);
       const up = 0.5 + 0.5 * Math.min(1, Math.max(-1, nrm.getY(i)));
-      const shade = Math.min(1, Math.max(0.7, 0.76 + 0.12 * up + 0.07 * grain));
+      const shade = Math.min(1, Math.max(0.7, 0.76 + 0.12 * up + 0.07 * grain)) * tint;
       col[i * 3] = shade; col[i * 3 + 1] = shade; col[i * 3 + 2] = shade;
     }
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -236,12 +283,18 @@ function emptyBuckets(): Buckets {
   return b;
 }
 
-function builder(def: ArmorDef) {
+function builder(def: ArmorDef, fits?: ArmorFitFeature[]) {
   const B = emptyBuckets();
-  const add = (part: ArmorPiece, key: ArmorMatKey | 'gem', geo: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): void => {
+  const add: AddFn = (part, key, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx, opts) => {
     const k: ArmorMatKey = key === 'gem' ? 'glow' : key;
     const b = B[part]!;
-    (b[k] ??= []).push(plain(place(geo, x, y, z, rx, ry, rz, sx, sy, sz)));
+    const g = plain(place(geo, x, y, z, rx, ry, rz, sx, sy, sz));
+    if (opts?.tint !== undefined) g.userData.tint = opts.tint;
+    if (opts?.fit && fits) fits.push({
+      kind: opts.fit.kind, label: opts.fit.label, piece: part, geo: g.clone(),
+      refs: opts.fit.refs.map((r) => r.clone())
+    });
+    (b[k] ??= []).push(g);
   };
   return { B, add };
 }
@@ -280,21 +333,60 @@ const SHIN: Knot[] = [
   [-0.18, 0.085, 0.08, 0.09, 0, 0.004], [-0.08, 0.088, 0.092, 0.084, 0, 0.004],
   [0.0, 0.085, 0.102, 0.078, 0, 0.006], [0.07, 0.078, 0.088, 0.076, 0, 0.004]
 ];
-// Boot last in shin-local space: covers the whole foot from heel to toe with the sole flat on ARMOR_SOLE_Y and the
-// ankle rising to meet the greave (no gap at the ankle, no floating boot).
+// Boot upper last in shin-local space (z = heel -> toe): a low heel counter at the back, an ankle bulge that rises to
+// swallow the greave bottom (-0.50), an instep, and a broad flat-topped toe box with a blunt front. The bottom of the
+// last (-0.597) sits inside the separate dark sole layer (top -0.586, bottom ARMOR_SOLE_Y = -0.621).
 const BOOT: FootKnot[] = [
-  [-0.14, 0.055, 0.036, -0.601], [-0.105, 0.086, 0.046, -0.588], [-0.04, 0.1, 0.062, -0.566],
-  [0.03, 0.108, 0.076, -0.548], [0.085, 0.112, 0.082, -0.53], [0.14, 0.11, 0.072, -0.535],
-  [0.2, 0.098, 0.057, -0.55], [0.26, 0.076, 0.04, -0.568], [0.3, 0.04, 0.021, -0.588]
+  [-0.155, 0.044, 0.046, -0.551], [-0.118, 0.072, 0.068, -0.529], [-0.060, 0.086, 0.080, -0.517],
+  [0.000, 0.093, 0.100, -0.497], [0.055, 0.098, 0.104, -0.493], [0.115, 0.103, 0.092, -0.505],
+  [0.180, 0.107, 0.074, -0.523], [0.245, 0.102, 0.058, -0.539], [0.292, 0.084, 0.046, -0.551],
+  [0.320, 0.048, 0.032, -0.565]
 ];
+/** Dark sole layer: stations [z, half width, top y]. Heel block top is higher than the forefoot sole, so a heel step
+ *  and a straight sole line show at the side; the bottom is flat on ARMOR_SOLE_Y from heel to toe. */
+const BOOT_SOLE: [number, number, number][] = [
+  [-0.160, 0.046, -0.571], [-0.120, 0.078, -0.569], [-0.088, 0.088, -0.572], [-0.080, 0.090, -0.586],
+  [0.045, 0.096, -0.586], [0.160, 0.108, -0.586], [0.265, 0.104, -0.584], [0.325, 0.050, -0.586]
+];
+/** Flat-bottomed sole block (60 tris) with a raised heel block and a straight side wall (the dark sole line). */
+function bootParts(add: AddFn, part: ArmorPiece, bootKey: ArmorMatKey): void {
+  add(part, bootKey, loftZ(BOOT, 12, 7));
+  // Dark leather sole/welt in the cloth bucket (same draw call) with a low vertex-colour tint so it never blooms.
+  add(part, 'cloth', bootSoleGeo(), 0, 0, 0, 0, 0, 0, 1, 1, 1, { tint: 0.24 });
+}
+
+function bootSoleGeo(): THREE.BufferGeometry {
+  const pos: number[] = [], idx: number[] = [];
+  const n = BOOT_SOLE.length;
+  for (const [z, rx, top] of BOOT_SOLE) {
+    pos.push(rx, ARMOR_SOLE_Y, z, -rx, ARMOR_SOLE_Y, z, rx, top, z, -rx, top, z);
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const a = i * 4, b = a + 4;
+    // bottom (0,1) and top (2,3) strips
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+    idx.push(a + 2, a + 3, b + 2, a + 3, b + 3, b + 2);
+    // right side (0,2) and left side (1,3)
+    idx.push(a, a + 2, b, b, a + 2, b + 2);
+    idx.push(a + 1, b + 1, a + 3, a + 3, b + 1, b + 3);
+  }
+  // back cap and front cap
+  idx.push(0, 1, 2, 1, 3, 2);
+  const e = (n - 1) * 4;
+  idx.push(e, e + 2, e + 1, e + 1, e + 2, e + 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
 
 // ---------------------------------------------------------------- set-specific dressing
 function addFlame(add: ReturnType<typeof builder>['add'], part: ArmorPiece, x: number, y: number, z: number, ry: number, sc = 1, rz = 0): void {
   add(part, 'glow', flatGeo(FLAME), x, y, z, 0, ry, rz, sc, sc, sc);
 }
 
-function buildArmor(def: ArmorDef): Buckets {
-  const { B, add } = builder(def);
+function buildArmor(def: ArmorDef, fits?: ArmorFitFeature[]): Buckets {
+  const { B, add } = builder(def, fits);
   const st = def.style;
   const robeLike = st === 'robe' || st === 'verdant' || st === 'radiant';
   const plateLike = st === 'plate' || st === 'crystal' || st === 'forest';
@@ -305,22 +397,22 @@ function buildArmor(def: ArmorDef): Buckets {
     [0.37, 0.22, 0.16, 0.156], [0.47, 0.246, 0.19, 0.164], [0.56, 0.278, 0.202, 0.176],
     [0.63, 0.29, 0.186, 0.18], [0.685, 0.225, 0.15, 0.155], [0.725, 0.125, 0.108, 0.118]
   ];
-  if (plateLike) {
-    add('torso', 'metal', loftY(torsoKnots, 20, 9));
-  } else {
-    add('torso', 'cloth', loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9));
-  }
+  const torsoRefGeo = plateLike
+    ? loftY(torsoKnots, 20, 9)
+    : loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9);
+  add('torso', plateLike ? 'metal' : 'cloth', torsoRefGeo);
   // Gorget: a high collar and neck guard so the kept neck skin is framed, not left bare (the class jacket collar is hidden).
   add('torso', plateLike ? 'metal' : 'cloth', loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
   add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
   add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
   // Center belt buckle gem / plate (the belt ring itself is the body belt at body y 1.235-1.385).
   add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
-  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.160, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'collar-clasp', refs: [torsoRefGeo] } });
 
   // ============================================================ BODY / SKIRT / TASSETS (body-local)
   // One belt ring sits over the torso hem (the torso shell ends at body y 1.34 inside it) and over the skirt top.
-  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+  const beltGeo = loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3);
+  add('body', 'trim', beltGeo);
   if (plateLike) {
     // Hip wrap cloth behind the plate.
     add('body', 'cloth', loftY([[1.26, 0.228, 0.152, 0.176], [1.1, 0.236, 0.158, 0.18], [0.86, 0.248, 0.168, 0.19]], 22, 6, 0.34, Math.PI * 2 - 0.68, { amp: 0.02, n: 7, phase: 0.5 }));
@@ -340,8 +432,8 @@ function buildArmor(def: ArmorDef): Buckets {
       // Dark slate waist wrap with fur trim; crystal hip plates.
       add('body', 'cloth', loftY([[1.3, 0.232, 0.156, 0.18], [1.15, 0.24, 0.162, 0.186], [0.98, 0.25, 0.17, 0.192], [0.78, 0.262, 0.182, 0.204]], 22, 8, 0.36, Math.PI * 2 - 0.72, { amp: 0.025, n: 6, phase: 0.3, hemWave: 0.014 }));
       add('body', 'accent', loftY([[1.33, 0.264, 0.188, 0.206], [1.36, 0.278, 0.198, 0.216], [1.39, 0.266, 0.187, 0.205]], 26, 3, 0, Math.PI * 2, { amp: 0.035, n: 14, phase: 0.6 }));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.036, 0.018);
-      add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.036, 0.018);
+      add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       for (const sx of [-1, 1]) {
         add('body', 'trim', plateGeo([[-0.055, 0], [0.055, 0], [0.045, -0.22], [0, -0.28], [-0.045, -0.22]], 0.018, 0.004), sx * 0.17, 1.3, 0.14, -0.06, sx * -0.5, sx * -0.16);
         add('body', 'cloth', plateGeo([[-0.06, 0], [0.06, 0], [0.05, -0.3], [0, -0.38], [-0.05, -0.3]], 0.016, 0.004), sx * 0.16, 1.26, 0.152, -0.06, sx * -0.5, sx * -0.16, 1, 1, 1);
@@ -349,14 +441,16 @@ function buildArmor(def: ArmorDef): Buckets {
     } else {
       // Forest: brown and green robe skirt with a green tabard panel, gold trim and leaf hip plates.
       const skirtKnots: Knot[] = [[1.27, 0.228, 0.152, 0.176], [1.1, 0.248, 0.168, 0.19], [0.8, 0.294, 0.198, 0.218], [0.44, 0.348, 0.234, 0.254]];
-      add('body', 'cloth', loftY(skirtKnots, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: 0.035, n: 7, phase: 0.6, hemWave: 0.018 }));
+      const forestFold: Fold = { amp: 0.035, n: 7, phase: 0.6, hemWave: 0.018 };
+      const forestSkirt = loftY(skirtKnots, 24, 10, 0.42, Math.PI * 2 - 0.84, forestFold);
+      add('body', 'cloth', forestSkirt);
       add('body', 'trim', loftY(skirtKnots.map((k) => [k[0], (k[1] as number) + 0.006, (k[2] as number) + 0.006, (k[3] as number) + 0.006] as Knot), 3, 10, 0.42, 0.13));
       add('body', 'trim', loftY(skirtKnots.map((k) => [k[0], (k[1] as number) + 0.006, (k[2] as number) + 0.006, (k[3] as number) + 0.006] as Knot), 3, 10, Math.PI * 2 - 0.55, 0.13));
-      add('body', 'trim', loftY([[0.44, 0.355, 0.24, 0.26], [0.495, 0.352, 0.238, 0.258]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'trim', loftBand(skirtKnots, 0.44, 0.495, 24, 1, 0.42, Math.PI * 2 - 0.84, forestFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [forestSkirt] } });
       add('body', 'accent', loftY([[1.26, 0.13, 0.172, 0.172], [1.02, 0.152, 0.204, 0.204], [0.7, 0.192, 0.242, 0.242], [0.47, 0.226, 0.268, 0.268]], 10, 8, -0.5, 1.0, { amp: 0.01, n: 4, phase: 0.4 }));
       add('body', 'trim', loftY([[0.52, 0.218, 0.262, 0.262], [0.49, 0.222, 0.266, 0.266]], 10, 1, -0.5, 1.0));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.034, 0.042, 0.018);
-      add('body', 'trim', boxG(0.12, 0.085, 0.02, 0.014), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.034, 0.042, 0.018);
+      add('body', 'trim', boxG(0.12, 0.085, 0.02, 0.014), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       for (const sx of [-1, 1]) {
         add('body', 'trim', plateGeo([[-0.065, 0], [0.065, 0], [0.05, -0.26], [0, -0.34], [-0.05, -0.26]], 0.02, 0.005), sx * 0.195, 1.28, 0.13, -0.06, sx * -0.5, sx * -0.2);
         add('body', 'accent', flatGeo(LEAF), sx * 0.2, 1.2, 0.14, -0.2, sx * -0.4, sx * -0.5, 0.8, 0.8, 0.8);
@@ -367,15 +461,17 @@ function buildArmor(def: ArmorDef): Buckets {
     // Robes: long open-front skirt with gold front-edge and hem trim, a wide front tabard, belt and glow accents.
     const hem = st === 'radiant' ? 0.4 : st === 'verdant' ? 0.42 : 0.44;
     const skirtKnots: Knot[] = [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [hem, 0.368, 0.248, 0.27]];
-    add('body', 'cloth', loftY(skirtKnots, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 }));
+    const robeFold: Fold = { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 };
+    const robeSkirt = loftY(skirtKnots, 24, 10, 0.42, Math.PI * 2 - 0.84, robeFold);
+    add('body', 'cloth', robeSkirt);
     const edgeKnots = (grow: number): Knot[] => skirtKnots.map((k) => [k[0], (k[1] as number) + grow, (k[2] as number) + grow, (k[3] as number) + grow] as Knot);
     add('body', 'trim', loftY(edgeKnots(0.006), 3, 10, 0.42, 0.13));
     add('body', 'trim', loftY(edgeKnots(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
-    add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+    add('body', 'trim', loftBand(skirtKnots, hem, hem + 0.055, 24, 1, 0.42, Math.PI * 2 - 0.84, robeFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [robeSkirt] } });
     // Front tabard (wide apron panel that fills part of the open front).
     add('body', st === 'robe' ? 'cloth' : 'accent', loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [0.7, 0.2, 0.238, 0.238], [0.45, 0.235, 0.266, 0.266]], 10, 8, -0.5, 1.0, { amp: 0.008, n: 4, phase: 0.3 }));
-    add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.038, 0.016);
-    add('body', 'trim', boxG(0.105, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.038, 0.016);
+    add('body', 'trim', boxG(0.105, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
     if (st === 'robe') {
       // Gold bands on the navy tabard; starry skirt with small star gems on the cloth panels.
       add('body', 'trim', loftY([[1.005, 0.165, 0.208, 0.208], [0.98, 0.168, 0.212, 0.212]], 10, 1, -0.5, 1.0));
@@ -400,12 +496,12 @@ function buildArmor(def: ArmorDef): Buckets {
         const z = i < 2 ? 0.214 : 0.24;
         add('body', 'trim', octaG(), 0, y, z, 0, 0, 0, 0.022, 0.03, 0.012);
       }
-      add('body', 'glow', loftY([[hem + 0.058, 0.377, 0.256, 0.278], [hem + 0.012, 0.379, 0.258, 0.28]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'glow', loftBand(skirtKnots, hem + 0.012, hem + 0.058, 24, 1, 0.42, Math.PI * 2 - 0.84, robeFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'glow-hem', refs: [robeSkirt] } });
     } else {
       // Radiant: gold band at the top of the white tabard and a glowing band near its hem.
       add('body', 'trim', loftY([[1.0, 0.168, 0.212, 0.212], [0.972, 0.172, 0.216, 0.216]], 10, 1, -0.5, 1.0));
       add('body', 'glow', loftY([[0.505, 0.236, 0.271, 0.271], [0.462, 0.24, 0.275, 0.275]], 10, 1, -0.5, 1.0));
-      add('body', 'glow', loftY([[hem + 0.055, 0.373, 0.252, 0.274], [hem, 0.376, 0.254, 0.276]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'glow', loftBand(skirtKnots, hem, hem + 0.055, 24, 1, 0.42, Math.PI * 2 - 0.84, robeFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'glow-hem', refs: [robeSkirt] } });
     }
   }
 
@@ -639,7 +735,7 @@ function buildArmor(def: ArmorDef): Buckets {
     sleeve(add, part, greaveKey, SHIN, 14, 8);
     // Boot (covers the whole foot, flat sole at ARMOR_SOLE_Y) and a boot cuff at the ankle.
     const bootKey: ArmorMatKey = st === 'forest' ? 'cloth' : plateLike ? 'metal' : 'cloth';
-    add(part, bootKey, loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    bootParts(add, part, bootKey);
     // Boot cuff where the greave meets the boot.
     add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
     add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
@@ -783,8 +879,8 @@ export const ARMOR_B2_STYLES: readonly ArmorStyle[] = [
   'wyrm', 'oracle', 'frostwing', 'cinderfang', 'pyrechaplain', 'cinderguard', 'ashenveil'
 ];
 
-function buildArmorB2(def: ArmorDef): Buckets {
-  const { B, add } = builder(def);
+function buildArmorB2(def: ArmorDef, fits?: ArmorFitFeature[]): Buckets {
+  const { B, add } = builder(def, fits);
   const st = def.style;
 
   // ---- base material keys per style
@@ -804,25 +900,30 @@ function buildArmorB2(def: ArmorDef): Buckets {
     [0.37, 0.22, 0.16, 0.156], [0.47, 0.246, 0.19, 0.164], [0.56, 0.278, 0.202, 0.176],
     [0.63, 0.29, 0.186, 0.18], [0.685, 0.225, 0.15, 0.155], [0.725, 0.125, 0.108, 0.118]
   ];
-  if (torsoKey === 'metal') add('torso', 'metal', loftY(torsoKnots, 20, 9));
-  else add('torso', torsoKey, loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9));
+  const torsoRefGeo = torsoKey === 'metal'
+    ? loftY(torsoKnots, 20, 9)
+    : loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9);
+  add('torso', torsoKey, torsoRefGeo);
   add('torso', gorgetKey, loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
   add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
   add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
   add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
-  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.160, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'collar-clasp', refs: [torsoRefGeo] } });
   // Belt ring over the torso hem and the skirt top (body-local).
-  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+  const beltGeo = loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3);
+  add('body', 'trim', beltGeo);
 
   // ---- helpers: long open-front skirt, plate tassets, chain of links
   const longSkirt = (hem: number, skirtKey: ArmorMatKey, edgeTrim: boolean, tabKey: ArmorMatKey | null, tabHem = 0.46, tabTheta: [number, number] = [-0.5, 1.0]): void => {
     const k: Knot[] = [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [hem, 0.368, 0.248, 0.27]];
-    add('body', skirtKey, loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 }));
+    const fold: Fold = { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 };
+    const skGeo = loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, fold);
+    add('body', skirtKey, skGeo);
     if (edgeTrim) {
       const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
       add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
       add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
-      add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'trim', loftBand(k, hem, hem + 0.055, 24, 1, 0.42, Math.PI * 2 - 0.84, fold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [skGeo] } });
     }
     if (tabKey) add('body', tabKey, loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [(1.02 + tabHem) / 2, 0.2, 0.238, 0.238], [tabHem, 0.235, 0.266, 0.266]], 10, 8, tabTheta[0], tabTheta[1] - tabTheta[0], { amp: 0.008, n: 4, phase: 0.3 }));
   };
@@ -852,22 +953,25 @@ function buildArmorB2(def: ArmorDef): Buckets {
     add('body', 'accent', loftY([[1.245, 0.262, 0.186, 0.206], [1.3, 0.272, 0.194, 0.214], [1.36, 0.27, 0.19, 0.21], [1.4, 0.256, 0.176, 0.196]], 22, 3, 0, Math.PI * 2, { amp: 0.012, n: 9, phase: 0.4 }));
     add('body', 'accent', plateGeo([[-0.035, 0], [0.035, 0], [0.03, -0.3], [0, -0.36], [-0.03, -0.3]], 0.014, 0.004), -0.075, 1.27, 0.2, -0.1, -0.2, 0.08);
     add('body', 'accent', plateGeo([[-0.035, 0], [0.035, 0], [0.03, -0.26], [0, -0.32], [-0.03, -0.26]], 0.014, 0.004), 0.08, 1.27, 0.2, -0.1, 0.2, -0.08);
-    add('body', 'trim', boxG(0.13, 0.075, 0.02, 0.012), 0, 1.32, 0.2, 0, 0, Math.PI / 4);
+    add('body', 'trim', boxG(0.13, 0.075, 0.02, 0.012), 0, 1.32, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
   } else if (st === 'drake') {
     // Short red scale skirt under a long icy tabard, gold-rimmed tassets.
     add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.08, 0.246, 0.166, 0.19], [0.84, 0.262, 0.18, 0.204]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 7, phase: 0.4, hemWave: 0.03 }));
-    add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.246, 0.272, 0.272]], 10, 8, -0.55, 1.1, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.02 }));
-    add('body', 'trim', loftY([[0.47, 0.25, 0.276, 0.276], [0.44, 0.254, 0.28, 0.28]], 10, 1, -0.55, 1.1));
+    const drakeTabK: Knot[] = [[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.246, 0.272, 0.272]];
+    const drakeTabFold: Fold = { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.02 };
+    const drakeTabGeo = loftY(drakeTabK, 10, 8, -0.55, 1.1, drakeTabFold);
+    add('body', 'accent', drakeTabGeo);
+    add('body', 'trim', loftBand(drakeTabK, 0.44, 0.47, 10, 1, -0.55, 1.1, drakeTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [drakeTabGeo] } });
     add('body', 'accent', loftY([[1.26, 0.13, 0.17, 0.17], [1.0, 0.15, 0.2, 0.2], [0.72, 0.18, 0.23, 0.23], [0.5, 0.21, 0.256, 0.256]], 10, 7, Math.PI - 0.5, 1.0, { amp: 0.012, n: 5, phase: 0.8, hemWave: 0.02 }));
-    add('body', 'trim', boxG(0.115, 0.08, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
+    add('body', 'trim', boxG(0.115, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
     tassets('metal', true, true, 0.9);
   } else if (st === 'reaper') {
     // Tattered dark cloth skirt with ragged hem, dark tassets, hanging belt chains.
     add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.25, 0.17, 0.194], [0.8, 0.29, 0.196, 0.218], [0.5, 0.336, 0.224, 0.248]], 24, 10, 0.3, Math.PI * 2 - 0.6, { amp: 0.05, n: 9, phase: 0.5, hemWave: 0.075 }));
     add('body', 'cloth', loftY([[1.26, 0.12, 0.17, 0.17], [1.0, 0.14, 0.205, 0.205], [0.66, 0.18, 0.25, 0.25], [0.42, 0.21, 0.278, 0.278]], 10, 8, -0.42, 0.84, { amp: 0.02, n: 4, phase: 0.2, hemWave: 0.06 }));
     tassets('metal', false, true, 1.12);
-    add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.04, 0.018);
-    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.032, 0.04, 0.018);
+    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
     chain('body', [[-0.06, 1.3, 0.2], [-0.075, 1.02, 0.215], [-0.06, 0.8, 0.23]], 8, 1.05);
     chain('body', [[0.06, 1.3, 0.2], [0.075, 1.02, 0.215], [0.06, 0.82, 0.23]], 7, 1.05);
     chain('body', [[0.2, 1.3, 0.15], [0.235, 1.05, 0.17], [0.225, 0.86, 0.18]], 6, 0.95);
@@ -875,36 +979,45 @@ function buildArmorB2(def: ArmorDef): Buckets {
     if (st === 'seraph') {
       // Dark under-skirt, cream tabard with gold hem, white-gold tassets.
       add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.248, 0.168, 0.19], [0.82, 0.28, 0.19, 0.212], [0.56, 0.32, 0.214, 0.236]], 22, 8, 0.36, Math.PI * 2 - 0.72, { amp: 0.025, n: 7, phase: 0.5, hemWave: 0.016 }));
-      add('body', 'accent', loftY([[1.26, 0.155, 0.18, 0.18], [1.0, 0.178, 0.214, 0.214], [0.68, 0.212, 0.246, 0.246], [0.38, 0.252, 0.278, 0.278]], 10, 9, -0.52, 1.04, { amp: 0.01, n: 4, phase: 0.3 }));
-      add('body', 'trim', loftY([[0.41, 0.256, 0.282, 0.282], [0.375, 0.26, 0.286, 0.286]], 10, 1, -0.52, 1.04));
+      const seraphTabK: Knot[] = [[1.26, 0.155, 0.18, 0.18], [1.0, 0.178, 0.214, 0.214], [0.68, 0.212, 0.246, 0.246], [0.38, 0.252, 0.278, 0.278]];
+      const seraphTabFold: Fold = { amp: 0.01, n: 4, phase: 0.3 };
+      const seraphTabGeo = loftY(seraphTabK, 10, 9, -0.52, 1.04, seraphTabFold);
+      add('body', 'accent', seraphTabGeo);
+      add('body', 'trim', loftBand(seraphTabK, 0.38, 0.41, 10, 1, -0.52, 1.04, seraphTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [seraphTabGeo] } });
       add('body', 'trim', loftY([[1.0, 0.182, 0.218, 0.218], [0.975, 0.186, 0.222, 0.222]], 10, 1, -0.52, 1.04));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.038, 0.016);
-      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.038, 0.016);
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       tassets('metal', true, true, 0.9);
     } else if (st === 'bastion') {
       // Heavy steel-blue tassets with gold bosses over a dark cloth wrap.
       add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.246, 0.166, 0.19], [0.88, 0.262, 0.18, 0.2]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.02, n: 6, phase: 0.4 }));
-      add('body', 'metal', loftY([[1.26, 0.13, 0.176, 0.176], [1.0, 0.152, 0.21, 0.21], [0.72, 0.18, 0.24, 0.24], [0.52, 0.206, 0.264, 0.264]], 10, 7, -0.48, 0.96, { amp: 0.01, n: 4, phase: 0.3 }));
-      add('body', 'trim', loftY([[0.555, 0.21, 0.268, 0.268], [0.525, 0.214, 0.272, 0.272]], 10, 1, -0.48, 0.96));
+      const bastionTabK: Knot[] = [[1.26, 0.13, 0.176, 0.176], [1.0, 0.152, 0.21, 0.21], [0.72, 0.18, 0.24, 0.24], [0.52, 0.206, 0.264, 0.264]];
+      const bastionTabFold: Fold = { amp: 0.01, n: 4, phase: 0.3 };
+      const bastionTabGeo = loftY(bastionTabK, 10, 7, -0.48, 0.96, bastionTabFold);
+      add('body', 'metal', bastionTabGeo);
+      add('body', 'trim', loftBand(bastionTabK, 0.52, 0.555, 10, 1, -0.48, 0.96, bastionTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [bastionTabGeo] } });
       add('body', 'trim', loftY([[1.0, 0.156, 0.214, 0.214], [0.975, 0.16, 0.218, 0.218]], 10, 1, -0.48, 0.96));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.04, 0.016);
-      add('body', 'trim', boxG(0.12, 0.09, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.032, 0.04, 0.016);
+      add('body', 'trim', boxG(0.12, 0.09, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       tassets('metal', true, true, 1.0);
     } else if (st === 'crownwarden') {
       // Purple cloth skirt with gold edge trim and a white-gold tabard.
       longSkirt(0.58, 'cloth', true, 'accent', 0.5);
       add('body', 'trim', loftY([[1.0, 0.184, 0.219, 0.219], [0.975, 0.188, 0.223, 0.223]], 10, 1, -0.5, 1.0));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.032, 0.042, 0.018);
-      add('body', 'trim', boxG(0.12, 0.085, 0.02, 0.014), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.032, 0.042, 0.018);
+      add('body', 'trim', boxG(0.12, 0.085, 0.02, 0.014), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       tassets('metal', true, true, 0.82);
     } else {
       // Vanguard: slim dark skirt panel, narrow accent tabard with gold bar, slim tassets.
       add('body', 'cloth', loftY([[1.27, 0.228, 0.154, 0.178], [1.08, 0.24, 0.162, 0.186], [0.82, 0.258, 0.178, 0.2]], 22, 6, 0.4, Math.PI * 2 - 0.8, { amp: 0.018, n: 6, phase: 0.4, hemWave: 0.02 }));
-      add('body', 'accent', loftY([[1.26, 0.125, 0.17, 0.17], [1.0, 0.146, 0.204, 0.204], [0.74, 0.176, 0.236, 0.236], [0.56, 0.2, 0.258, 0.258]], 10, 7, -0.42, 0.84, { amp: 0.008, n: 4, phase: 0.3 }));
-      add('body', 'trim', loftY([[1.0, 0.15, 0.208, 0.208], [0.975, 0.154, 0.212, 0.212]], 10, 1, -0.42, 0.84));
-      add('body', 'trim', loftY([[0.6, 0.204, 0.262, 0.262], [0.565, 0.208, 0.266, 0.266]], 10, 1, -0.42, 0.84));
-      add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.026, 0.034, 0.014);
-      add('body', 'trim', boxG(0.1, 0.075, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+      const vanguardTabK: Knot[] = [[1.26, 0.125, 0.17, 0.17], [1.0, 0.146, 0.204, 0.204], [0.74, 0.176, 0.236, 0.236], [0.56, 0.2, 0.258, 0.258]];
+      const vanguardTabFold: Fold = { amp: 0.008, n: 4, phase: 0.3 };
+      const vanguardTabGeo = loftY(vanguardTabK, 10, 7, -0.42, 0.84, vanguardTabFold);
+      add('body', 'accent', vanguardTabGeo);
+      add('body', 'trim', loftBand(vanguardTabK, 0.975, 1.0, 10, 1, -0.42, 0.84, vanguardTabFold, 0.003));
+      add('body', 'trim', loftBand(vanguardTabK, 0.56, 0.6, 10, 1, -0.42, 0.84, vanguardTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [vanguardTabGeo] } });
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.026, 0.034, 0.014);
+      add('body', 'trim', boxG(0.1, 0.075, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
       tassets('metal', true, true, 0.86);
     }
   } else if (st === 'nightabbot') {
@@ -912,8 +1025,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
     longSkirt(0.42, 'cloth', true, 'cloth', 0.47);
     add('body', 'trim', loftY([[1.0, 0.166, 0.205, 0.205], [0.975, 0.17, 0.21, 0.21]], 10, 1, -0.5, 1.0));
     add('body', 'trim', loftY([[0.53, 0.222, 0.258, 0.258], [0.5, 0.226, 0.262, 0.262]], 10, 1, -0.5, 1.0));
-    add('body', 'gem', octaG(), 0, 1.31, 0.204, 0, 0, 0, 0.03, 0.038, 0.016);
-    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.038, 0.016);
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
     for (const sx of [-1, 1]) {
       // White fur tassels at both hips.
       add('body', 'accent', loftY([[1.25, 0.05, 0.05, 0.05], [1.16, 0.062, 0.062, 0.062], [1.06, 0.072, 0.072, 0.072], [0.96, 0.05, 0.05, 0.05]], 10, 4, 0, Math.PI * 2, { amp: 0.18, n: 6, phase: sx }), sx * 0.215, 0, 0.13, 0, 0, sx * -0.12, 1, 1, 0.8);
@@ -924,8 +1037,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
       // Brown leather wrap with a cream tabard and crystal tassets.
       add('body', 'cloth', loftY([[1.27, 0.232, 0.156, 0.18], [1.1, 0.248, 0.168, 0.19], [0.86, 0.272, 0.186, 0.206]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.024, n: 7, phase: 0.4, hemWave: 0.028 }));
       add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.214, 0.246, 0.246], [0.46, 0.246, 0.272, 0.272]], 10, 8, -0.55, 1.1, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.02 }));
-      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
-      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.034, 0.042, 0.016);
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.034, 0.042, 0.016);
       for (const sx of [-1, 1]) {
         add('body', 'metal', coneG(0.034, 0.2, 6), sx * 0.215, 1.22, 0.12, 0.1, 0, sx * -0.5);
         add('body', 'metal', coneG(0.026, 0.15, 6), sx * 0.245, 1.27, 0.06, 0.1, 0, sx * -0.8);
@@ -935,8 +1048,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
       // Blue crystal shard skirt: a ring of downward crystal blades round the hips, dark wrap behind, pale tabard.
       add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.08, 0.244, 0.164, 0.188], [0.84, 0.262, 0.18, 0.2]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 6, phase: 0.4, hemWave: 0.024 }));
       add('body', 'accent', loftY([[1.26, 0.13, 0.17, 0.17], [1.0, 0.15, 0.204, 0.204], [0.74, 0.18, 0.238, 0.238], [0.52, 0.208, 0.262, 0.262]], 10, 7, -0.44, 0.88, { amp: 0.012, n: 4, phase: 0.3 }));
-      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
-      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.034, 0.042, 0.016);
+      add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.034, 0.042, 0.016);
       for (let i = 0; i < 10; i++) {
         const th = 0.62 + (i / 9) * (Math.PI * 2 - 1.24);
         const long = i % 2 === 0;
@@ -952,8 +1065,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
       // Frostwing: dark tattered battle cloth, tan tabard with ragged hem.
       add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.248, 0.168, 0.19], [0.84, 0.278, 0.188, 0.21], [0.62, 0.31, 0.208, 0.23]], 24, 9, 0.36, Math.PI * 2 - 0.72, { amp: 0.035, n: 8, phase: 0.5, hemWave: 0.045 }));
       add('body', 'accent', loftY([[1.26, 0.145, 0.176, 0.176], [1.0, 0.17, 0.212, 0.212], [0.72, 0.204, 0.244, 0.244], [0.46, 0.236, 0.27, 0.27]], 10, 8, -0.5, 1.0, { amp: 0.018, n: 5, phase: 0.3, hemWave: 0.035 }));
-      add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.198, 0, 0, Math.PI / 4);
-      add('body', 'gem', octaG(), 0, 1.31, 0.212, 0, 0, 0, 0.032, 0.04, 0.016);
+      add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+      add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.032, 0.04, 0.016);
       for (const sx of [-1, 1]) {
         add('body', 'metal', coneG(0.036, 0.2, 6), sx * 0.19, 1.27, 0.15, -0.06, sx * -0.5, sx * -0.22);
         add('body', 'glow', flatGeo(SHARD), sx * 0.235, 1.22, 0.135, -0.06, sx * -0.5, Math.PI, 0.9, 0.9, 0.9);
@@ -963,8 +1076,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
     // Lean black armor: short ragged cloth skirt, dark tasset blades, orange glow gems on the hip plates.
     add('body', 'cloth', loftY([[1.27, 0.228, 0.152, 0.176], [1.1, 0.24, 0.162, 0.184], [0.86, 0.256, 0.176, 0.198]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.022, n: 7, phase: 0.4, hemWave: 0.04 }));
     add('body', 'accent', loftY([[1.26, 0.12, 0.168, 0.168], [1.02, 0.14, 0.2, 0.2], [0.8, 0.164, 0.23, 0.23], [0.62, 0.186, 0.25, 0.25]], 10, 6, -0.42, 0.84, { amp: 0.018, n: 4, phase: 0.3, hemWave: 0.035 }));
-    add('body', 'trim', boxG(0.1, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    add('body', 'trim', boxG(0.1, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.04, 0.016);
     tassets('metal', false, true, 0.9);
     for (const sx of [-1, 1]) {
       add('body', 'glow', flatGeo(FLAME), sx * 0.245, 1.28, 0.1, 0, sx * -0.35, sx * -0.55, 0.62, 0.62, 0.62);
@@ -975,13 +1088,15 @@ function buildArmorB2(def: ArmorDef): Buckets {
     longSkirt(0.42, 'cloth', false, null);
     // Red-orange front edge strips and hem band.
     const k: Knot[] = [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [0.42, 0.368, 0.248, 0.27]];
+    const pyreFold: Fold = { amp: 0.032, n: 7, phase: 0.5, hemWave: 0.016 };
+    const pyreSkirt = loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, pyreFold);
     const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
     add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
     add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
-    add('body', 'trim', loftY([[0.42, 0.376, 0.255, 0.277], [0.475, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+    add('body', 'trim', loftBand(k, 0.42, 0.475, 24, 1, 0.42, Math.PI * 2 - 0.84, pyreFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [pyreSkirt] } });
     add('body', 'accent', loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [0.72, 0.2, 0.24, 0.24], [0.47, 0.232, 0.266, 0.266]], 10, 8, -0.5, 1.0, { amp: 0.008, n: 4, phase: 0.3 }));
-    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.04, 0.016);
     // Red rune strokes down the front panels and along the hem.
     for (const sx of [-1, 1]) {
       for (let i = 0; i < 4; i++) {
@@ -997,22 +1112,28 @@ function buildArmorB2(def: ArmorDef): Buckets {
   } else if (st === 'cinderguard') {
     // Dark plate: pale tabard with gold rim and red flame edging, dark tassets.
     add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.246, 0.166, 0.188], [0.86, 0.27, 0.184, 0.204]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.02, n: 6, phase: 0.4, hemWave: 0.03 }));
-    add('body', 'accent', loftY([[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.244, 0.27, 0.27]], 10, 8, -0.52, 1.04, { amp: 0.01, n: 4, phase: 0.3 }));
-    add('body', 'trim', loftY([[0.465, 0.25, 0.275, 0.275], [0.435, 0.254, 0.279, 0.279]], 10, 1, -0.52, 1.04));
+    const cinderTabK: Knot[] = [[1.26, 0.15, 0.176, 0.176], [1.0, 0.176, 0.212, 0.212], [0.7, 0.212, 0.244, 0.244], [0.44, 0.244, 0.27, 0.27]];
+    const cinderTabFold: Fold = { amp: 0.01, n: 4, phase: 0.3 };
+    const cinderTabGeo = loftY(cinderTabK, 10, 8, -0.52, 1.04, cinderTabFold);
+    add('body', 'accent', cinderTabGeo);
+    add('body', 'trim', loftBand(cinderTabK, 0.44, 0.465, 10, 1, -0.52, 1.04, cinderTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [cinderTabGeo] } });
     add('body', 'trim', loftY([[1.0, 0.182, 0.218, 0.218], [0.975, 0.186, 0.222, 0.222]], 10, 1, -0.52, 1.04));
     add('body', 'glow', flatGeo(FLAME), 0, 0.62, 0.272, -0.1, 0, Math.PI, 0.7, 0.7, 0.7);
     add('body', 'glow', flatGeo(FLAME), -0.1, 0.58, 0.262, -0.1, -0.3, Math.PI + 0.2, 0.55, 0.55, 0.55);
     add('body', 'glow', flatGeo(FLAME), 0.1, 0.58, 0.262, -0.1, 0.3, Math.PI - 0.2, 0.55, 0.55, 0.55);
-    add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    add('body', 'trim', boxG(0.115, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.04, 0.016);
     tassets('metal', true, true, 1.0);
   } else {
     // Ashen Veil: black ragged cloth under a pale tabard, black spiked tassets, orange flame cape at the back.
     add('body', 'cloth', loftY([[1.27, 0.23, 0.154, 0.178], [1.1, 0.248, 0.168, 0.19], [0.84, 0.278, 0.188, 0.21]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.024, n: 7, phase: 0.4, hemWave: 0.04 }));
-    add('body', 'accent', loftY([[1.26, 0.14, 0.172, 0.172], [1.0, 0.164, 0.208, 0.208], [0.72, 0.2, 0.242, 0.242], [0.46, 0.232, 0.268, 0.268]], 10, 8, -0.5, 1.0, { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.03 }));
-    add('body', 'trim', loftY([[0.49, 0.238, 0.273, 0.273], [0.46, 0.242, 0.277, 0.277]], 10, 1, -0.5, 1.0));
-    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.19, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.03, 0.04, 0.016);
+    const ashenTabK: Knot[] = [[1.26, 0.14, 0.172, 0.172], [1.0, 0.164, 0.208, 0.208], [0.72, 0.2, 0.242, 0.242], [0.46, 0.232, 0.268, 0.268]];
+    const ashenTabFold: Fold = { amp: 0.012, n: 5, phase: 0.3, hemWave: 0.03 };
+    const ashenTabGeo = loftY(ashenTabK, 10, 8, -0.5, 1.0, ashenTabFold);
+    add('body', 'accent', ashenTabGeo);
+    add('body', 'trim', loftBand(ashenTabK, 0.46, 0.49, 10, 1, -0.5, 1.0, ashenTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [ashenTabGeo] } });
+    add('body', 'trim', boxG(0.11, 0.085, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.04, 0.016);
     tassets('cloth', false, true, 1.0);
     for (const sx of [-1, 1]) add('body', 'glow', flatGeo(FLAME), sx * 0.24, 1.26, 0.12, 0, sx * -0.35, sx * -0.5, 0.55, 0.55, 0.55);
   }
@@ -1474,7 +1595,7 @@ function buildArmorB2(def: ArmorDef): Buckets {
   // ---- SHINS + BOOTS (shin-local space; boot sole flat at ARMOR_SOLE_Y)
   for (const [part, sx] of [['shin_l', -1], ['shin_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, greaveKey, SHIN, 14, 8);
-    add(part, bootKey, loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    bootParts(add, part, bootKey);
     add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
     add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
     if (st === 'elderbough') {
@@ -1485,7 +1606,7 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'trim', boxG(0.026, 0.24, 0.02, 0.008), sx * 0.062, -0.16, 0.085, -0.05, sx * 0.5, 0);
       add(part, 'trim', torusG(0.072, 0.013, 14, 5), 0, -0.12, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
       add(part, 'trim', torusG(0.07, 0.013, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
-      for (const [cx, cz] of [[-0.05, 0.3], [0, 0.315], [0.05, 0.3]] as [number, number][]) add(part, 'accent', coneG(0.024, 0.11, 5), cx, -0.578, cz, 1.42, 0, 0);
+      for (const [cx, cz] of [[-0.05, 0.3], [0, 0.315], [0.05, 0.3]] as [number, number][]) add(part, 'accent', coneG(0.024, 0.11, 5), cx, -0.562, cz, 1.42, 0, 0);
       add(part, 'glow', octaG(), 0, -0.1, 0.088, 0, 0, 0, 0.018, 0.03, 0.014);
     } else if (st === 'drake') {
       // White fur boots and knee puffs, gold-trimmed white greaves, white flame wisps on the shins.
@@ -1497,7 +1618,6 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'accent', torusG(0.078, 0.026, 14, 6), 0, -0.385, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
       add(part, 'glow', flatGeo(FLAME), sx * 0.02, -0.22, 0.035, 0, sx * 0.9, 0, 0.6, 0.6, 0.6);
       add(part, 'glow', flatGeo(FLAME), -sx * 0.05, -0.1, 0.0, 0, -sx * 0.6, 0, 0.5, 0.5, 0.5);
-      add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
     } else if (st === 'reaper') {
       add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.085, 0.07);
       add(part, 'metal', coneG(0.034, 0.17, 6), 0, 0.11, 0.085, 0.32, 0, 0);
@@ -1514,7 +1634,7 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'trim', plateGeo([[-0.045, 0.02], [0.045, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
       add(part, 'trim', torusG(0.073, 0.014, 14, 5), 0, -0.08, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
       add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
-      if (st === 'seraph') { add(part, 'accent', flatGeo(FEATHER), sx * 0.06, -0.03, -0.02, 0.1, sx * 0.9, sx * 0.5, 0.6, 0.6, 0.6); add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0); }
+      if (st === 'seraph') { add(part, 'accent', flatGeo(FEATHER), sx * 0.06, -0.03, -0.02, 0.1, sx * 0.9, sx * 0.5, 0.6, 0.6, 0.6); }
       if (st === 'bastion') { add(part, 'trim', torusG(0.05, 0.016, 16, 5), 0, -0.18, 0.095, 0, 0, 0); add(part, 'glow', octaG(), 0, -0.18, 0.11, 0, 0, 0, 0.018, 0.024, 0.012); }
       if (st === 'crownwarden') { add(part, 'trim', coneG(0.024, 0.12, 6), sx * 0.065, 0.09, 0.02, 0, 0, sx * -0.65); add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4); }
     } else if (st === 'vanguard') {
@@ -1525,7 +1645,6 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'trim', torusG(0.068, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
       add(part, 'gem', octaG(), 0, -0.16, 0.085, 0, 0, 0, 0.02, 0.03, 0.014);
       add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.24, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4);
-      add(part, 'trim', boxG(0.14, 0.028, 0.08, 0.008), 0, -0.55, 0.25, -0.35, 0, 0);
     } else if (st === 'wyrm' || st === 'oracle') {
       add(part, 'metal', sphereG(), 0, 0.045, 0.06, 0.25, 0, 0, 0.082, 0.09, 0.072);
       add(part, 'metal', coneG(0.036, 0.19, 6), 0, 0.115, 0.09, 0.34, 0, 0);
@@ -1535,7 +1654,6 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'trim', torusG(0.07, 0.013, 14, 5), 0, -0.06, 0.008, Math.PI / 2, 0, 0, 1, 1, 1);
       add(part, 'trim', torusG(0.068, 0.012, 14, 5), 0, -0.34, 0.002, Math.PI / 2, 0, 0, 1, 1, 1.05);
       if (st === 'oracle') { add(part, 'trim', torusG(0.08, 0.014, 14, 5), 0, -0.2, 0.004, Math.PI / 2, 0, 0, 1, 1, 1); add(part, 'glow', octaG(), sx * 0.062, -0.2, 0.06, 0, 0, 0, 0.016, 0.04, 0.016); }
-      else add(part, 'trim', boxG(0.14, 0.028, 0.085, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
     } else if (st === 'frostwing') {
       add(part, 'metal', sphereG(), 0, 0.045, 0.055, 0.3, 0, 0, 0.082, 0.08, 0.07);
       add(part, 'glow', flatGeo(SHARD), -sx * 0.03, 0.06, 0.095, 0.25, sx * 1.3, sx * 0.16, 1.0, 1.0, 1.0);
@@ -1572,7 +1690,6 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add(part, 'glow', flatGeo(FLAME), sx * 0.06, -0.03, 0.02, 0, sx * 0.9, sx * -0.2, 0.62, 0.62, 0.62);
       add(part, 'glow', flatGeo(FLAME), -sx * 0.04, -0.24, 0.03, 0, -sx * 0.8, 0, 0.5, 0.5, 0.5);
       add(part, 'glow', octaG(), 0, -0.17, 0.085, 0, 0, 0, 0.018, 0.03, 0.014);
-      add(part, 'trim', boxG(0.14, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
     }
   }
 
@@ -1810,8 +1927,8 @@ export const ARMOR_B3_STYLES: readonly ArmorStyle[] = [
 // Same body-space conventions as batch 2: torso-local y 0.06-0.725 (front z ~0.2), body-local belt 1.235-1.385 and
 // skirt hem 0.42-0.85, arm-local y -0.5..0.1 (shoulder cap at y -0.03), fore-local y -0.395..0.09, leg-local
 // y -0.48..0.13, shin-local y -0.5..0.07 with the boot sole flat on ARMOR_SOLE_Y, head-local skull centre y 0.07.
-function buildArmorB3(def: ArmorDef): Buckets {
-  const { B, add } = builder(def);
+function buildArmorB3(def: ArmorDef, fits?: ArmorFitFeature[]): Buckets {
+  const { B, add } = builder(def, fits);
   const st = def.style;
 
   // ---- material keys per style (robe styles wear cloth on more parts)
@@ -1837,12 +1954,14 @@ function buildArmorB3(def: ArmorDef): Buckets {
   const SKIRT_K = (hem: number): Knot[] => [[1.27, 0.23, 0.154, 0.178], [1.12, 0.252, 0.172, 0.196], [0.86, 0.294, 0.2, 0.224], [0.62, 0.336, 0.228, 0.25], [hem, 0.368, 0.248, 0.27]];
   const openSkirt = (hem: number, key: ArmorMatKey, edge: boolean, tabKey: ArmorMatKey | null, tabHem = 0.46, tabTheta: [number, number] = [-0.5, 1.0], fold = 0.032): void => {
     const k = SKIRT_K(hem);
-    add('body', key, loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: fold, n: 7, phase: 0.5, hemWave: 0.016 }));
+    const skFold: Fold = { amp: fold, n: 7, phase: 0.5, hemWave: 0.016 };
+    const skGeo = loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, skFold);
+    add('body', key, skGeo);
     if (edge) {
       const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
       add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
       add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
-      add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'trim', loftBand(k, hem, hem + 0.055, 24, 1, 0.42, Math.PI * 2 - 0.84, skFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [skGeo] } });
     }
     if (tabKey) add('body', tabKey, loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [(1.02 + tabHem) / 2, 0.2, 0.238, 0.238], [tabHem, 0.235, 0.266, 0.266]], 10, 8, tabTheta[0], tabTheta[1] - tabTheta[0], { amp: 0.008, n: 4, phase: 0.3 }));
   };
@@ -1861,8 +1980,8 @@ function buildArmorB3(def: ArmorDef): Buckets {
     }
   };
   const beltGem = (sc = 1): void => {
-    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.192, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.208, 0, 0, 0, 0.03 * sc, 0.04 * sc, 0.016);
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03 * sc, 0.04 * sc, 0.016);
   };
   const feathers = (part: ArmorPiece, key: ArmorMatKey, pts: [number, number, number, number, number, number, number][]): void => {
     for (const [x, y, z, rx, ry, rz, sc] of pts) add(part, key, flatGeo(FEATHER), x, y, z, rx, ry, rz, sc, sc, sc);
@@ -1875,14 +1994,17 @@ function buildArmorB3(def: ArmorDef): Buckets {
   };
 
   // ---- TORSO shell, gorget, collar trims, belt ring (shared base)
-  if (torsoKey === 'metal') add('torso', 'metal', loftY(torsoKnots, 20, 9));
-  else add('torso', torsoKey, loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9));
+  const torsoRefGeo = torsoKey === 'metal'
+    ? loftY(torsoKnots, 20, 9)
+    : loftY(torsoKnots.map((k) => [k[0], k[1] - 0.006, k[2] - 0.006, (k[3] ?? 0) - 0.006, k[4], k[5]] as Knot), 18, 9);
+  add('torso', torsoKey, torsoRefGeo);
   add('torso', gorgetKey, loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
   add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
   add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
   add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
-  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
-  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.160, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'collar-clasp', refs: [torsoRefGeo] } });
+  const beltGeo = loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3);
+  add('body', 'trim', beltGeo);
 
   // ---- BODY / SKIRT / BELT per style
   if (st === 'stormfang') {
@@ -1911,8 +2033,8 @@ function buildArmorB3(def: ArmorDef): Buckets {
     // Violet waist wrap with a fan of rainbow feathers round the hips and a gold clasp.
     shortSkirt(0.72, 'cloth', 0.024, 0.04);
     tabard('metal', 0.62, [-0.36, 0.72], 0.9);
-    add('body', 'trim', torusG(0.06, 0.016, 14, 5), 0, 1.31, 0.19, 0, 0, 0, 1, 1, 0.7);
-    add('body', 'gem', octaG(), 0, 1.31, 0.215, 0, 0, 0, 0.03, 0.04, 0.016);
+    add('body', 'trim', torusG(0.06, 0.016, 14, 5), 0, 1.31, 0.178, 0, 0, 0, 1, 1, 0.7, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03, 0.04, 0.016);
     for (let i = 0; i < 8; i++) {
       const th = 0.78 + (i / 7) * (Math.PI * 2 - 1.56);
       const keyR: ArmorMatKey = (['accent', 'trim', 'glow', 'cloth'] as ArmorMatKey[])[i % 4];
@@ -1943,7 +2065,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
     // Long ragged dark cloak skirt with a ragged front drape and gold clasp.
     openSkirt(0.44, 'cloth', false, 'cloth', 0.5, [-0.44, 0.88], 0.05);
     add('body', 'cloth', loftY([[1.26, 0.12, 0.17, 0.17], [1.0, 0.14, 0.205, 0.205], [0.66, 0.18, 0.25, 0.25], [0.42, 0.21, 0.278, 0.278]], 10, 8, -0.4, 0.8, { amp: 0.02, n: 4, phase: 0.2, hemWave: 0.06 }));
-    add('body', 'trim', torusG(0.065, 0.018, 14, 5), 0, 1.32, 0.195, 0, 0, 0, 1, 1, 0.7);
+    add('body', 'trim', torusG(0.065, 0.018, 14, 5), 0, 1.32, 0.178, 0, 0, 0, 1, 1, 0.7, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
     add('body', 'gem', octaG(), 0, 1.32, 0.22, 0, 0, 0, 0.028, 0.038, 0.016);
   } else if (st === 'fathomlight') {
     // Teal wrap with cream tabard and gold tassets carrying glowing teal gems.
@@ -1971,7 +2093,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
     add('body', 'cloth', loftY(coatK.map((q) => [q[0], (q[1] as number) - 0.012, (q[2] as number) - 0.012, (q[3] as number) - 0.012] as Knot), 20, 8, 0.62, Math.PI * 2 - 1.24, { amp: 0.02, n: 6, phase: 0.5 }));
     add('body', 'cloth', loftY([[1.27, 0.228, 0.152, 0.176], [1.1, 0.24, 0.16, 0.184], [0.86, 0.26, 0.18, 0.2]], 22, 6, 0.36, Math.PI * 2 - 0.72, { amp: 0.02, n: 7, phase: 0.4, hemWave: 0.04 }));
     tassets('metal', true, true, 0.9);
-    add('body', 'gem', octaG(), 0, 1.31, 0.21, 0, 0, 0, 0.032, 0.042, 0.018);
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.032, 0.042, 0.018);
     for (const sx of [-1, 1]) {
       add('body', 'glow', octaG(), sx * 0.17, 0.82, 0.215, 0, 0, 0, 0.028, 0.04, 0.01);
       add('body', 'glow', octaG(), sx * 0.22, 1.02, 0.17, 0, 0, 0, 0.02, 0.03, 0.01);
@@ -2025,7 +2147,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
   } else if (st === 'crimsonherald') {
     // Gold breastplate over the red mantle with an ember gem and a sun crest.
     add('torso', 'metal', plateGeo([[-0.15, 0.2], [-0.06, 0.26], [0.06, 0.26], [0.15, 0.2], [0.18, 0.06], [0.12, -0.12], [0, -0.2], [-0.12, -0.12], [-0.18, 0.06]], 0.03, 0.008), 0, 0.42, 0.196, -0.06, 0, 0);
-    add('torso', 'trim', torusG(0.06, 0.018, 16, 5), 0, 0.5, 0.222, 0, 0, 0);
+    add('torso', 'trim', torusG(0.06, 0.018, 16, 5), 0, 0.5, 0.194, 0, 0, 0, 1, 1, 1, { fit: { kind: 'clasp', label: 'chest-clasp', refs: [torsoRefGeo] } });
     add('torso', 'gem', octaG(), 0, 0.5, 0.24, 0, 0, 0, 0.032, 0.044, 0.018);
     for (const sx of [-1, 1]) add('torso', 'trim', plateGeo(HORN, 0.022, 0.006), sx * 0.175, 0.52, 0.13, 0.05, sx * -0.7, sx * -0.6, 0.8, 0.8, 0.8);
   } else if (st === 'dragonscale') {
@@ -2051,7 +2173,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
       }
     }
     for (const sx of [-1, 1]) add('torso', 'glow', flatGeo(FEATHER), sx * 0.16, 0.56, 0.15, 0.04, sx * 0.6, sx * 0.7, 0.8, 0.8, 0.8);
-    add('torso', 'trim', torusG(0.055, 0.018, 16, 5), 0, 0.48, 0.215, 0, 0, 0);
+    add('torso', 'trim', torusG(0.055, 0.018, 16, 5), 0, 0.48, 0.182, 0, 0, 0, 1, 1, 1, { fit: { kind: 'clasp', label: 'chest-clasp', refs: [torsoRefGeo] } });
     add('torso', 'gem', octaG(), 0, 0.48, 0.232, 0, 0, 0, 0.034, 0.046, 0.018);
   } else if (st === 'tidegold') {
     // Gold engraving: a V strip, a gold crest plate and a glowing gold gem.
@@ -2066,7 +2188,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
     add('torso', 'trim', loftY([[0.56, 0.284, 0.208, 0.182], [0.61, 0.292, 0.19, 0.184]], 18, 1));
     for (const sx of [-1, 1]) add('torso', 'trim', plateGeo(LEAF.map(([x, y]) => [x, y] as [number, number]), 0.018, 0.005), sx * 0.12, 0.42, 0.2, -0.04, sx * 0.2, sx * 0.4, 1.1, 1.1, 1);
     add('torso', 'gem', octaG(), 0, 0.5, 0.216, 0, 0, 0, 0.034, 0.046, 0.018);
-    add('torso', 'trim', torusG(0.05, 0.014, 14, 5), 0, 0.5, 0.21, 0, 0, 0);
+    add('torso', 'trim', torusG(0.05, 0.014, 14, 5), 0, 0.5, 0.190, 0, 0, 0, 1, 1, 1, { fit: { kind: 'clasp', label: 'chest-clasp', refs: [torsoRefGeo] } });
   } else if (st === 'bronzeleaf') {
     // Overlapping bronze and pale leaf plates across the breast.
     for (const sx of [-1, 1]) {
@@ -2079,7 +2201,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
   } else if (st === 'gloomcowl') {
     // Dark shoulder cloak with a gold clasp and a glowing purple sigil on the chest.
     add('torso', 'cloth', loftY([[0.55, 0.3, 0.22, 0.2], [0.62, 0.315, 0.215, 0.2], [0.685, 0.25, 0.175, 0.17], [0.74, 0.16, 0.135, 0.14]], 18, 4, 0, Math.PI * 2, { amp: 0.02, n: 7, phase: 0.4, hemWave: 0.02 }));
-    add('torso', 'trim', torusG(0.05, 0.016, 14, 5), 0, 0.565, 0.214, 0.3, 0, 0, 1, 1, 0.8);
+    add('torso', 'trim', torusG(0.05, 0.016, 14, 5), 0, 0.565, 0.176, 0.3, 0, 0, 1, 1, 0.8, { fit: { kind: 'clasp', label: 'chest-clasp', refs: [torsoRefGeo] } });
     add('torso', 'gem', octaG(), 0, 0.43, 0.206, 0, 0, 0, 0.03, 0.04, 0.016);
     add('torso', 'glow', octaG(), 0, 0.43, 0.218, 0, 0, 0, 0.018, 0.026, 0.01);
     add('torso', 'gem', octaG(), 0, 0.565, 0.228, 0, 0, 0, 0.022, 0.03, 0.014);
@@ -2449,7 +2571,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
   // ---- SHINS + BOOTS (shin-local space; boot sole flat at ARMOR_SOLE_Y)
   for (const [part, sx] of [['shin_l', -1], ['shin_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, greaveKey, SHIN, 14, 8);
-    add(part, bootKey, loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    bootParts(add, part, bootKey);
     add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
     add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
     const crown = (gemSc = 1, plate = 0.026): void => {
@@ -2474,7 +2596,6 @@ function buildArmorB3(def: ArmorDef): Buckets {
       add(part, 'gem', octaG(), 0, 0.045, 0.12, 0, 0, 0, 0.024, 0.034, 0.014);
       add(part, 'trim', torusG(0.072, 0.013, 14, 5), 0, -0.1, 0.006, Math.PI / 2, 0, 0, 1, 1, 1);
       add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
-      if (st === 'dawnrobe' || st === 'crimsonherald') add(part, 'trim', boxG(0.14, 0.028, 0.08, 0.008), 0, -0.55, 0.25, -0.35, 0, 0);
       if (st === 'dawnrobe') add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.24, 0.0, 0, sx * 0.9, 0, 0.38, 0.38, 0.38);
       if (st === 'amethystrobe') { add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.24, 0.0, 0, sx * 0.9, 0, 0.4, 0.4, 0.4); add(part, 'gem', octaG(), sx * 0.08, -0.16, 0.04, 0, 0, 0, 0.02, 0.036, 0.016); }
       if (st === 'gloomcowl') { add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.44, 0.44, 0.44); add(part, 'accent', plateGeo([[-0.04, 0.02], [0.04, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0); }
@@ -2491,7 +2612,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
       add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
     } else if (st === 'tidegold' || st === 'bronzeleaf' || st === 'fathomlight') {
       crown(1.0, 0.028); greavePlate(0.042);
-      if (st === 'tidegold') { add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0); add(part, 'trim', coneG(0.022, 0.12, 6), sx * 0.065, 0.09, 0.02, 0, 0, sx * -0.65); }
+      if (st === 'tidegold') { add(part, 'trim', coneG(0.022, 0.12, 6), sx * 0.065, 0.09, 0.02, 0, 0, sx * -0.65); }
       if (st === 'bronzeleaf') { add(part, 'trim', coneG(0.022, 0.11, 6), sx * 0.065, 0.085, 0.02, 0, 0, sx * -0.7); add(part, 'accent', plateGeo(LEAF.map(([x, y]) => [x, y] as [number, number]), 0.018, 0.005), sx * 0.06, -0.05, 0.04, 0.05, sx * 0.6, sx * 0.3, 0.75, 0.85, 1); }
       if (st === 'fathomlight') { add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.42, 0.42, 0.42); add(part, 'glow', boxG(0.02, 0.18, 0.018, 0.006), sx * 0.072, -0.2, 0.03, 0, 0, sx * -0.2); }
     } else if (st === 'squallfeather') {
@@ -2735,8 +2856,8 @@ export const ARMOR_B3B_STYLES: readonly ArmorStyle[] = ['emberplume', 'crimsonsi
 // body-local belt 1.235-1.385 and skirt hem 0.42-0.85, arm-local shoulder cap y -0.03, fore-local y -0.395..0.09,
 // leg-local y -0.48..0.13, shin-local boot sole flat on ARMOR_SOLE_Y, head-local skull centre y 0.07.
 // Helms are open-faced so the kept face and hair stay visible. Glow and plumes are flat quads and small gems only.
-function buildArmorB3b(def: ArmorDef): Buckets {
-  const { B, add } = builder(def);
+function buildArmorB3b(def: ArmorDef, fits?: ArmorFitFeature[]): Buckets {
+  const { B, add } = builder(def, fits);
   const st = def.style;
   const torsoKnots: Knot[] = [
     [0.06, 0.236, 0.168, 0.178], [0.14, 0.234, 0.164, 0.173], [0.26, 0.218, 0.153, 0.158],
@@ -2749,12 +2870,14 @@ function buildArmorB3b(def: ArmorDef): Buckets {
   const SKULL: [number, number][] = [[-0.085, 0.02], [-0.082, 0.088], [-0.045, 0.132], [0, 0.145], [0.045, 0.132], [0.082, 0.088], [0.085, 0.02], [0.05, -0.012], [0.045, -0.078], [0.018, -0.09], [0, -0.112], [-0.018, -0.09], [-0.045, -0.078], [-0.05, -0.012]];
   const openSkirt = (hem: number, key: ArmorMatKey, edge: boolean, tabKey: ArmorMatKey | null, tabHem = 0.46, tabTheta: [number, number] = [-0.5, 1.0], fold = 0.032): void => {
     const k = SKIRT_K(hem);
-    add('body', key, loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, { amp: fold, n: 7, phase: 0.5, hemWave: 0.016 }));
+    const skFold: Fold = { amp: fold, n: 7, phase: 0.5, hemWave: 0.016 };
+    const skGeo = loftY(k, 24, 10, 0.42, Math.PI * 2 - 0.84, skFold);
+    add('body', key, skGeo);
     if (edge) {
       const e = (g: number): Knot[] => k.map((q) => [q[0], (q[1] as number) + g, (q[2] as number) + g, (q[3] as number) + g] as Knot);
       add('body', 'trim', loftY(e(0.006), 3, 10, 0.42, 0.13));
       add('body', 'trim', loftY(e(0.006), 3, 10, Math.PI * 2 - 0.55, 0.13));
-      add('body', 'trim', loftY([[hem, 0.376, 0.255, 0.277], [hem + 0.055, 0.373, 0.253, 0.275]], 24, 1, 0.42, Math.PI * 2 - 0.84));
+      add('body', 'trim', loftBand(k, hem, hem + 0.055, 24, 1, 0.42, Math.PI * 2 - 0.84, skFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'skirt-hem', refs: [skGeo] } });
     }
     if (tabKey) add('body', tabKey, loftY([[1.26, 0.14, 0.17, 0.17], [1.02, 0.16, 0.2, 0.2], [(1.02 + tabHem) / 2, 0.2, 0.238, 0.238], [tabHem, 0.235, 0.266, 0.266]], 10, 8, tabTheta[0], tabTheta[1] - tabTheta[0], { amp: 0.008, n: 4, phase: 0.3 }));
   };
@@ -2773,27 +2896,32 @@ function buildArmorB3b(def: ArmorDef): Buckets {
     }
   };
   const beltGem = (sc = 1): void => {
-    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.192, 0, 0, Math.PI / 4);
-    add('body', 'gem', octaG(), 0, 1.31, 0.208, 0, 0, 0, 0.03 * sc, 0.04 * sc, 0.016);
+    add('body', 'trim', boxG(0.11, 0.08, 0.02, 0.012), 0, 1.31, 0.176, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'belt-clasp', refs: [beltGeo] } });
+    add('body', 'gem', octaG(), 0, 1.31, 0.198, 0, 0, 0, 0.03 * sc, 0.04 * sc, 0.016);
   };
   const feathers = (part: ArmorPiece, key: ArmorMatKey, pts: [number, number, number, number, number, number, number][]): void => {
     for (const [x, y, z, rx, ry, rz, sc] of pts) add(part, key, flatGeo(FEATHER), x, y, z, rx, ry, rz, sc, sc, sc);
   };
 
   // ---- TORSO shell, gorget, collar trims, belt ring (shared base, same as batch 3a)
-  add('torso', 'metal', loftY(torsoKnots, 20, 9));
+  const torsoRefGeo = loftY(torsoKnots, 20, 9);
+  add('torso', 'metal', torsoRefGeo);
   add('torso', 'metal', loftY([[0.64, 0.128, 0.115, 0.125], [0.71, 0.1, 0.095, 0.098, 0, -0.004], [0.78, 0.086, 0.084, 0.086, 0, 0.004], [0.85, 0.086, 0.084, 0.086, 0, 0.012]], 16, 5));
   add('torso', 'trim', loftY([[0.835, 0.09, 0.087, 0.09, 0, 0.012], [0.872, 0.09, 0.087, 0.09, 0, 0.012]], 16, 1));
   add('torso', 'trim', loftY([[0.675, 0.137, 0.122, 0.13], [0.705, 0.127, 0.113, 0.122, 0, -0.004], [0.732, 0.108, 0.1, 0.106, 0, -0.004]], 18, 2));
   add('torso', 'gem', octaG(), 0, 0.105, 0.192, 0, 0, 0, 0.028, 0.036, 0.016);
-  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.18, 0, 0, Math.PI / 4);
-  add('body', 'trim', loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3));
+  add('torso', 'trim', boxG(0.085, 0.07, 0.016, 0.012), 0, 0.105, 0.160, 0, 0, Math.PI / 4, 1, 1, 1, { fit: { kind: 'clasp', label: 'collar-clasp', refs: [torsoRefGeo] } });
+  const beltGeo = loftY([[1.235, 0.244, 0.17, 0.19], [1.28, 0.254, 0.178, 0.198], [1.34, 0.258, 0.182, 0.2], [1.385, 0.246, 0.166, 0.186]], 22, 3);
+  add('body', 'trim', beltGeo);
 
   if (st === 'emberplume') {
     // ---- BODY: red trousers under a short red skirt, white tabard with gold hem, gold tassets and belt gem.
     shortSkirt(0.8, 'cloth', 0.022, 0.026);
     tabard('accent', 0.5, [-0.44, 0.88], 0.95);
-    add('body', 'trim', loftY([[0.5, 0.24, 0.27, 0.27], [0.545, 0.234, 0.264, 0.264]], 10, 1, -0.44, 0.88));
+    const emberTabK: Knot[] = [[1.26, 0.1235, 0.168, 0.168], [1.02, 0.1425, 0.2, 0.2], [0.76, 0.171, 0.238, 0.238], [0.5, 0.2014, 0.266, 0.266]];
+    const emberTabFold: Fold = { amp: 0.008, n: 4, phase: 0.3 };
+    const emberTabGeo = loftY(emberTabK, 10, 8, -0.44, 0.88, emberTabFold);
+    add('body', 'trim', loftBand(emberTabK, 0.5, 0.545, 10, 1, -0.44, 0.88, emberTabFold, 0.003), 0, 0, 0, 0, 0, 0, 1, 1, 1, { fit: { kind: 'hem', label: 'tabard-hem', refs: [emberTabGeo] } });
     add('body', 'trim', loftY([[1.29, 0.255, 0.18, 0.2], [1.34, 0.262, 0.186, 0.206], [1.39, 0.25, 0.17, 0.19]], 22, 2));
     add('body', 'accent', loftY([[1.265, 0.232, 0.156, 0.18], [1.12, 0.25, 0.17, 0.194], [0.94, 0.288, 0.194, 0.218]], 22, 6, 0.3, Math.PI * 2 - 0.6, { amp: 0.018, n: 6, phase: 0.4, hemWave: 0.024 }));
     tassets('metal', true, true, 0.95);
@@ -2827,7 +2955,7 @@ function buildArmorB3b(def: ArmorDef): Buckets {
       add('torso', 'glow', flatGeo(FLAME), sx * 0.205, 0.59, 0.04, 0.1, sx * 0.85, sx * 0.3, 0.7, 0.7, 0.7);
     }
     add('torso', 'gem', octaG(), 0, 0.48, 0.232, 0, 0, 0, 0.036, 0.05, 0.018);
-    add('torso', 'trim', torusG(0.056, 0.018, 16, 5), 0, 0.48, 0.214, 0, 0, 0);
+    add('torso', 'trim', torusG(0.056, 0.018, 16, 5), 0, 0.48, 0.190, 0, 0, 0, 1, 1, 1, { fit: { kind: 'clasp', label: 'chest-clasp', refs: [torsoRefGeo] } });
     add('torso', 'trim', loftY([[0.57, 0.286, 0.21, 0.182], [0.61, 0.29, 0.194, 0.182]], 18, 1));
     add('torso', 'trim', loftY([[0.24, 0.226, 0.162, 0.165], [0.28, 0.224, 0.16, 0.162]], 18, 1));
   } else {
@@ -2925,7 +3053,7 @@ function buildArmorB3b(def: ArmorDef): Buckets {
   // ---- SHINS + BOOTS (shin-local space; boot sole flat at ARMOR_SOLE_Y)
   for (const [part, sx] of [['shin_l', -1], ['shin_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, 'metal', SHIN, 14, 8);
-    add(part, 'metal', loftZ(BOOT, 14, 8, ARMOR_SOLE_Y));
+    bootParts(add, part, 'metal');
     add(part, 'cloth', loftY([[-0.42, 0.066, 0.07, 0.066, 0, 0.008], [-0.4, 0.073, 0.078, 0.074, 0, 0.008], [-0.375, 0.07, 0.073, 0.07, 0, 0.006]], 12, 2));
     add(part, 'trim', torusG(0.068, 0.011, 14, 4), 0, -0.4, 0.008, Math.PI / 2, 0, 0, 1, 1, 1.05);
     // Gold or silver knee crown with a red gem and the greave plate.
@@ -2936,7 +3064,6 @@ function buildArmorB3b(def: ArmorDef): Buckets {
     add(part, 'trim', torusG(0.069, 0.012, 14, 5), 0, -0.3, 0.004, Math.PI / 2, 0, 0, 1, 1, 1.05);
     add(part, 'trim', plateGeo([[-0.046, 0.02], [0.046, 0.02], [0.05, -0.24], [0, -0.31], [-0.05, -0.24]], 0.024, 0.005), 0, 0.02, 0.1, -0.04, 0, 0);
     add(part, 'accent', plateGeo([[-0.034, 0.0], [0.034, 0.0], [0.038, -0.2], [0, -0.26], [-0.038, -0.2]], 0.018, 0.005), 0, 0.0, 0.108, -0.04, 0, 0);
-    add(part, 'trim', boxG(0.15, 0.03, 0.09, 0.008), 0, -0.55, 0.255, -0.35, 0, 0);
     if (st === 'emberplume') {
       add(part, 'trim', coneG(0.024, 0.14, 6), sx * 0.07, 0.095, 0.02, 0, 0, sx * -0.62);
       add(part, 'glow', flatGeo(FLAME), sx * 0.07, -0.25, 0.0, 0, sx * 0.9, 0, 0.42, 0.42, 0.42);
@@ -2989,11 +3116,56 @@ const geoCache = new Map<string, Record<ArmorPiece, Partial<Record<ArmorMatKey, 
 
 export type ArmorGeoMap = Record<ArmorPiece, Partial<Record<ArmorMatKey, THREE.BufferGeometry>>>;
 
+function buildRaw(def: ArmorDef, fits?: ArmorFitFeature[]): Buckets {
+  return (ARMOR_B2_STYLES as readonly string[]).includes(def.style) ? buildArmorB2(def, fits)
+    : (ARMOR_B3_STYLES as readonly string[]).includes(def.style) ? buildArmorB3(def, fits)
+      : (ARMOR_B3B_STYLES as readonly string[]).includes(def.style) ? buildArmorB3b(def, fits)
+        : buildArmor(def, fits);
+}
+
+/** Every tagged hem and clasp of a set, in part-local geometry space together with the plate it sits on. */
+export function armorFitFeatures(def: ArmorDef): ArmorFitFeature[] {
+  const fits: ArmorFitFeature[] = [];
+  buildRaw(def, fits);
+  return fits;
+}
+
+/** Largest distance any vertex of a tagged piece stands off its reference plate (0 when it is seated or embedded). */
+export function armorFitStandoff(feature: ArmorFitFeature): number {
+  const refMesh = new THREE.Mesh(feature.refs[0]);
+  refMesh.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  const pos = feature.geo.attributes.position;
+  const nrm = feature.geo.attributes.normal;
+  const v = new THREE.Vector3(), n = new THREE.Vector3(), dir = new THREE.Vector3(), target = new THREE.Vector3();
+  let max = 0;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    target.set(0, v.y, 0);
+    dir.subVectors(target, v);
+    const len = dir.length();
+    if (len < 1e-6) continue;
+    dir.multiplyScalar(1 / len);
+    // A clasp has visible thickness: its outward face is meant to stand proud. The floating edge is on the rear /
+    // rim vertices (normals facing the plate), so those are the ones that must be seated or embedded.
+    if (feature.kind === 'clasp' && nrm) {
+      n.fromBufferAttribute(nrm, i);
+      if (n.dot(dir) < 0.2) continue;
+      // Measure straight into the plate along the rear-facing normal (no grazing hits).
+      dir.copy(n).multiplyScalar(-1);
+    }
+    ray.set(v, dir);
+    const hit = ray.intersectObject(refMesh, false)[0];
+    if (hit && hit.distance > max) max = hit.distance;
+  }
+  return max;
+}
+
 /** Merged geometry per part and material (one primitive per material actually used on that part). Cached by set id. */
 export function armorGeometries(def: ArmorDef): ArmorGeoMap {
   const hit = geoCache.get(def.id);
   if (hit) return hit;
-  const raw = (ARMOR_B2_STYLES as readonly string[]).includes(def.style) ? buildArmorB2(def) : (ARMOR_B3_STYLES as readonly string[]).includes(def.style) ? buildArmorB3(def) : (ARMOR_B3B_STYLES as readonly string[]).includes(def.style) ? buildArmorB3b(def) : buildArmor(def);
+  const raw = buildRaw(def);
   const out = {} as ArmorGeoMap;
   for (const part of ARMOR_PIECES) {
     const dst: Partial<Record<ArmorMatKey, THREE.BufferGeometry>> = {};
