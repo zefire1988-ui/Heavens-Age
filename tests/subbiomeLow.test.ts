@@ -90,12 +90,13 @@ test('low-tier border blend has no hard step and never falls back to the contine
   assert.ok(mid[0] > pine[0] && mid[0] < snow[0], 'border midpoint is a real mix of both sub-biomes');
   // The shader source keeps the low path on two sub-biome taps with the vertex-palette fallback.
   assert.ok(worldSrc.includes('vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);'), 'low path samples sub-biome set B');
-  assert.ok(worldSrc.includes('vec3 subAlb = total > 0.0001 ? (a4.rgb * wa + b4s.rgb * wb) / total : vColor.rgb;'),
+  assert.ok(worldSrc.includes('vec3 subAlb = wSum > 0.0001 ? (a4.rgb * wa + b4s.rgb * wb) / wSum : vColor.rgb;'),
     'low path cross-fades set A and set B with the zone weights');
-  assert.ok(worldSrc.includes('vec3 alb = mix(vColor.rgb, subAlb, clamp(total, 0.0, 1.0));'),
+  assert.ok(worldSrc.includes('vec3 alb = mix(vColor.rgb, subAlb, wMix);'),
     'low path falls back to the vertex palette, not the continent texture, at the shore or a third sub-biome');
-  assert.ok(worldSrc.includes('alb = mix(alb, a4.rgb, wa); rgh = mix(rgh, a4.a, wa);')
-    && worldSrc.includes('alb = mix(alb, b4s.rgb, wb); rgh = mix(rgh, b4s.a, wb);'), 'high path still blends both sets');
+  assert.ok(worldSrc.includes('vec3 baseAlb = pal * clamp(0.6 + 1.4 * cLum, 0.65, 1.35);')
+    && worldSrc.includes('vec3 alb = mix(baseAlb, subAlb, wMix);'),
+    'non-low path blends both sets over the vertex palette instead of starting from the continent ice colour');
 });
 
 test('ground never shows the default white material', () => {

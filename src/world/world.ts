@@ -855,7 +855,7 @@ export class World {
     const flatN = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1); flatN.needsUpdate = true;
     this.terrainU = {
       uTGrass: { value: white }, uTSoil: { value: white }, uTRock: { value: white }, uTSnow: { value: white },
-      uNGrass: { value: flatN }, uNSoil: { value: flatN }, uNRock: { value: flatN }, uNSnow: { value: flatN },
+      uNDetail: { value: flatN },
       uLow: { value: this.quality === 'low' ? 1 : 0 },
       uSnowCol: { value: new THREE.Color(0.82, 0.87, 0.93) }, uSnowK: { value: 0.6 },
       // 4K biome and sub-biome material sets (albedo with roughness in alpha, plus normal maps).
@@ -879,7 +879,7 @@ export class World {
         .replace('#include <common>', '#include <common>\nattribute vec4 aSplat; attribute vec4 aZone;\nvarying vec3 vWPos; varying vec4 vSplat; varying vec4 vZone;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWPos = (modelMatrix * vec4(position, 1.0)).xyz;\nvSplat = aSplat; vZone = aZone;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uTGrass; uniform sampler2D uTSoil; uniform sampler2D uTRock; uniform sampler2D uTSnow; uniform sampler2D uNGrass; uniform sampler2D uNSoil; uniform sampler2D uNRock; uniform sampler2D uNSnow; uniform float uLow; uniform vec3 uSnowCol; uniform float uSnowK;\nuniform sampler2D uBiomeAlbedo; uniform sampler2D uBiomeNormal; uniform sampler2D uSubAAlbedo; uniform sampler2D uSubANormal; uniform sampler2D uSubBAlbedo; uniform sampler2D uSubBNormal; uniform float uSubAIdx; uniform float uSubBIdx; uniform float uBiomeTile; uniform float uSubTile; uniform float uSubBTile; uniform float u4kOn;\nvarying vec3 vWPos; varying vec4 vSplat; varying vec4 vZone;')
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uTGrass; uniform sampler2D uTSoil; uniform sampler2D uTRock; uniform sampler2D uTSnow; uniform sampler2D uNDetail; uniform float uLow; uniform vec3 uSnowCol; uniform float uSnowK;\nuniform sampler2D uBiomeAlbedo; uniform sampler2D uBiomeNormal; uniform sampler2D uSubAAlbedo; uniform sampler2D uSubANormal; uniform sampler2D uSubBAlbedo; uniform sampler2D uSubBNormal; uniform float uSubAIdx; uniform float uSubBIdx; uniform float uBiomeTile; uniform float uSubTile; uniform float uSubBTile; uniform float u4kOn;\nvarying vec3 vWPos; varying vec4 vSplat; varying vec4 vZone;')
         .replace('#include <map_fragment>', `
     vec4 wSp = vSplat; wSp /= max(wSp.x + wSp.y + wSp.z + wSp.w, 0.0001);
     float wDet = 0.6667;
@@ -903,34 +903,36 @@ export class World {
       // The same sub-biome on both slots: fold B into A so no weight is counted twice.
       if (abs(uSubAIdx - uSubBIdx) < 0.25) { wa = clamp(wa + wb, 0.0, 1.0); wb = 0.0; }
       g4kWa = wa; g4kWb = wb;
+      float wSum = wa + wb;
+      float wMix = clamp(wSum, 0.0, 1.0);
       vec4 a4 = texture2D(uSubAAlbedo, wUv / uSubTile);
+      vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);
+      vec4 b4 = texture2D(uBiomeAlbedo, wUv / uBiomeTile);
+      // Weighted sub-biome colour. A missing set, the shoreline fade or a third sub-biome in the same chunk
+      // leaves wMix below 1 and the vertex palette carries the rest, so no tier ever falls back to the
+      // continent ice material under a sub-biome.
+      vec3 subAlb = wSum > 0.0001 ? (a4.rgb * wa + b4s.rgb * wb) / wSum : vColor.rgb;
+      float subRgh = wSum > 0.0001 ? (a4.a * wa + b4s.a * wb) / wSum : roughness;
       if (uLow < 0.5) {
-        vec4 b4 = texture2D(uBiomeAlbedo, wUv / uBiomeTile);
-        vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);
-        vec3 alb = b4.rgb; float rgh = b4.a;
-        alb = mix(alb, a4.rgb, wa); rgh = mix(rgh, a4.a, wa);
-        alb = mix(alb, b4s.rgb, wb); rgh = mix(rgh, b4s.a, wb);
-        // Existing splat: the four original detail layers add micro grain and drive rock/snow cover over the 4K set.
-        alb *= 0.55 + 0.6 * wDet;
-        rgh = clamp(rgh + wSp.z * 0.08 - wSp.w * 0.12, 0.05, 1.0);
-        alb = mix(alb, uSnowCol * (0.6 + 0.3 * alb), clamp(wSp.w * uSnowK * 0.4, 0.0, 0.7));
+        // Full path: the four detail maps add micro grain, the continent set is a luminance detail layer only
+        // (never the base colour), and the sub-biome sets cross-fade over the vertex palette.
+        vec3 pal = vColor.rgb * (0.55 + 0.6 * wDet);
+        float cLum = dot(b4.rgb, vec3(0.3333));
+        vec3 baseAlb = pal * clamp(0.6 + 1.4 * cLum, 0.65, 1.35);
+        vec3 alb = mix(baseAlb, subAlb, wMix);
+        alb = mix(alb, uSnowCol * (0.6 + 0.3 * alb), clamp(wSp.w * uSnowK * 0.35, 0.0, 0.55));
         diffuseColor.rgb = alb;
-        g4kRough = rgh;
+        g4kRough = clamp(mix(roughness, subRgh, wMix), 0.05, 1.0);
       } else {
-        // Phone path: the same two texture taps as before, now one per sub-biome set and cross-faded by the
-        // zone weights. The vertex palette carries the shore and any third sub-biome in view, and cheap
+        // Phone path: two texture taps, cross-faded by the zone weights over the vertex palette. Cheap
         // world-space grain keeps snow and rock from washing out to a flat sheet.
-        vec4 b4s = texture2D(uSubBAlbedo, wUv / uSubBTile);
-        float total = wa + wb;
-        vec3 subAlb = total > 0.0001 ? (a4.rgb * wa + b4s.rgb * wb) / total : vColor.rgb;
-        float subRgh = total > 0.0001 ? (a4.a * wa + b4s.a * wb) / total : roughness;
-        vec3 alb = mix(vColor.rgb, subAlb, clamp(total, 0.0, 1.0));
+        vec3 alb = mix(vColor.rgb, subAlb, wMix);
         float g4kGrain = sin(wUv.x * 2.7 + sin(wUv.y * 1.9)) * sin(wUv.y * 2.3 + sin(wUv.x * 1.7));
         float g4kDrift = sin(wUv.x * 0.43 + wUv.y * 0.31) * sin(wUv.y * 0.37 - wUv.x * 0.29);
         alb *= 0.92 + 0.10 * g4kGrain + 0.06 * g4kDrift;
         alb = mix(alb, uSnowCol * (0.55 + 0.35 * alb), clamp(wSp.w * uSnowK * 0.2, 0.0, 0.4));
         diffuseColor.rgb = alb;
-        g4kRough = clamp(subRgh, 0.05, 1.0);
+        g4kRough = clamp(mix(roughness, subRgh, wMix), 0.05, 1.0);
       }
     } else {
       diffuseColor.rgb *= (0.25 + wDet) * 1.06;
@@ -966,19 +968,17 @@ export class World {
         mapN.xy *= normalScale * 0.9;
         normal = normalize(tbn * mapN);
       } else {
+        // One shared detail normal instead of four: the terrain fragment stage must stay inside the 16
+        // texture units WebGL guarantees, or the whole terrain program fails to link and the ground vanishes.
         vec2 wP = vWPos.xz;
-        vec3 wNG = texture2D(uNGrass, wP * 0.085).xyz * 2.0 - 1.0;
-        vec3 wNS = texture2D(uNSoil, wP * 0.062).xyz * 2.0 - 1.0;
-        vec3 wNR = texture2D(uNRock, wP * 0.04).xyz * 2.0 - 1.0;
-        vec3 wNN = texture2D(uNSnow, wP * 0.055).xyz * 2.0 - 1.0;
-        vec3 mapN = normalize(wNG * wSp.x + wNS * wSp.y + wNR * wSp.z + wNN * wSp.w);
+        vec3 mapN = texture2D(uNDetail, wP * 0.052).xyz * 2.0 - 1.0;
         mapN.xy *= normalScale;
         normal = normalize(tbn * mapN);
       }
     }
         `);
     };
-    this.terrainMat.customProgramCacheKey = () => 'terrain-splat-v3';
+    this.terrainMat.customProgramCacheKey = () => 'terrain-splat-v4';
 
     // Wind sway: bend the top of the tree in the vertex shader from the instance position.
     const wind = this.windU, timeU = this.timeU;
@@ -1041,7 +1041,8 @@ export class World {
     const pick = (name: WorldMapName, k: 'd' | 'n'): THREE.Texture | null => getWorldMap(name)?.[k] || null;
     const set = (key: string, t: THREE.Texture | null): void => { if (t && this.terrainU[key]) this.terrainU[key].value = t; };
     set('uTGrass', pick('terrain_grass', 'd')); set('uTSoil', pick(slot1, 'd')); set('uTRock', pick('terrain_rock', 'd')); set('uTSnow', pick('terrain_snow', 'd'));
-    set('uNGrass', pick('terrain_grass', 'n')); set('uNSoil', pick(slot1, 'n')); set('uNRock', pick('terrain_rock', 'n')); set('uNSnow', pick('terrain_snow', 'n'));
+    // One shared detail normal keeps the terrain fragment stage inside the 16 texture units WebGL guarantees.
+    set('uNDetail', pick('terrain_rock', 'n') || pick('terrain_grass', 'n') || pick(slot1, 'n'));
   }
   private applyWorldTextures(): void {
     if (this.continentId >= 0) { this.applyTerrainTextures(); this.bindBiomeTextures(); this.auditTownLook(); }

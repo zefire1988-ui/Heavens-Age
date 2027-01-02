@@ -8,7 +8,7 @@
 //
 // Quality tiers cap the texture size and anisotropy:
 //   low (phone)    512 px, anisotropy 2, 3 sets   (~2.6 MB texture data)
-//   medium (phone) 1024 px, anisotropy 4, 3 sets  (~10.5 MB)
+//   medium (phone) 512 px, anisotropy 4, 3 sets   (~2.6 MB; fast enough to build on a phone core)
 //   high (desktop) 2048 px, anisotropy 8, 3 sets  (~42 MB)
 //   ultra          4096 px, anisotropy 8, 2 sets  (~168 MB)
 // The full 4096 look is available on the opt-in ultra preset; high stays at 2048 so the lazy build on entering a
@@ -70,8 +70,10 @@ let materialSeed = 0;
 // crossing drops the old neighbour instead of reloading the continent or a set that is still on screen.
 let pinned = new Set<string>();
 
+// The key includes the tier name, not only the pixel size: medium now shares 512 px with low, and the two
+// tiers still differ in anisotropy and cache quality, so their sets must never alias each other.
 function setKey(id: string, quality: QualityName): string {
-  return `${id}@${biomeTexSizeFor(quality)}`;
+  return `${id}@${quality}`;
 }
 
 function disposeSet(s: BiomeTexSet): void {
@@ -114,8 +116,7 @@ export function requestBiomeTex(id: string, quality: QualityName): BiomeTexSet |
     return hit;
   }
   // Evict sets from another tier first (the player changed preset), then the oldest until the tier budget fits.
-  const keepSize = tier.size;
-  for (const s of [...cache.values()]) if (s.size !== keepSize) { disposeSet(s); stats.evictions++; }
+  for (const s of [...cache.values()]) if (s.quality !== quality) { disposeSet(s); stats.evictions++; }
   const bytes = biomeTexSetBytes(tier.size);
   while (cache.size > 0 && (cache.size >= tier.maxSets || stats.bytes + bytes > bytes * tier.maxSets)) {
     if (!evictOne(key)) break;
@@ -134,7 +135,7 @@ function registerBiomeTex(id: string, quality: QualityName, data: BiomeMapsData)
   const key = setKey(id, quality);
   const existing = cache.get(key);
   if (existing) return existing;
-  for (const s of [...cache.values()]) if (s.size !== tier.size) { disposeSet(s); stats.evictions++; }
+  for (const s of [...cache.values()]) if (s.quality !== quality) { disposeSet(s); stats.evictions++; }
   const bytes = biomeTexSetBytes(tier.size);
   while (cache.size > 0 && (cache.size >= tier.maxSets || stats.bytes + bytes > bytes * tier.maxSets)) {
     if (!evictOne(key)) break;
@@ -162,9 +163,8 @@ export function getBiomeTex(id: string, quality: QualityName): BiomeTexSet | nul
 
 /** Drops cached sets built for another tier (called when the player changes quality preset). */
 export function setBiomeTexQuality(quality: QualityName): void {
-  const size = biomeTexSizeFor(quality);
   pinned = new Set<string>();
-  for (const s of [...cache.values()]) if (s.size !== size) disposeSet(s);
+  for (const s of [...cache.values()]) if (s.quality !== quality) disposeSet(s);
 }
 
 /** Drops every cached set (tests and quality switches). */
