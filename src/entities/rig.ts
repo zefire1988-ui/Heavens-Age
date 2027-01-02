@@ -930,6 +930,30 @@ function makeMantleGeo(): THREE.BufferGeometry {
 
 let _tabardGeo: THREE.BufferGeometry | null = null;
 
+/** Raglan seam on the jacket shoulder: a wide, shallow rise in the torso cloth from the collar side to the underarm
+ *  on each side (no separate ellipsoid pads). */
+export const RAGLAN_SEAM = { amp: 0.010, width: 0.38, y0: 0.52, y1: 0.735, fade: 0.075 } as const;
+/** Pushes the jacket loft out a little along the raglan seam with a soft angular and vertical falloff. */
+export function applyRaglanSeam(geo: THREE.BufferGeometry, opt = RAGLAN_SEAM): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const ss = (a: number, b: number, v: number): number => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    if (y <= opt.y0 || y >= opt.y1) continue;
+    // Angle away from the side plane (x axis): small at the shoulder side, large at the chest/back centre.
+    const ang = Math.atan2(Math.abs(z), Math.abs(x) + 1e-6);
+    if (ang > opt.width * 2.4) continue;
+    const bump = Math.exp(-((ang / opt.width) ** 2));
+    const env = ss(0, opt.fade, y - opt.y0) * ss(0, opt.fade, opt.y1 - y);
+    const rise = opt.amp * bump * env;
+    if (rise < 1e-5) continue;
+    const rr = Math.hypot(x, z) || 1;
+    pos.setXYZ(i, x + (x / rr) * rise, y, z + (z / rr) * rise);
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+}
+
 // Organic body/cloth lofts: a lofted tube (jacket body, sleeve, trouser leg, neck or coat skirt) with baked drape
 // folds, soft creases and an optional wavy hem. Knots are [y, rx, rzFront, ox?, oz?, rzBack?] from bottom to top: rx is
 // the half-width, rzFront/rzBack the depth toward the chest/front and toward the back (asymmetric for chestdepth, seat
@@ -1941,27 +1965,25 @@ export class HeroRig {
       // Armor stays as small flat details only: the flat class emblem with its chest gem, slim shoulder and cuff trim
       // and subtle padded quilting seams. No chest shell, no rib plates, no barrel tube.
       const segT = Math.max(16, Math.round(30 * Math.max(0.55, cfg.seg)));
-      const rowsT = this.detail === 'low' ? 9 : this.detail === 'medium' ? 12 : 15;
+      const rowsT = this.detail === 'low' ? 10 : this.detail === 'medium' ? 15 : 20;
       // Organic jacket body follows the human torso under it: hem flare over the hips, a clear waist, a rib cage that
       // carries the chest forward, wider shoulders than hips, then a trapezius slope into the neck. Asymmetric front and
       // back depth plus a shifting ring centre follow the spine curve (chest forward, small of the back in, seat back).
-      t.add(loftClothGeo([
+      const jacket = loftClothGeo([
         [0.02, 0.246, 0.17, 0, -0.004, 0.184], [0.085, 0.252, 0.172, 0, -0.006, 0.19],
         [0.155, 0.243, 0.168, 0, -0.004, 0.186], [0.235, 0.224, 0.158, 0, 0.0, 0.17],
         [0.31, 0.208, 0.15, 0, 0.002, 0.156], [0.385, 0.222, 0.17, 0, 0.008, 0.152],
         [0.465, 0.252, 0.198, 0, 0.016, 0.16], [0.545, 0.282, 0.21, 0, 0.018, 0.166],
-        [0.61, 0.298, 0.19, 0, 0.012, 0.168], [0.66, 0.286, 0.162, 0, 0.004, 0.16],
-        [0.695, 0.236, 0.145, 0, -0.004, 0.148], [0.722, 0.15, 0.118, 0, -0.008, 0.118],
+        [0.575, 0.291, 0.196, 0, 0.015, 0.166], [0.61, 0.296, 0.184, 0, 0.011, 0.166],
+        [0.64, 0.284, 0.17, 0, 0.007, 0.162], [0.67, 0.257, 0.156, 0, 0.003, 0.156],
+        [0.695, 0.218, 0.14, 0, -0.002, 0.146], [0.715, 0.176, 0.124, 0, -0.006, 0.126],
+        [0.728, 0.142, 0.11, 0, -0.008, 0.11], [0.736, 0.118, 0.102, 0, -0.009, 0.102],
         [0.742, 0.104, 0.098, 0, -0.01, 0.098],
-      ], segT, rowsT, { amp: 0.045, n: 7, n2: 11, phase: 0.4, creases: 0.3, hemWave: 0.014 }), m.cloth, 0, 0, 0);
-      // Cloth anatomy that reads through the jacket: soft trapezius rolls from the neck to the shoulders and two raised
-      // collarbone ridges from the sternal notch out to the shoulder points.
-      for (const sx of [-1, 1]) {
-        // Trapezius slope from neck to shoulder and a soft raglan shoulder yoke that drapes over the sleeve cap
-        // so the torso flows into the arm with no set-in seam step.
-        t.add(sph(14, 9), m.cloth, sx * 0.128, 0.684, -0.01, 0, -sx * 0.12, -sx * 0.36, 0.112, 0.032, 0.085);
-        t.add(sph(14, 9), m.cloth, sx * 0.282, 0.59, 0.0, 0, -sx * 0.1, -sx * 0.42, 0.06, 0.036, 0.078);
-      }
+      ], segT, rowsT, { amp: 0.045, n: 7, n2: 11, phase: 0.4, creases: 0.3, hemWave: 0.014 });
+      // Raglan seam from the collar side to the underarm: modelled as a shallow rise in the jacket cloth itself, with a
+      // wide soft falloff, so the shoulder flows over it with no hard ellipsoid pad edge.
+      applyRaglanSeam(jacket);
+      t.add(jacket, m.cloth, 0, 0, 0);
       // Ribbed elastic hem sitting loose at the hips: rib-knit band with one thin gold line, tucked under the bloused
       // jacket. This thin line is the only gold on the jacket body besides the chest emblem.
       t.add(loftClothGeo([[0.0, 0.226, 0.166], [0.03, 0.238, 0.178], [0.062, 0.24, 0.18], [0.085, 0.232, 0.172]], 40, 3, { amp: 0.035, n: 22, n2: 9, phase: 0.2 }), m.cloth, 0, 0, 0);
@@ -2603,18 +2625,25 @@ export class HeroRig {
         // toward the forearm), like fabric bunched at a bent elbow. The forearm sleeve tucks inside this roll, so the
         // joint is hidden under soft cloth with a rounded edge: no flat hem, no ring, no bracelet.
         ab.add(loftClothGeo([
-          [-0.52, 0.063, 0.064, -0.002 * sl, -0.004, 0.072], [-0.505, 0.071, 0.072, -0.004 * sl, -0.004, 0.08],
-          [-0.48, 0.076, 0.078, -0.006 * sl, -0.004, 0.084], [-0.445, 0.075, 0.077, -0.008 * sl, -0.004, 0.08],
-          [-0.4, 0.073, 0.072, -0.01 * sl, -0.004, 0.079], [-0.36, 0.074, 0.082, -0.01 * sl, 0.0, 0.08],
+          // Closed, rounded elbow bulb centred on the elbow pivot (arm local y -0.44): the sleeve keeps its full radius
+          // around the joint at every bend angle, so the forearm rotates inside it instead of meeting an open rim.
+          // The profile carries the folds in the cloth itself: a defined crease roll across the back (outer elbow) and a
+          // smaller inward fold across the front (inner elbow), rather than separate stuck-on lumps.
+          [-0.507, 0.005, 0.006, -0.002 * sl, -0.004, 0.007],
+          [-0.485, 0.058, 0.060, -0.006 * sl, -0.004, 0.064],
+          [-0.4635, 0.074, 0.077, -0.008 * sl, -0.004, 0.080],
+          [-0.448, 0.079, 0.079, -0.009 * sl, -0.005, 0.083],
+          [-0.4264, 0.080, 0.091, -0.010 * sl, -0.004, 0.103],
+          [-0.4048, 0.080, 0.089, -0.010 * sl, -0.003, 0.081],
+          [-0.3832, 0.077, 0.081, -0.010 * sl, -0.001, 0.080],
+          [-0.36, 0.076, 0.082, -0.010 * sl, 0.0, 0.080],
           [-0.29, 0.081, 0.091, -0.012 * sl, 0.002, 0.085], [-0.21, 0.089, 0.098, -0.014 * sl, 0.003, 0.09],
           [-0.14, 0.095, 0.102, -0.014 * sl, 0.003, 0.096], [-0.09, 0.099, 0.105, -0.018 * sl, 0.002, 0.1],
           [-0.05, 0.102, 0.106, -0.03 * sl, 0.001, 0.102], [-0.01, 0.101, 0.101, -0.058 * sl, 0.0, 0.1],
           [0.02, 0.097, 0.097, -0.09 * sl, -0.001, 0.096], [0.045, 0.086, 0.086, -0.12 * sl, -0.003, 0.086],
           [0.065, 0.07, 0.07, -0.135 * sl, -0.004, 0.07], [0.085, 0.042, 0.042, -0.15 * sl, -0.004, 0.042],
           [0.1, 0.014, 0.014, -0.2 * sl, -0.004, 0.014],
-        ], segS, this.detail === 'low' ? 12 : 18, { amp: 0.014, n: 5, n2: 8, phase: 0.6, uvLen: 1.92 }), m.cloth, 0, 0, 0);
-        // Pointed olecranon bump on the back of the elbow (same cloth, the elbow bone in profile).
-        ab.add(sph(10, 7), m.cloth, 0, -0.455, -0.075, 0.2, 0, 0, 0.03, 0.04, 0.03);
+        ], segS, this.detail === 'low' ? 14 : 28, { amp: 0.014, n: 5, n2: 8, phase: 0.6, uvLen: 1.92 }), m.cloth, 0, 0, 0);
       }
       ab.build(arm);
 
@@ -2633,12 +2662,16 @@ export class HeroRig {
         // Forearm top is tucked well inside the elbow roll and stays slimmer than the roll until the roll's lower lip,
         // then widens into the brachioradialis bulge and tapers to the wrist.
         fb.add(loftClothGeo([
-          [0.06, 0.066, 0.062, -0.008 * sx, -0.004, 0.07], [0.03, 0.069, 0.062, -0.008 * sx, -0.004, 0.075],
-          [0.0, 0.071, 0.06, -0.006 * sx, -0.004, 0.078], [-0.03, 0.073, 0.063, -0.004 * sx, -0.002, 0.08],
-          [-0.07, 0.075, 0.071, 0, 0.002, 0.082], [-0.12, 0.075, 0.08, 0, 0.004, 0.076],
-          [-0.17, 0.071, 0.077, 0, 0.008, 0.069], [-0.22, 0.065, 0.069, 0, 0.013, 0.062],
-          [-0.27, 0.057, 0.059, 0, 0.018, 0.054], [-0.325, 0.049, 0.052, 0, 0.024, 0.049],
-          [-0.36, 0.046, 0.048, 0, 0.028, 0.046],
+          // The top ring sits at the elbow pivot (fore local y 0) and stays slimmer than the elbow bulb, so no part of the
+          // forearm swings out behind the bulb when the arm bends. The brachioradialis flare starts just below it.
+          // Knots run bottom to top (wrist to elbow) as loftClothGeo expects, so the brachioradialis flare actually
+          // samples its own knots instead of clamping to the wrist end.
+          [-0.36, 0.046, 0.048, 0, 0.028, 0.046], [-0.325, 0.049, 0.052, 0, 0.024, 0.049],
+          [-0.27, 0.057, 0.059, 0, 0.018, 0.054], [-0.22, 0.065, 0.069, 0, 0.013, 0.062],
+          [-0.17, 0.071, 0.077, 0, 0.008, 0.072], [-0.14, 0.075, 0.079, 0, 0.005, 0.078],
+          [-0.11, 0.075, 0.075, 0, 0.002, 0.082], [-0.08, 0.073, 0.068, -0.004 * sx, -0.001, 0.079],
+          [-0.05, 0.067, 0.061, -0.006 * sx, -0.003, 0.071], [-0.028, 0.057, 0.052, -0.008 * sx, -0.004, 0.061],
+          [-0.01, 0.040, 0.037, -0.008 * sx, -0.004, 0.043], [0.002, 0.008, 0.008, -0.008 * sx, -0.004, 0.009],
         ], segF, this.detail === 'low' ? 8 : 13, { amp: 0.014, n: 5, n2: 8, phase: 1.1, uvLen: 1.5 }), m.cloth, 0, 0, 0);
         // Thin rib-knit wrist cuff in the jacket cloth that wraps the wrist stub, with one thin gold cuff line.
         fb.add(loftClothGeo([

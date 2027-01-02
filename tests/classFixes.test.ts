@@ -264,7 +264,7 @@ test('class look budgets stay at or below the before counts for every class look
         totalTris += rig.stats.triangles; totalDraws += rig.stats.meshDraws;
       } finally { rig.dispose(); }
     }
-    assert.equal(totalTris, detail === 'high' ? 545640 : 256438, `${detail}: total triangles`);
+    assert.equal(totalTris, detail === 'high' ? 541352 : 254294, `${detail}: total triangles`);
     assert.equal(totalDraws, detail === 'high' ? 624 : 596, `${detail}: total draw calls`);
   }
 });
