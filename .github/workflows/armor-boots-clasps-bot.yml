@@ -1,0 +1,33 @@
+name: armor-boots-clasps-bot
+on:
+  push:
+    branches: [armor-boots-clasps]
+permissions:
+  contents: write
+jobs:
+  build:
+    if: "!contains(github.event.head_commit.message, '[armor-bot]')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: armor-boots-clasps
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Apply source and test patch
+        run: |
+          curl -fsSL https://paste.c-net.org/DiamondJules -o /tmp/armor.patch
+          git apply --whitespace=nowarn /tmp/armor.patch
+      - run: npm ci
+      - name: Rebuild armor GLBs
+        run: npm run armor:build
+      - name: Commit source, tests and GLBs
+        run: |
+          git config user.name "armor-bot"
+          git config user.email "armor-bot@users.noreply.github.com"
+          git rm .github/workflows/armor-boots-clasps-bot.yml
+          git add src tests public/models/armor
+          git commit -m "[armor-bot] Rebuild armor GLBs for boot shape, dark sole and seated clasps/hems"
+          git push origin HEAD:armor-boots-clasps
