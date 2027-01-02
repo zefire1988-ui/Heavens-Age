@@ -1,0 +1,30 @@
+name: apply-biome4k
+on:
+  push:
+    branches: [biome-4k-look]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/biome4k.patch https://filebin.net/biome4k-25019ee8/biome4k.patch
+          echo "1609eaf8e957462f53af608adf7ecca9d3b7f7b4874d9abec791fae39ca70507  /tmp/biome4k.patch" | sha256sum -c -
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git apply --binary --index /tmp/biome4k.patch
+          git rm .github/workflows/apply-biome4k.yml
+          git commit -m "Add 4K biome and sub-biome look sets and wire them into the wilds
+
+Each of the 9 continent biomes and 45 sub-biomes now has its own procedural 4K material set (albedo with packed roughness plus normal, built lazily in a Web Worker and cached per quality tier), sky/sun/fog/water lighting, weather, and a landmark touch drawn with the existing instanced props. Terrain blends the biome and two nearest sub-biome sets through a soft 70 m border band and fades to continent ground at the shoreline; props and trees reuse the same cached maps, and the 4K town and crystal sets are untouched.
+
+🤖 Generated with Freebuff
+Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:biome-4k-look
