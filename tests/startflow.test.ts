@@ -37,7 +37,7 @@ test('login screen: title, slow world backdrop, sign in, create account, guest, 
 test('character screen: class-look cards, create (race -> class -> name), play, delete with confirm', () => {
   assert.ok(/class="sf-screen sf-chars"/.test(startflow) && /id="sf-cards"/.test(startflow), 'character cards');
   assert.ok(/classLookFor\(c\.lineId, c\.tier\)/.test(startflow) && /cardBackground\(look\)/.test(startflow), 'cards use the class look and its colour background');
-  assert.ok(/new PortraitStage\(240, 280\)/.test(startflow) && /portrait\.render\(canvases\[i\], classLookFor\(c\.lineId, c\.tier\), 'low'\)/.test(startflow), 'small class portrait from the shared portrait stage');
+  assert.ok(/new PortraitStage\(240, 280\)/.test(startflow) && /portrait\.render\(canvases\[i\], classLookFor\(c\.lineId, c\.tier\), 'low', c\.race\)/.test(startflow), 'small class portrait from the shared portrait stage, with the card race look');
   for (const field of ['sf-cname', 'sf-cclass', 'Tier ${c.tierNo}', 'Level ${c.level}', 'sf-race', 'raceName', 'sf-ctown', 'town']) assert.ok(startflow.includes(field), `card shows ${field}`);
   assert.ok(/data-race=/.test(startflow) && /RACES\.map/.test(startflow), 'race picker');
   assert.ok(/data-line=/.test(startflow) && /JOB_LINES\.map/.test(startflow), 'class picker');

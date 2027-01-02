@@ -160,9 +160,9 @@ class HeroPreview {
     }, undefined, () => { /* lights only */ });
     this.pixels = new Uint8Array(this.w * this.h * 4);
   }
-  setHero(lineId: string | null, tier: number, fashion: any, swordId: string | null, armorId: string | null, weaponEquipped: boolean, gearShown: boolean, gearSlots: Record<GearLookSlot, boolean>, gearLooks: Record<GearLookSlot, string | null>): void {
+  setHero(lineId: string | null, tier: number, fashion: any, swordId: string | null, armorId: string | null, weaponEquipped: boolean, gearShown: boolean, gearSlots: Record<GearLookSlot, boolean>, gearLooks: Record<GearLookSlot, string | null>, race?: string): void {
     if (this.rig) this.rig.root.removeFromParent();
-    this.rig = new HeroRig(lineId, tier, fashion);
+    this.rig = new HeroRig(lineId, tier, fashion, { race });
     this.rig.setEquippedSword(swordId);
     this.rig.setWeaponEquipped(weaponEquipped);
     this.rig.setEquippedArmor(armorId);
@@ -855,8 +855,8 @@ export class Panels {
     const slotBits = ['helm', 'chest', 'gauntlets', 'leggings', 'boots'] as const;
     const slotKey = slotBits.map((s) => slots[s] ? '1' : '0').join('');
     const lookKey = slotBits.map((s) => looks[s] ?? '').join(',');
-    const key = `${save.lineId ?? ''}:${tier}:${fashion?.id ?? ''}:${swordId ?? ''}:${weaponEquipped ? '1' : '0'}:${armorId ?? ''}:${gearShown ? '1' : '0'}:${slotKey}:${lookKey}`;
-    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion, swordId, armorId, weaponEquipped, gearShown, slots, looks); }
+    const key = `${save.lineId ?? ''}:${tier}:${save.race ?? ''}:${fashion?.id ?? ''}:${swordId ?? ''}:${weaponEquipped ? '1' : '0'}:${armorId ?? ''}:${gearShown ? '1' : '0'}:${slotKey}:${lookKey}`;
+    if (key !== this.heroPreviewKey) { this.heroPreviewKey = key; this.heroPreview.setHero(save.lineId, tier, fashion, swordId, armorId, weaponEquipped, gearShown, slots, looks, save.race); }
     this.heroPreview.attach(cv); this.heroPreview.start();
   }
 

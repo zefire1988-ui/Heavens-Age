@@ -83,12 +83,12 @@ export class PortraitStage {
   }
 
   /** Renders one class look in its ready pose into the 2D canvas and returns the rig stats (null if it failed). */
-  render(canvas: HTMLCanvasElement | null, look: ClassLook, detail: HeroDetail): PortraitResult | null {
+  render(canvas: HTMLCanvasElement | null, look: ClassLook, detail: HeroDetail, race?: string): PortraitResult | null {
     const renderer = this.renderer, scene = this.scene, camera = this.camera, gl = this.glCanvas;
     if (!renderer || !scene || !camera || !gl) return null;
     let rig: HeroRig | null = null;
     try {
-      rig = new HeroRig(look.lineId, look.tier, null, { detail });
+      rig = new HeroRig(look.lineId, look.tier, null, { detail, race });
       // Ready pose: the weapon is in the hand; fist weapons turn side-on so the blade reads, staffs and bows turn 3/4.
       rig.root.rotation.y = look.grip === 'fist' ? 1.12 : 0.5;
       const glow = new THREE.Color(look.colors.glow);

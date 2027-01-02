@@ -23,9 +23,9 @@ const ROSTER = 'roster_test';
 test('races: human is first and the default fallback', () => {
   assert.equal(races.RACES[0].id, 'human');
   assert.equal(races.DEFAULT_RACE, 'human');
-  assert.equal(races.RACES.length, 4);
-  assert.equal(new Set(races.RACES.map((r) => r.id)).size, 4);
-  for (const r of races.RACES) { assert.ok(r.name.length > 2 && r.desc.length > 20, r.id); assert.ok(/^#[0-9a-f]{6}$/i.test(r.accent), r.id); }
+  assert.equal(races.RACES.length, 7);
+  assert.equal(new Set(races.RACES.map((r) => r.id)).size, 7);
+  for (const r of races.RACES) { assert.ok(r.name.length > 2 && r.home.length > 2 && r.desc.length > 20, r.id); assert.ok(/^#[0-9a-f]{6}$/i.test(r.accent), r.id); }
   assert.equal(races.raceById('frostborn').name, 'Frostborn');
   assert.equal(races.raceById('nobody').id, 'human');
   assert.equal(races.raceById(undefined).id, 'human');
@@ -118,6 +118,19 @@ test('character roster: create, list, select, delete and the limits', () => {
   while (chars.listCharacters(acc).length > 1) assert.ok(chars.deleteCharacter(acc, chars.listCharacters(acc)[chars.listCharacters(acc).length - 1].id).ok);
   const last = chars.deleteCharacter(acc, chars.listCharacters(acc)[0].id);
   assert.equal(last.ok, false, 'last character kept'); assert.match(String(last.error), /at least one/i);
+});
+
+test('character roster: server validation accepts the three new race ids', () => {
+  const acc = db.createAccount('new_races_test', 'secret-pass-1', null);
+  const want: [string, string][] = [['starlit', 'Starlit'], ['vashkari', 'Vashkari'], ['cairnfolk', 'Cairnfolk']];
+  for (let i = 0; i < want.length; i++) {
+    const r = chars.createCharacter(acc, { name: 'Newborn ' + (i + 1), race: want[i][0], lineId: 'mercenary' });
+    assert.ok(r.ok && r.character, `${want[i][0]} accepted`);
+    assert.equal(r.character!.raceName, want[i][1]);
+    assert.equal(chars.selectCharacter(acc, r.character!.id).save!.race, want[i][0], 'save keeps the chosen race id');
+  }
+  assert.deepEqual(chars.listCharacters(acc).map((c) => c.raceName), want.map((w) => w[1]));
+  assert.equal(chars.listCharacters(acc).length, 3);
 });
 
 test('legacy account: a single old save becomes the first character', () => {
