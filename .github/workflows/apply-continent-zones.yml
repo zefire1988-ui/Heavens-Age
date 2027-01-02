@@ -1,0 +1,27 @@
+name: apply-continent-zones
+on:
+  push:
+    branches: [fix-continent-zones-crystal]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: fix-continent-zones-crystal
+      - name: Download patch
+        run: curl -fsSL -o /tmp/continent-zones.patch https://filebin.net/ha-continent-zones-1798864200/continent-zones.patch
+      - name: Verify patch
+        run: echo "b8c9fa98d844517549302486e3e352aeb58222b7bc607678cdbe794d9e246c47  /tmp/continent-zones.patch" | sha256sum -c -
+      - name: Apply patch and push
+        run: |
+          git apply --binary --index /tmp/continent-zones.patch
+          git rm --quiet .github/workflows/apply-continent-zones.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Make every continent a closed zone crossed only by citadel crystals"
+          git push origin HEAD:fix-continent-zones-crystal
