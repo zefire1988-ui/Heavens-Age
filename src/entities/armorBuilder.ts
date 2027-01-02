@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ArmorDef, ArmorPiece, ArmorStyle } from '../../shared/armorSets';
+import { getTextures } from '../core/textures';
+import { onHeroMaps } from '../core/heroTex';
 
 export type ArmorMatKey = 'cloth' | 'accent' | 'metal' | 'trim' | 'glow';
 export const ARMOR_MAT_KEYS: readonly ArmorMatKey[] = ['cloth', 'accent', 'metal', 'trim', 'glow'];
@@ -148,6 +150,35 @@ function flatGeo(points: [number, number][]): THREE.BufferGeometry {
   return g;
 }
 
+// Crownwarden side cloth ribbon: a curved, pleated strip (rows x columns) from under the pauldron down to the hip.
+// A single double-sided surface with baked folds, a wavy width and a slightly irregular hem, so it reads as cloth
+// instead of a flat card and never leaves a dark gap at the shoulder seam.
+function ribbonGeo(sx: number): THREE.BufferGeometry {
+  const rows = 7, cols = 5;
+  const pos: number[] = [], idx: number[] = [];
+  for (let j = 0; j < rows; j++) {
+    const v = j / (rows - 1);
+    const yBase = 0.615 - v * 0.53;
+    const halfW = 0.088 + 0.012 * Math.sin(v * 4.2 + 0.7);
+    for (let i = 0; i < cols; i++) {
+      const t = (i / (cols - 1)) * 2 - 1;
+      const hem = v * v * (0.018 * Math.sin(t * 2.6 + 0.4) - t * (t < 0 ? 0.016 : 0.009));
+      const swell = Math.sin(v * Math.PI);
+      const x = sx * (0.305 - 0.04 * (t + 1) * 0.5 + 0.012 * swell * Math.cos(v * 6.0 + t * 1.7));
+      const z = 0.025 + t * (halfW + 0.014 * swell) + 0.014 * Math.sin(v * 10.0 + t * 1.8) * (0.3 + 0.7 * v);
+      pos.push(x, yBase + hem, z);
+    }
+  }
+  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < cols - 1; i++) {
+    const a = j * cols + i, b = a + 1, c = a + cols, d = c + 1;
+    idx.push(a, c, b, b, c, d);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+
 function place(g: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = sx, sz = sx): THREE.BufferGeometry {
   g.applyMatrix4(new THREE.Matrix4().compose(
     new THREE.Vector3(x, y, z),
@@ -158,6 +189,8 @@ function place(g: THREE.BufferGeometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz 
 }
 
 const sphereG = (): THREE.BufferGeometry => new THREE.SphereGeometry(1, 10, 6);
+// Rounded cloth shoulder ball that fills the joint under the pauldron (low poly: 24 triangles per arm).
+const shoulderBallG = (): THREE.BufferGeometry => new THREE.SphereGeometry(1, 6, 3);
 const icoG = (): THREE.BufferGeometry => new THREE.IcosahedronGeometry(1, 1);
 const octaG = (): THREE.BufferGeometry => new THREE.OctahedronGeometry(1, 0);
 const coneG = (r: number, h: number, seg = 6): THREE.BufferGeometry => new THREE.ConeGeometry(r, h, seg);
@@ -226,8 +259,8 @@ function sleeve(add: (part: ArmorPiece, key: ArmorMatKey | 'gem', geo: THREE.Buf
 }
 const UPPER_ARM: Knot[] = [
   [-0.50, 0.06, 0.06, 0.062], [-0.45, 0.071, 0.071, 0.074], [-0.36, 0.077, 0.081, 0.085],
-  [-0.24, 0.087, 0.093, 0.093], [-0.12, 0.096, 0.101, 0.1], [-0.02, 0.102, 0.104, 0.102],
-  [0.05, 0.09, 0.09, 0.09], [0.095, 0.045, 0.05, 0.05]
+  [-0.24, 0.087, 0.093, 0.093], [-0.12, 0.097, 0.102, 0.101], [-0.02, 0.108, 0.108, 0.108],
+  [0.04, 0.098, 0.098, 0.098], [0.07, 0.002, 0.002, 0.002]
 ];
 // Follows the rig's kept forearm sleeve (centred near z 0, forward-shifted cuff) and stays 1-1.5 cm clear of it.
 const FOREARM: Knot[] = [
@@ -455,6 +488,7 @@ function buildArmor(def: ArmorDef): Buckets {
   // ============================================================ ARMS (arm-local space)
   for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    add(part, 'cloth', shoulderBallG(), 0, 0, 0, 0, 0, 0, 0.112, 0.07, 0.112);
     // Pauldron / shoulder look per set.
     if (st === 'plate') {
       // Heavy layered indigo pauldron with rose-gold trim and three up-swept blades.
@@ -1069,9 +1103,8 @@ function buildArmorB2(def: ArmorDef): Buckets {
       add('torso', 'gem', octaG(), sx * 0.235, 0.5, 0.09, 0, 0, 0, 0.028, 0.04, 0.022);
       add('torso', 'trim', torusG(0.19, 0.02, 18, 6), sx * 0.225, 0.64, 0, Math.PI / 2, 0, sx * 0.42, 1, 1, 0.9);
       add('torso', 'glow', octaG(), sx * 0.19, 0.665, -0.02, 0, 0, 0, 0.028, 0.036, 0.026);
-      // Purple cloth side drape.
-      add('torso', 'cloth', sphereG(), sx * 0.288, 0.5, 0.02, 0, 0, sx * -0.3, 0.07, 0.15, 0.135);
-      add('torso', 'cloth', flatGeo([[-0.06, 0], [0.06, 0], [0.05, -0.26], [0, -0.34], [-0.05, -0.26]]), sx * 0.285, 0.42, 0.02, 0, sx * 1.35, 0, 0.95, 0.95, 0.95);
+      // Purple cloth side ribbon: pleated, curved strip hanging from under the pauldron to the hip.
+      add('torso', 'cloth', ribbonGeo(sx));
     }
   } else if (st === 'nightabbot') {
     // White fur mantle across the shoulders and a gold emblem with sun rays on the black robe.
@@ -1190,6 +1223,7 @@ function buildArmorB2(def: ArmorDef): Buckets {
   // ---- ARMS (arm-local space): cloth/plate sleeve and the set's pauldron
   for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    add(part, 'cloth', shoulderBallG(), 0, 0, 0, 0, 0, 0, 0.112, 0.07, 0.112);
     if (st === 'elderbough') {
       add(part, 'metal', sphereG(), sx * 0.015, -0.03, 0, 0, 0, sx * -0.14, 0.146, 0.105, 0.148);
       add(part, 'metal', sphereG(), sx * 0.035, -0.105, 0, 0, 0, sx * -0.22, 0.126, 0.088, 0.134);
@@ -2128,6 +2162,7 @@ function buildArmorB3(def: ArmorDef): Buckets {
   // ---- ARMS (arm-local space): cloth sleeve, pauldron and the set's shoulder feature
   for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    add(part, 'cloth', shoulderBallG(), 0, 0, 0, 0, 0, 0, 0.112, 0.07, 0.112);
     const ring = (r: number, y: number, rz = sx * -0.16, t = 0.018): void => { add(part, 'trim', torusG(r, t, 16, 5), sx * 0.02, y, 0, Math.PI / 2, 0, rz, 1, 1, 0.95); };
     const puff = (x: number, y: number, z: number, a: number, b: number, c: number, key: ArmorMatKey = 'metal', rot = sx * -0.14): void => { add(part, key, sphereG(), x, y, z, 0, 0, rot, a, b, c); };
     const gemS = (x: number, y: number, z: number, sc = 1): void => { add(part, 'gem', octaG(), x, y, z, 0, 0, 0, 0.028 * sc, 0.038 * sc, 0.016 * sc); };
@@ -2814,6 +2849,7 @@ function buildArmorB3b(def: ArmorDef): Buckets {
   // ---- ARMS (arm-local space): sleeve, pauldron and the set's shoulder feature
   for (const [part, sx] of [['arm_l', -1], ['arm_r', 1]] as [ArmorPiece, number][]) {
     sleeve(add, part, 'cloth', UPPER_ARM, 14, 8);
+    add(part, 'cloth', shoulderBallG(), 0, 0, 0, 0, 0, 0, 0.112, 0.07, 0.112);
     const ring = (r: number, y: number, rz = sx * -0.16, t = 0.018): void => { add(part, 'trim', torusG(r, t, 16, 5), sx * 0.02, y, 0, Math.PI / 2, 0, rz, 1, 1, 0.95); };
     const gemS = (x: number, y: number, z: number, sc = 1): void => { add(part, 'gem', octaG(), x, y, z, 0, 0, 0, 0.028 * sc, 0.038 * sc, 0.016 * sc); };
     if (st === 'emberplume') {
@@ -3011,6 +3047,43 @@ export interface ArmorMeshPart { part: ArmorPiece; key: ArmorMatKey; geometry: T
 
 const matCache = new Map<string, ArmorMaterialSet>();
 
+// Soft cloth look for the Crownwarden side ribbons: same approved base colour (no hue change), the shared cloth
+// weave normal/roughness maps and a light-following sheen, in one MeshPhysicalMaterial (same draw call).
+export function makeArmorRibbonMaterial(def: ArmorDef, src?: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
+  const tex = getTextures();
+  const m = new THREE.MeshPhysicalMaterial({
+    name: ARMOR_MAT_NAMES.cloth, color: src ? src.color.clone() : new THREE.Color(def.cloth),
+    vertexColors: true, metalness: 0, roughness: 0.84, side: THREE.DoubleSide,
+    normalMap: tex.clothNormal, normalScale: new THREE.Vector2(0.8, 0.8),
+    sheen: 0.55, sheenRoughness: 0.38,
+    sheenColor: new THREE.Color(def.cloth).lerp(new THREE.Color(0xffffff), 0.4),
+    envMapIntensity: 0.55, clearcoat: 0, clearcoatRoughness: 0.5
+  });
+  onHeroMaps((p) => {
+    if (p.fabricN) { m.normalMap = p.fabricN; m.normalScale.set(0.9, 0.9); m.needsUpdate = true; }
+    if (p.fabricR) { m.roughnessMap = p.fabricR; m.needsUpdate = true; }
+  });
+  return m;
+}
+
+/** Adds simple planar UVs so the shared cloth weave maps cover the ribbon (the GLB stays UV-free and compact). */
+export function addRibbonUVs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (geo.attributes.uv) return geo;
+  const p = geo.attributes.position;
+  const uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    uv[i * 2] = (x + z * 0.6) * 3.2; uv[i * 2 + 1] = y * 3.4;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return geo;
+}
+
+/** True for the Crownwarden torso cloth ribbons (the only piece that uses the upgraded cloth look). */
+export function isArmorRibbonPart(def: ArmorDef, part: ArmorPiece, key: ArmorMatKey): boolean {
+  return def.style === 'crownwarden' && part === 'torso' && key === 'cloth';
+}
+
 export function armorFallbackMats(def: ArmorDef): ArmorMaterialSet {
   const hit = matCache.get(def.id);
   if (hit) return hit;
@@ -3041,7 +3114,12 @@ export function buildArmorFallbackParts(def: ArmorDef): ArmorMeshPart[] {
   for (const part of ARMOR_PIECES) {
     for (const key of ARMOR_MAT_KEYS) {
       const g = geos[part]?.[key];
-      if (g) out.push({ part, key, geometry: g, material: mats[key] });
+      if (!g) continue;
+      if (isArmorRibbonPart(def, part, key)) {
+        out.push({ part, key, geometry: addRibbonUVs(g), material: makeArmorRibbonMaterial(def, mats[key]) });
+      } else {
+        out.push({ part, key, geometry: g, material: mats[key] });
+      }
     }
   }
   return out;

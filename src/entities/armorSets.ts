@@ -5,6 +5,7 @@ import { armorGlbPath, type ArmorDef, type ArmorPiece } from '../../shared/armor
 import {
   ARMOR_MAT_KEYS, ARMOR_MAT_NAMES, ARMOR_PIECES,
   buildArmorFallbackParts, makeArmorMesh, armorFallbackMats,
+  makeArmorRibbonMaterial, addRibbonUVs, isArmorRibbonPart,
   type ArmorMatKey, type ArmorMeshPart, type ArmorMaterialSet
 } from './armorBuilder';
 
@@ -57,6 +58,11 @@ export function loadArmorGLB(def: ArmorDef): Promise<ArmorMeshPart[] | null> {
         const mat = o.material as THREE.MeshStandardMaterial;
         const key = keyForArmorMaterial(mat.name || '');
         if (!key) return;
+        // Crownwarden side ribbons: soft physical cloth (weave normal/roughness + sheen) on one draw call.
+        if (isArmorRibbonPart(def, piece, key)) {
+          parts.push({ part: piece, key, geometry: addRibbonUVs(o.geometry), material: makeArmorRibbonMaterial(def, mat) });
+          return;
+        }
         mat.vertexColors = true;
         mat.envMapIntensity = key === 'cloth' || key === 'accent' ? 0.55 : 1.35;
         if (key === 'glow') {
