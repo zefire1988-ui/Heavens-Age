@@ -9,7 +9,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { getArmorMats, type ArmorMats } from '../core/materials';
+import { getArmorMats, getRaceMats, type ArmorMats } from '../core/materials';
+import { raceById, type RaceId } from '../../shared/races';
+import { RACE_VISUALS } from './raceLook';
 import { FACE, FACE_UV, handUV, lipCurves } from '../core/heroTex';
 import { getTextures } from '../core/textures';
 import type { FashionDef } from '../../shared/fashion';
@@ -1760,6 +1762,7 @@ export class HeroRig {
   auraGlow!: THREE.Sprite;
   mats: ArmorMats;
   lineId: string | null;
+  race: RaceId;
   tier: number;
   ranged: boolean;
   /** Rest pose of the weapon arm (idle, attack start and end, walk and run base). */
@@ -1848,13 +1851,16 @@ export class HeroRig {
   private fromStep = 0; private fromLift = 0;
   private armLagP = 0; private armLagV = 0; private armLagP2 = 0; private armLagV2 = 0;
 
-  constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean } = {}) {
+  constructor(lineId: string | null, tier: number, fashion: FashionDef | null = null, opts: { detail?: HeroDetail; shield?: boolean; race?: string } = {}) {
     this.lineId = lineId;
     this.tier = tier;
     this.detail = opts.detail ?? defaultDetail;
+    this.race = raceById(opts.race).id;
     const cfg = DETAIL[this.detail]; D = cfg;
-    this.mats = getArmorMats(lineId, tier, fashion);
+    this.mats = getRaceMats(getArmorMats(lineId, tier, fashion), this.race);
     const m = this.mats;
+    const rv = RACE_VISUALS[this.race];
+    const tintColor = (c: [number, number, number]): THREE.Color => new THREE.Color().setRGB(c[0], c[1], c[2]);
     // Antique tints: the raw line colours are pushed toward old gold, dark bronze and blued steel so the plate reads heavy, not toy-bright.
     const pal: Pal = { gold: m.gold.color.clone().lerp(new THREE.Color(0xb9884a), 0.5).multiplyScalar(0.94), bronze: m.bronze.color.clone().lerp(new THREE.Color(0x7a5834), 0.5), dark: m.dark.color.clone().lerp(new THREE.Color(0x282c35), 0.6) };
     const mk = (): Bin => new Bin(pal, m.armor);
@@ -2041,6 +2047,17 @@ export class HeroRig {
         [0.88, 0.064, 0.07, 0, 0.014, 0.062], [0.94, 0.07, 0.078, 0, 0.016, 0.068],
       ], Math.max(14, Math.round(24 * Math.max(0.6, cfg.seg))), this.detail === 'low' ? 5 : 9, { amp: 0.012, n: 4, n2: 5, phase: 0.3 }), m.skin, 0, 0, 0);
       for (const sx of [-1, 1]) t.add(sph(10, 6), m.skin, sx * 0.034, 0.81, 0.036, -0.28, 0, sx * 0.26, 0.009, 0.09, 0.011);
+      // Race neck marks share the neck skin material, so they merge into the existing torso skin draw.
+      if (rv && (rv.kind === 'stars' || rv.kind === 'cairn')) {
+        const light = tintColor(rv.markLight), dark = tintColor(rv.markDark);
+        const spots: [number, number, number][] = rv.kind === 'stars'
+          ? [[-0.52, 0.705, 0.0032], [0.4, 0.72, 0.0030], [0.72, 0.745, 0.0027], [-0.8, 0.76, 0.0025], [0.14, 0.75, 0.0024], [-0.25, 0.765, 0.0026], [0.56, 0.685, 0.0023]]
+          : [[-0.55, 0.7, 0.0036], [-0.12, 0.73, 0.0032], [0.3, 0.7, 0.0030], [0.62, 0.735, 0.0038], [0.12, 0.76, 0.0028], [0.78, 0.71, 0.0031], [-0.4, 0.755, 0.0026], [-0.78, 0.74, 0.0024], [0.46, 0.765, 0.0033]];
+        spots.forEach(([a, y, r], i) => {
+          const x = Math.sin(a) * 0.066, z = Math.cos(a) * 0.066 + 0.006;
+          t.add(octGeo, m.skin, x, y, z, 0, a, 0, r, r * 1.25, r * 0.55, rv.kind === 'stars' ? light : (i % 2 ? dark : light));
+        });
+      }
     }
     // Class mantle: fur (Mercenary, Beastmaster), the cloth half-mantle, or the collar / leaf / cowl kit.
     if (look.mantle === 'fur') {
@@ -2149,6 +2166,43 @@ export class HeroRig {
       // Tragus: small bump in front of the bowl, and the lobe below.
       h.add(sph(Math.max(5, Math.round(6 * Math.max(0.6, cfg.seg))), 4), m.skin, sx * 0.1585, 0.0195, 0.0055, 0, 0, 0, 0.0036, 0.0054, 0.0038);
       h.add(sph(Math.max(5, Math.round(6 * Math.max(0.6, cfg.seg))), 4), m.skin, sx * 0.1550, -0.0025, -0.0105, 0, 0, 0, 0.0042, 0.0074, 0.0056);
+    }
+    // Race look marks and ears share the head skin bin, so they merge into the existing head skin draw.
+    if (rv) {
+      const light = tintColor(rv.markLight), dark = tintColor(rv.markDark);
+      const facePt = (nx: number, ny: number, lift = 0.0022): [number, number, number] => {
+        const nz = Math.sqrt(Math.max(0.04, 1 - nx * nx - ny * ny));
+        const [px, py, pz] = headSculpt(nx, ny, nz);
+        const l = Math.hypot(nx / HR.x, ny / HR.y, nz / HR.z) || 1;
+        return [px + (nx / HR.x) / l * lift, py + (ny / HR.y) / l * lift, pz + (nz / HR.z) / l * lift];
+      };
+      if (rv.kind === 'stars') {
+        const specks: [number, number, number, number][] = [
+          [-0.56, -0.13, 0.0036, 0.0048], [0.54, -0.15, 0.0030, 0.0042], [-0.66, -0.23, 0.0025, 0.0034], [0.64, -0.24, 0.0027, 0.0038],
+          [-0.47, -0.27, 0.0022, 0.0030], [0.48, -0.29, 0.0020, 0.0028], [-0.61, -0.04, 0.0019, 0.0026], [0.6, -0.03, 0.0021, 0.0029],
+          [-0.27, 0.42, 0.0018, 0.0024], [0.31, 0.39, 0.0017, 0.0023], [0.08, 0.5, 0.0015, 0.0020], [0.72, -0.31, 0.0018, 0.0024]
+        ];
+        for (const [nx, ny, sx, sy] of specks) { const [x, y, z] = facePt(nx, ny); h.add(octGeo, m.skin, x, y, z, 0, 0, 0, sx, sy, sx * 0.5, light); }
+      } else if (rv.kind === 'ridges') {
+        for (const s of [-1, 1]) {
+          // Swept pointed ear blades over the approved ear, in skin tone.
+          h.add(cone(0.018, 0.086, 8), m.skin, s * 0.166, 0.048, -0.03, -0.5, 0, -s * 0.46);
+          h.add(new THREE.SphereGeometry(1, 8, 4), m.skin, s * 0.165, 0.034, -0.022, -0.3, 0, -s * 0.3, 0.009, 0.042, 0.023);
+          const ridge: [number, number, number, number][] = [[0.27, 0.47, 0.032, 0.30], [0.385, 0.51, 0.034, 0.12], [0.50, 0.515, 0.032, -0.12], [0.60, 0.48, 0.024, -0.42]];
+          for (const [nx, ny, sx, rot] of ridge) { const [x, y, z] = facePt(s * nx, ny, 0.0026); h.add(new THREE.SphereGeometry(1, 8, 4), m.skin, x, y, z, 0, 0, s * rot, sx, 0.0030, 0.0032, dark); }
+        }
+      } else if (rv.kind === 'cairn') {
+        const flecks: [number, number, number, number][] = [
+          [-0.62, -0.16, 0.0038, 0], [0.6, -0.2, 0.0042, 1], [-0.52, -0.32, 0.0028, 1], [0.5, -0.34, 0.0032, 0], [-0.7, -0.02, 0.0026, 0],
+          [0.68, 0.0, 0.0028, 1], [-0.34, 0.5, 0.0025, 1], [0.36, 0.48, 0.0024, 0], [0.02, -0.36, 0.0022, 1], [-0.2, 0.56, 0.0020, 0], [0.19, 0.59, 0.0019, 1],
+          [-0.72, -0.28, 0.0022, 0], [0.73, -0.12, 0.0020, 1], [-0.44, -0.08, 0.0018, 0], [0.46, -0.06, 0.0021, 1], [0.62, 0.42, 0.0017, 0], [-0.6, 0.41, 0.0018, 1]
+        ];
+        for (const [nx, ny, sx, d] of flecks) { const [x, y, z] = facePt(nx, ny); h.add(octGeo, m.skin, x, y, z, 0, 0, 0, sx, sx * 0.8, sx * 0.45, d ? dark : light); }
+        // Narrow carved stone band across the brow, fitted to the forehead ellipse.
+        const band = new THREE.TorusGeometry(0.132, 0.0046, 5, Math.max(18, Math.round(36 * Math.max(0.6, cfg.seg))), 1.25)
+          .rotateX(Math.PI / 2).rotateY(0.625 - Math.PI / 2).translate(0, 0.102, -0.02);
+        h.add(band, m.skin, 0, 0, 0, 0, 0, 0, 1.02, 1, 1.55, dark);
+      }
     }
     h.build(headCore);
 

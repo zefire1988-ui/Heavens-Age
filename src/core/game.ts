@@ -313,7 +313,7 @@ export class Game {
   rebuildRig(): void {
     if (this.rig) this.rig.root.removeFromParent();
     const fashion = this.save.activeFashion && this.hasFashion(this.save.activeFashion) ? findFashion(this.save.activeFashion) ?? null : null;
-    this.rig = new HeroRig(this.save.lineId, this.save.tier, fashion, { detail: heroDetailForQuality(this.renderer.quality) });
+    this.rig = new HeroRig(this.save.lineId, this.save.tier, fashion, { detail: heroDetailForQuality(this.renderer.quality), race: this.save.race });
     this.addPlayerRootsToScene();
     this.rig.root.position.set(this.pos.x, this.pos.y, this.pos.z);
     this.rig.root.rotation.y = this.yaw;

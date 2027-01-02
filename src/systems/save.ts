@@ -1,5 +1,6 @@
 // Local save system: IndexedDB with localStorage fallback. Only deltas are saved; the world is rebuilt from seeds.
 import type { PlayerSave, ItemInstance } from '../../shared/types';
+import { DEFAULT_RACE, raceById } from '../../shared/races';
 import { SAVE_VERSION, DEFAULT_SETTINGS, EMPTY_ATTRS, QUALITY_PRESETS, TRIAL_DAYS, type QualityName } from '../../shared/constants';
 import { PETS } from '../../shared/pets';
 import { FASHION_SETS } from '../../shared/fashion';
@@ -56,6 +57,7 @@ export function newSave(name: string): PlayerSave {
     xp: 0,
     lineId: null,
     tier: 0,
+    race: DEFAULT_RACE,
     // Clear south gate avenue: yaw 0 faces south (+z), straight down the avenue to the open south gate and road. The
     // camera sits behind the hero to the north, with the central monument behind the camera (see src/world/townClear.ts).
     pos: { x: c.x + TOWN_PLACES[0].ox, y: TOWN_PLACES[0].y, z: c.z + TOWN_PLACES[0].oz + CITADEL_SPEC.spawnLocalZ, yaw: 0 },
@@ -117,6 +119,8 @@ export function normalizeSave(raw: any): PlayerSave | null {
   const base = newSave(String(raw.name));
   const s: PlayerSave = { ...base, ...raw };
   s.version = SAVE_VERSION;
+  // Race is validated on load too: old saves without a race, or unknown ids, fall back to human.
+  s.race = raceById(raw.race).id;
   s.settings = { ...base.settings, ...(raw.settings ?? {}) };
   if (!(s.settings.quality in QUALITY_PRESETS)) s.settings.quality = 'high';
   if (typeof s.settings.qualityLocked !== 'boolean') s.settings.qualityLocked = false;

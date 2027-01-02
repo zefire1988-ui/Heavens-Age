@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { getTextures } from './textures';
 import { getProcTextures, onHeroMaps, FACE } from './heroTex';
 import { classLookFor } from '../entities/classLook';
+import { raceById } from '../../shared/races';
+import { RACE_VISUALS } from '../entities/raceLook';
 
 export interface ArmorMats {
   /** One vertex-coloured PBR plate material for all armour metals (gold, bronze, dark steel) so a body part is one draw. */
@@ -257,7 +259,8 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
 
   // Skin: soft physical material with pore normal, oily roughness variation, sheen and the same scatter (ears, neck).
   const skin = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff, map: proc.skinMap, normalMap: proc.skinNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+    color: 0xffffff,
+    vertexColors: true, map: proc.skinMap, normalMap: proc.skinNormal, normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.62, roughnessMap: proc.skinRough, metalness: 0.0,
     sheen: 0.1, sheenRoughness: 0.55, sheenColor: new THREE.Color(0xffc8ae),
     clearcoat: 0.04, clearcoatRoughness: 0.5,
@@ -356,6 +359,43 @@ export function getArmorMats(lineId: string | null, tier = 0, fashion?: { id: st
   const mats: ArmorMats = { armor, gold, bronze, dark, cloth, leather, fur, gem, blade, bladeCore, hair, hairCard, hairShell, brow, skin, face, hand, sss, lip, eye, eyeWhite, iris, cornea, cape: capeMat, pants: pantsMat, matte: matteMat, energy, gemGlow, shadow, glowHex: c.glow };
   armorCache.set(key, mats);
   return mats;
+}
+
+// Race look materials reuse the cached base set and only clone the three head materials that change. Human and the
+// four original races receive the base set untouched, so their look and triangle/draw counts stay exactly as before.
+const raceMatCache = new WeakMap<ArmorMats, Map<string, ArmorMats>>();
+
+export function getRaceMats(base: ArmorMats, race: string | undefined): ArmorMats {
+  const id = raceById(race).id;
+  const rv = RACE_VISUALS[id];
+  if (!rv) return base;
+  let byRace = raceMatCache.get(base);
+  if (!byRace) { byRace = new Map(); raceMatCache.set(base, byRace); }
+  const hit = byRace.get(id);
+  if (hit) return hit;
+  const face = base.face.clone();
+  face.color.setRGB(rv.faceMul[0], rv.faceMul[1], rv.faceMul[2]);
+  face.emissive.setHex(rv.emissive);
+  face.emissiveIntensity = rv.emissiveFace;
+  face.sheenColor.setHex(rv.sheen);
+  face.onBeforeCompile = base.face.onBeforeCompile;
+  face.customProgramCacheKey = base.face.customProgramCacheKey;
+  const skin = base.skin.clone();
+  skin.color.setRGB(rv.skinMul[0], rv.skinMul[1], rv.skinMul[2]);
+  skin.emissive.setHex(rv.emissive);
+  skin.emissiveIntensity = rv.emissiveSkin;
+  (skin as THREE.MeshPhysicalMaterial).sheenColor.setHex(rv.sheen);
+  skin.vertexColors = true;
+  skin.onBeforeCompile = base.skin.onBeforeCompile;
+  skin.customProgramCacheKey = base.skin.customProgramCacheKey;
+  const iris = base.iris.clone();
+  // Keep the same blink-weight uniform object as the shared sclera material so lid shade stays in step.
+  iris.uniforms.uLid = base.iris.uniforms.uLid;
+  iris.uniforms.uInner.value.setHex(rv.irisInner);
+  iris.uniforms.uRim.value.setHex(rv.irisRim);
+  const out: ArmorMats = { ...base, face, skin, iris };
+  byRace.set(id, out);
+  return out;
 }
 
 // General shared standard material cache for world and monsters.

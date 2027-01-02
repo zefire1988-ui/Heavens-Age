@@ -655,7 +655,7 @@ export class StartFlow {
     for (let i = 0; i < canvases.length; i++) {
       if (gen !== this.portraitGen || this.stage !== 'characters' || !document.contains(canvases[i])) return;
       const c = this.chars[i]; if (!c) continue;
-      this.portrait.render(canvases[i], classLookFor(c.lineId, c.tier), 'low');
+      this.portrait.render(canvases[i], classLookFor(c.lineId, c.tier), 'low', c.race);
       await new Promise<void>((r) => requestAnimationFrame(() => r()));
     }
   }
