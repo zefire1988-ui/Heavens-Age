@@ -29,7 +29,10 @@ npm start              # production server on http://localhost:3000
 | `HEAVENS_AGE_DATA_DIR` | Folder for `gm-accounts.txt` and, without `DATABASE_PATH`, for the database (default `./data`) |
 | `POLAR_API_KEY`, `POLAR_PRODUCT_PET|MOUNT|FASHION|BOOST` | Live Polar checkout. Without them the premium shop runs in clearly labelled demo mode. |
 | `POLAR_WEBHOOK_SECRET` | Optional Polar webhook signature check |
-| `RESEND_API_KEY`, `MAIL_FROM` | Password reset emails. Without them the reset flow says clearly that email is not set up and sends nothing. |
+| `BREVO_API_KEY`, `MAIL_FROM` | Primary password reset sender: Brevo HTTPS API (free plan, 300 mails a day, no card). `MAIL_FROM` must be a plain sender address. |
+| `RESEND_API_KEY` | Optional fallback sender, used only when Brevo is not set or fails. |
+
+Mail notes: Render's free plan blocks outbound SMTP ports, so Heavens Age calls the Brevo and Resend HTTPS REST APIs only (never SMTP, no nodemailer). Set at least `BREVO_API_KEY` (or `RESEND_API_KEY` as fallback) plus `MAIL_FROM` in the Render dashboard. Without them the reset flow says clearly that email is not set up and sends nothing.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google sign-in. Without them the button is shown as not set up. |
 
 ## Security model

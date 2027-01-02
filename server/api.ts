@@ -14,6 +14,7 @@ import { dailyOffers, getDaySet, ensureExt, dayKey } from './quests';
 import { levelFromXp, LEVEL_CAP } from '../shared/constants';
 import { hasProfanity, maskProfanity } from './chatFilter';
 import { guard } from './guard';
+import { sendMail, mailConfigured, mailSetupError } from './sendmail';
 
 type Json = (res: http.ServerResponse, code: number, body: unknown) => void;
 
@@ -23,21 +24,6 @@ function cleanHeroName(n: string): string { return String(n ?? '').trim().slice(
 function bearer(req: http.IncomingMessage): string | null {
   const h = String(req.headers.authorization || '');
   return h.startsWith('Bearer ') ? h.slice(7).trim() : null;
-}
-
-// ---------------------------------------------------------------- optional mail sender (Resend)
-const mailConfigured = (): boolean => !!process.env.RESEND_API_KEY;
-async function sendMail(to: string, subject: string, html: string): Promise<{ ok: boolean; error?: string }> {
-  if (!mailConfigured()) return { ok: false, error: 'Email is not set up yet on this server.' };
-  try {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: process.env.MAIL_FROM || 'Heavens Age <onboarding@resend.dev>', to: [to], subject, html })
-    });
-    if (!r.ok) { let d = ''; try { d = (await r.json())?.message ?? ''; } catch { /* ignore */ } return { ok: false, error: d || `Mail service returned ${r.status}.` }; }
-    return { ok: true };
-  } catch { return { ok: false, error: 'Could not reach the mail service.' }; }
 }
 
 // ---------------------------------------------------------------- optional Google OAuth
@@ -135,9 +121,11 @@ export async function handleAuthApi(req: http.IncomingMessage, res: http.ServerR
 
   // ---------------- password reset
   if (p === '/api/auth/forgot' && req.method === 'POST') {
-    if (!mailConfigured()) {
-      // Never pretend an email was sent when no sender exists.
-      json(res, 200, { ok: false, mailConfigured: false, error: 'Email is not set up yet on this server, so no password reset link can be sent. Use another account or ask the server owner to configure a mail sender (RESEND_API_KEY).' });
+    const setupError = mailSetupError();
+    if (setupError) {
+      // Never pretend an email was sent when no sender exists or MAIL_FROM is missing/invalid.
+      console.warn('[mail] password reset refused:', setupError);
+      json(res, 200, { ok: false, mailConfigured: mailConfigured(), error: setupError });
       return true;
     }
     const ident = String(body.identifier ?? '').trim();
