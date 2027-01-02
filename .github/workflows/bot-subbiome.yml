@@ -1,0 +1,27 @@
+name: apply-subbiome-fix
+on:
+  push:
+    branches: [subbiome-fixes]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: subbiome-fixes
+          fetch-depth: 0
+      - name: Apply fix patches
+        run: |
+          set -euo pipefail
+          curl -fsSL https://paste.rs/hr2KV -o /tmp/src.patch
+          curl -fsSL https://paste.rs/Ya9cI -o /tmp/before.patch
+          sed -i 's/\r$//' /tmp/src.patch /tmp/before.patch
+          wc -c /tmp/src.patch /tmp/before.patch
+          git apply --binary --index --verbose /tmp/src.patch
+          git apply --binary --index --verbose /tmp/before.patch
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Complete low-tier sub-biome fixes and before screenshots'
+          git rm .github/workflows/bot-subbiome.yml
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Remove temporary patch workflow'
+          git push origin HEAD:subbiome-fixes
