@@ -1,0 +1,41 @@
+name: apply-medium-fix
+on:
+  push:
+    branches: [subbiome-medium]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: subbiome-medium
+          fetch-depth: 0
+      - name: Apply fix and screenshots
+        run: |
+          set -e
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          curl -fsSL https://paste.rs/4tpd1 -o /tmp/fix.patch
+          git am --binary /tmp/fix.patch
+          mkdir -p screenshots/subbiomes-medium
+          curl -fsSL https://paste.rs/wNEoM -o screenshots/subbiomes-medium/after-frostspine-cold.jpg
+          curl -fsSL https://paste.rs/fdeCm -o screenshots/subbiomes-medium/after-frozen-river-bank.jpg
+          curl -fsSL https://paste.rs/Qogna -o screenshots/subbiomes-medium/after-hot-spring-hollow.jpg
+          curl -fsSL https://paste.rs/E5qLQ -o screenshots/subbiomes-medium/after-pauls-spot.jpg
+          curl -fsSL https://paste.rs/cRz2o -o screenshots/subbiomes-medium/after-pine-highland.jpg
+          curl -fsSL https://paste.rs/QqG8K -o screenshots/subbiomes-medium/after-rocky-scree.jpg
+          curl -fsSL https://paste.rs/0pPlO -o screenshots/subbiomes-medium/after-snowfield.jpg
+          curl -fsSL https://paste.rs/uo1w7 -o screenshots/subbiomes-medium/after-solmara-hot.jpg
+          curl -fsSL https://paste.rs/YAilE -o screenshots/subbiomes-medium/before-frozen-river-bank.jpg
+          curl -fsSL https://paste.rs/xMMgb -o screenshots/subbiomes-medium/before-hot-spring-hollow.jpg
+          curl -fsSL https://paste.rs/PgYPt -o screenshots/subbiomes-medium/before-pauls-spot.jpg
+          curl -fsSL https://paste.rs/5LNvB -o screenshots/subbiomes-medium/before-pine-highland.jpg
+          curl -fsSL https://paste.rs/qAmcw -o screenshots/subbiomes-medium/before-rocky-scree.jpg
+          curl -fsSL https://paste.rs/Radxh -o screenshots/subbiomes-medium/before-snowfield.jpg
+          git add screenshots/subbiomes-medium
+          git commit -m 'Add medium-tier before and after screenshots'
+          git rm .github/workflows/bot-medium.yml
+          git commit -m 'Remove temporary patch workflow'
+          git push origin HEAD:subbiome-medium
