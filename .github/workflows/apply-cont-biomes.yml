@@ -1,0 +1,27 @@
+name: apply-cont-biomes
+on:
+  push:
+    branches: [continent-shapes-biomes]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: continent-shapes-biomes
+      - name: Download patch
+        run: curl -fsSL -o /tmp/cont-biomes.patch https://filebin.net/ha-cont-biomes-1798863000/cont-biomes.patch
+      - name: Verify patch
+        run: echo "79ebeefd8b965171c4b3a14abc7410a7f69f87b70ca4b3e973cd9cd40d9d3bdd  /tmp/cont-biomes.patch" | sha256sum -c -
+      - name: Apply patch and push
+        run: |
+          git apply --binary --index /tmp/cont-biomes.patch
+          git rm --quiet .github/workflows/apply-cont-biomes.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Shape the continents, give each biome its look and place monsters in sub-biomes"
+          git push origin HEAD:continent-shapes-biomes
