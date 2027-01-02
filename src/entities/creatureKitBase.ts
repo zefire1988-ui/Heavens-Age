@@ -93,8 +93,16 @@ export function makeKitMats(palette: number[], family: MonsterFamily, body: Mons
   // gold-and-bronze metal (as on the hero's armour) rather than taking the creature's hue.
   const gold = metalOverride ?? hexMix(0xd9a641, sec, 0.1);
   const bronze = hexMix(0x9a6028, base, 0.1);
+  // Snow light and bloom wash near-white palettes out into a flat slab. Cap the linear luminance of the organic
+  // colours (hue kept) so the 4K albedo detail, normal and roughness maps stay readable on pale monsters in snow.
+  const litColor = (color: number): THREE.Color => {
+    const c = new THREE.Color(color);
+    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    if (lum > 0.6) c.multiplyScalar(0.6 / lum);
+    return c;
+  };
   const std = (color: number, roughness: number, metalness: number, ei = 0.75): THREE.MeshStandardMaterial =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: ei });
+    new THREE.MeshStandardMaterial({ color: litColor(color), roughness, metalness, envMapIntensity: ei });
   const skin = std(hexMix(base, 0xffffff, 0.07), 1, 0.06);
   const hide = std(hexMix(base, sec, 0.62), 1, 0.05);
   const darkM = std(dark, 1, 0.08);

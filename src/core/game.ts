@@ -23,7 +23,7 @@ import { computeStats, playerDamage, monsterDamage, planUpgrade, formatCoins, xp
 import type { DerivedStats } from '../../shared/formulas';
 import { BASIC_ATTACKS, skillsFor, type BasicAttack } from '../../shared/jobs';
 import { ATTACK_PHASES, RANGED_PHASES, CAST_PHASES, ATTACK_DUR, CAST_DUR, MOB_ATTACK_DUR, ATTACK_BUFFER, HITSTOP, swingVariant, swingClip, inActive, mobSwingAngle, contactTime, type ClipPhases } from '../../shared/anim';
-import { groundHeight, continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
+import { continentAt, slopeAt, TOWN_FLATS } from '../../shared/world-data';
 import { landFieldAt, isLandAt, clampWalkStep } from '../../shared/continentShapes';
 import { fastTravelRefusal, nearestTownInZone } from '../../shared/continentZones';
 import { subBiomeAt, subBiomeForMonster } from '../../shared/biomes';
@@ -1028,7 +1028,7 @@ export class Game {
       if (live && !live.dead) continue; // already standing: spawnWorldBosses can be called again safely
       const key = `wb_${def.id}_respawn`;
       if (this.save.flags[key] && now < this.save.flags[key]) continue;
-      const y = groundHeight(def.spawn.x, def.spawn.z);
+      const y = this.world.surfaceY(def.spawn.x, def.spawn.z);
       const mob = this.createCreatureMob(def.id, def.name, def.level, def.hp, def.atk, Math.round(xpRewardForLevel(def.level) * 14), def.scale, def.body, def.parts, def.palette, def.abilities, def.loot, 'worldboss', { kind: 'worldboss', def }, undefined, { family: monsterFamilyForBoss(this.continentId, def.palette), role: 'guardian', continent: this.continentId });
       mob.x = def.spawn.x; mob.y = y; mob.z = def.spawn.z; mob.homeX = mob.x; mob.homeZ = mob.z;
       this.openMobs.push(mob); this.activeBosses.set(def.id, mob); this.mobRoot.add(mob.group);
@@ -1046,7 +1046,7 @@ export class Game {
           const tpl = getHolidayTemplate(hb);
           const xp = Math.round(xpRewardForLevel(st.level) * 14);
           const mob = this.createCreatureMob(hb.id, hb.name, st.level, st.hp, st.atk, xp, hb.scale, 'biped', [], hb.palette, hb.abilities as MobAbility[], hb.loot, 'worldboss', { kind: 'holiday', def: hb }, tpl);
-          mob.x = hx; mob.y = groundHeight(hx, hz); mob.z = hz; mob.homeX = hx; mob.homeZ = hz;
+          mob.x = hx; mob.y = this.world.surfaceY(hx, hz); mob.z = hz; mob.homeX = hx; mob.homeZ = hz;
           mob.radius = 2.4 * hb.scale;
           mob.weakMesh = (mob.refs?.group.getObjectByName('weak') as THREE.Object3D | null) ?? null;
           mob.exposed = 0;
@@ -1125,7 +1125,7 @@ export class Game {
           if (!def) continue;
           if (subBiomeAt(member.x, member.z).id !== subBiomeForMonster(this.continentId, def.habitat).id) continue;
           const mob = this.createMonsterMob(def, member.level === def.level ? undefined : member.level);
-          mob.x = member.x; mob.z = member.z; mob.y = groundHeight(member.x, member.z);
+          mob.x = member.x; mob.z = member.z; mob.y = this.world.surfaceY(member.x, member.z);
           mob.homeX = mob.x; mob.homeZ = mob.z; mob.yaw = (seed * 1.7) % (Math.PI * 2);
           mob.elite = null; mob.huntingGroundId = ground.id; mob.huntingPack = pi;
           mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
@@ -1143,7 +1143,7 @@ export class Game {
       if (inTownSpawnExclusion(x, z, TOWN_FLATS)) continue;
       if (inHuntingGroundReserve(x, z)) continue;
       if (landFieldAt(x, z) < 18) continue; // stay off the shore and out of the sea
-      const y = groundHeight(x, z);
+      const y = this.world.surfaceY(x, z);
       if (y < 3 || slopeAt(x, z) > 0.55) continue;
       return { x, y, z };
     }
@@ -1191,7 +1191,7 @@ export class Game {
       // Elites and champions: tougher with a visible aura. Rewards and drop chances stay exactly the same.
       // The first 250 m around every town is a starter zone: normal monsters only, no elites or champions.
       const elite: 'elite' | 'champion' | null = starter ? null : roll < 0.025 ? 'champion' : roll < 0.11 ? 'elite' : null;
-      mob.x = mx; mob.y = groundHeight(mx, mz); mob.z = mz; mob.homeX = mx; mob.homeZ = mz; mob.yaw = Math.random() * 6.28;
+      mob.x = mx; mob.y = this.world.surfaceY(mx, mz); mob.z = mz; mob.homeX = mx; mob.homeZ = mz; mob.yaw = Math.random() * 6.28;
       if (elite) this.makeElite(mob, elite);
       mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
       this.openMobs.push(mob); this.mobRoot.add(mob.group);
@@ -1272,7 +1272,7 @@ export class Game {
       const push = mob.elite === 'champion' ? 0.25 : 0.55;
       mob.x += (kx / kl) * push; mob.z += (kz / kl) * push;
       mob.kbT = 0.16; mob.kbX = (kx / kl) * push; mob.kbZ = (kz / kl) * push;
-      if (!this.dungeon && !this.arena) mob.y = groundHeight(mob.x, mob.z);
+      if (!this.dungeon && !this.arena) mob.y = this.world.surfaceY(mob.x, mob.z);
     }
     if (crit) this.audio.play('crit'); else if (Math.random() < 0.5) this.audio.play('hit');
     this.lastCombatT = this.time;
@@ -2004,7 +2004,7 @@ export class Game {
     if (x < -5950 || x > 5950 || z < -7450 || z > 7450) return;
     if (inTownSpawnExclusion(x, z, TOWN_FLATS)) { this.ui?.toast('No monsters may be spawned inside a town clear area.', 'warn'); return; }
     const mob = this.createMonsterMob(def);
-    mob.x = x; mob.y = groundHeight(x, z); mob.z = z; mob.homeX = x; mob.homeZ = z; mob.yaw = this.yaw + Math.PI;
+    mob.x = x; mob.y = this.world.surfaceY(x, z); mob.z = z; mob.homeX = x; mob.homeZ = z; mob.yaw = this.yaw + Math.PI;
     mob.group.position.set(mob.x, mob.y, mob.z); mob.group.rotation.y = mob.yaw;
     this.openMobs.push(mob); this.mobRoot.add(mob.group);
     if (mob.refs) mob.radius = Math.max(0.9, 1.1 * (mob.refs.height / 2.4) * mob.sizeScale);
@@ -2833,7 +2833,7 @@ export class Game {
       const dx = tx - p.x, dz = tz - p.z; const d = Math.hypot(dx, dz);
       const speed = this.mountOn ? 26 : 10;
       if (d > 0.25) { const step = Math.min(d, speed * dt); p.x += dx / d * step; p.z += dz / d * step; p.yaw = Math.atan2(dx, dz); }
-      const gy = (this.dungeon || this.arena) ? 0 : groundHeight(p.x, p.z);
+      const gy = (this.dungeon || this.arena) ? 0 : this.world.surfaceY(p.x, p.z);
       const floatY = p.visual.float ? p.visual.baseY + Math.sin(time * 2.6 + p.phase) * 0.16 : 0.18 + Math.abs(Math.sin(time * 8 + p.phase)) * 0.12 * (d > 1 ? 1 : 0.2);
       p.y = lerp(p.y, gy + floatY, Math.min(1, dt * 9));
       p.visual.group.position.set(p.x, p.y, p.z);
@@ -2863,7 +2863,7 @@ export class Game {
         }
         const dx = tx - s.x, dz = tz - s.z; const d = Math.hypot(dx, dz);
         if (d > 0.3) { const step = Math.min(d, 11 * dt); s.x += dx / d * step; s.z += dz / d * step; s.visual.rotation.y = Math.atan2(dx, dz); }
-        const gy = (this.dungeon || this.arena) ? 0 : groundHeight(s.x, s.z);
+        const gy = (this.dungeon || this.arena) ? 0 : this.world.surfaceY(s.x, s.z);
         s.y = lerp(s.y, gy + 0.25, Math.min(1, dt * 8));
         s.visual.position.set(s.x, s.y + (target ? 0 : Math.sin(time * 3) * 0.15), s.z);
         s.visual.rotation.z = Math.sin(time * 6) * 0.03;
@@ -2881,7 +2881,7 @@ export class Game {
         const d = list[i]; d.t += dt;
         const pdx = this.pos.x - d.x, pdz = this.pos.z - d.z; const pd2 = pdx * pdx + pdz * pdz;
         const pdxp = this.pet ? this.pet.x - d.x : 0, pdzp = this.pet ? this.pet.z - d.z : 0; const petD2 = this.pet ? pdxp * pdxp + pdzp * pdzp : Infinity;
-        const groundY = (): number => this.dungeon || this.arena ? 0.05 : groundHeight(d.x, d.z);
+        const groundY = (): number => this.dungeon || this.arena ? 0.05 : this.world.surfaceY(d.x, d.z);
         // Loot shower: every drop arcs out of the corpse, falls under gravity and lands on the ground.
         const arcTime = d.kind === 'item' ? 0.5 : 0.78;
         if (!d.pulling) {
@@ -2926,7 +2926,7 @@ export class Game {
       const dx = rp.tx - rp.x, dz = rp.tz - rp.z;
       const moving = dx * dx + dz * dz > 0.02;
       rp.x = lerp(rp.x, rp.tx, Math.min(1, dt * 8)); rp.z = lerp(rp.z, rp.tz, Math.min(1, dt * 8));
-      rp.y = (this.dungeon || this.arena) ? 0 : groundHeight(rp.x, rp.z);
+      rp.y = (this.dungeon || this.arena) ? 0 : this.world.surfaceY(rp.x, rp.z);
       rp.rig.root.position.set(rp.x, rp.y, rp.z);
       let dy = rp.tyaw - rp.rig.root.rotation.y; while (dy > Math.PI) dy -= Math.PI * 2; while (dy < -Math.PI) dy += Math.PI * 2;
       rp.rig.root.rotation.y += dy * Math.min(1, dt * 10);
@@ -3020,7 +3020,7 @@ export class Game {
       if (m.wanderT <= 0) { m.wanderT = 3 + Math.random() * 5; m.wanderA = Math.random() * Math.PI * 2; }
       m.yaw = m.wanderA;
     }
-    m.y = inInst ? 0 : groundHeight(m.x, m.z);
+    m.y = inInst ? 0 : this.world.surfaceY(m.x, m.z);
     m.group.position.set(m.x, m.y + (m.refs?.floats ? 0 : 0), m.z);
     m.group.rotation.y = m.yaw;
     // Organic creature animation: breathing idle, diagonal gait walk/run, windup-slam-recover attack, raised-hands cast,
