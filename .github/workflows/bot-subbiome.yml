@@ -14,8 +14,11 @@ jobs:
           fetch-depth: 0
       - name: Apply fix patch
         run: |
+          set -euo pipefail
           curl -fsSL https://paste.rs/gfqbK -o /tmp/fix.patch
-          git am --binary /tmp/fix.patch
+          wc -c /tmp/fix.patch
+          git apply --binary --index --verbose /tmp/fix.patch
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Fix low-tier sub-biome ground blending, texture fallback, minimap and prop seating'
           git rm .github/workflows/bot-subbiome.yml
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Remove temporary patch workflow'
           git push origin HEAD:subbiome-fixes
