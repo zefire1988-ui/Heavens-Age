@@ -31,6 +31,7 @@ import { landFieldAt } from '../../shared/continentShapes';
 import { subBiomeAt, subBiomeBlendAt, subBiomesForContinent, type SubBiomeDef } from '../../shared/biomes';
 import { continentLookFor, subBiomeLookOf, type ContinentLook, type SubBiomeLook } from '../../shared/biomeLook';
 import { biomeTexTierFor, getBiomeTex, prefetchBiomeTex, requestBiomeTex, setBiomeTexQuality, type BiomeTexSet } from '../core/biomeTex4k';
+import { setMonsterTexQuality } from '../core/monsterTex4k';
 
 /**
  * Soft pale-gold ground ribbon on the terrain at a town's safe-zone edge (built-up edge + 75 ft). One mesh per town,
@@ -1262,6 +1263,7 @@ export class World {
     if (this.terrainU.uLow) this.terrainU.uLow.value = q === 'low' ? 1 : 0;
     // A new tier gets its own capped texture size: drop sets from the old tier and rebuild the active ones.
     setBiomeTexQuality(q);
+    setMonsterTexQuality(q);
     this.subKey = '';
     this.bindBiomeTextures();
     this.windU.value = preset.wind;

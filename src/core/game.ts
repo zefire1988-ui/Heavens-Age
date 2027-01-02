@@ -9,6 +9,8 @@ import { Effects } from '../vfx/effects';
 import { SlowMoTimer, bladeTrailSpan } from '../../shared/vfx';
 import { HeroRig, heroDetailForQuality, HERO_RIM_INTENSITY, HERO_FILL_INTENSITY, type RigAnim } from '../entities/rig';
 import { getMonsterTemplate, cloneCreature, getPetVisual, clonePetVisual, getMountVisual, type CreatureRefs, type PetVisual, type MountVisual } from '../entities/creatures';
+import { setMonsterTexQuality } from '../core/monsterTex4k';
+import { monsterFamilyFor, monsterFamilyForBoss, type MonsterFamily } from '../../shared/monsterLook';
 import type { Content } from '../data';
 import type { BossDef, DungeonDef, ItemBase, ItemInstance, MonsterDef, PlayerSave, QuestDef, Slot, WorldBossDef } from '../../shared/types';
 import {
@@ -246,6 +248,7 @@ export class Game {
   // ============================================================ START
   start(): void {
     this.world = new World(this.scene, this.camera, this.renderer, this.content, this.renderer.quality);
+    setMonsterTexQuality(this.renderer.quality);
     this.world.setOwnedTown(this.save.guildhouse.owned ? this.save.guildhouse.townId : '');
     this.stats = this.computeDerived();
     this.level = levelOf(this.save);
@@ -1026,7 +1029,7 @@ export class Game {
       const key = `wb_${def.id}_respawn`;
       if (this.save.flags[key] && now < this.save.flags[key]) continue;
       const y = groundHeight(def.spawn.x, def.spawn.z);
-      const mob = this.createCreatureMob(def.id, def.name, def.level, def.hp, def.atk, Math.round(xpRewardForLevel(def.level) * 14), def.scale, def.body, def.parts, def.palette, def.abilities, def.loot, 'worldboss', { kind: 'worldboss', def });
+      const mob = this.createCreatureMob(def.id, def.name, def.level, def.hp, def.atk, Math.round(xpRewardForLevel(def.level) * 14), def.scale, def.body, def.parts, def.palette, def.abilities, def.loot, 'worldboss', { kind: 'worldboss', def }, undefined, { family: monsterFamilyForBoss(this.continentId, def.palette), role: 'guardian', continent: this.continentId });
       mob.x = def.spawn.x; mob.y = y; mob.z = def.spawn.z; mob.homeX = mob.x; mob.homeZ = mob.z;
       this.openMobs.push(mob); this.activeBosses.set(def.id, mob); this.mobRoot.add(mob.group);
       mob.group.position.set(mob.x, mob.y, mob.z);
@@ -1055,8 +1058,11 @@ export class Game {
     }
   }
 
-  private createCreatureMob(defId: string, name: string, level: number, hp: number, atk: number, xp: number, scale: number, body: string, parts: string[], palette: number[], abilities: MobAbility[], drops: { baseId: string; chance: number; count?: number }[], kind: Mob['kind'], special?: Mob['special'], tplOverride?: CreatureRefs): Mob {
-    const tpl = tplOverride ?? getMonsterTemplate(`${body}|${parts.slice().sort().join(',')}|${palette.join(',')}|${bits(scale)}`, { body, parts, palette, scale });
+  private createCreatureMob(defId: string, name: string, level: number, hp: number, atk: number, xp: number, scale: number, body: string, parts: string[], palette: number[], abilities: MobAbility[], drops: { baseId: string; chance: number; count?: number }[], kind: Mob['kind'], special?: Mob['special'], tplOverride?: CreatureRefs, look?: { family?: MonsterFamily; role?: string; continent?: number; habitat?: string }): Mob {
+    const continent = look?.continent ?? this.continentId;
+    const family = look?.family ?? (look?.habitat !== undefined ? monsterFamilyFor(continent, look.habitat) : monsterFamilyForBoss(continent, palette));
+    const role = look?.role ?? 'beast';
+    const tpl = tplOverride ?? getMonsterTemplate(`${family}|${body}|${role}|${parts.slice().sort().join(',')}|${palette.join(',')}|${bits(scale)}`, { body, parts, palette, scale, family, role, continent, habitat: look?.habitat });
     const refs = cloneCreature(tpl);
     const group = refs.group;
     const m: Mob = {
@@ -1072,7 +1078,7 @@ export class Game {
     const level = levelOverride ?? def.level;
     const scale = levelOverride ? def.scale * (1 + def.scale * 0.08) : def.scale;
     const drops = def.drops.map((d) => ({ baseId: d.baseId, chance: d.chance }));
-    const m = this.createCreatureMob(def.id, def.name, level, Math.round(def.hp * hpMult), Math.round(def.atk * atkMult), def.xp, scale, def.body, def.parts, def.palette, def.abilities, drops, 'monster');
+    const m = this.createCreatureMob(def.id, def.name, level, Math.round(def.hp * hpMult), Math.round(def.atk * atkMult), def.xp, scale, def.body, def.parts, def.palette, def.abilities, drops, 'monster', undefined, undefined, { family: monsterFamilyFor(def.continent, def.habitat), role: def.role, continent: def.continent, habitat: def.habitat });
     m.def = (levelOverride ? (level / def.level) : 1) * def.def; void m.def;
     return m;
   }
@@ -1736,7 +1742,7 @@ export class Game {
     }
     // Boss.
     const b = def.boss;
-    const boss = this.createCreatureMob(`boss_${def.id}`, b.name, def.level, b.hp, b.atk, 0, b.scale, b.body, b.parts, b.palette, b.abilities, [], 'dungeonboss', { kind: 'dungeon', def });
+    const boss = this.createCreatureMob(`boss_${def.id}`, b.name, def.level, b.hp, b.atk, 0, b.scale, b.body, b.parts, b.palette, b.abilities, [], 'dungeonboss', { kind: 'dungeon', def }, undefined, { family: monsterFamilyForBoss(this.continentId, b.palette), role: 'guardian', continent: this.continentId });
     boss.x = rt.bossPos.x; boss.y = 0; boss.z = rt.bossPos.z; boss.homeX = boss.x; boss.homeZ = boss.z; boss.yaw = 0;
     boss.group.position.set(boss.x, 0, boss.z);
     boss.radius = 2.2 * b.scale;
@@ -2939,6 +2945,17 @@ export class Game {
         m.deathT -= dt;
         const fall = Math.min(1, Math.max(0, 1 - m.deathT / 0.55));
         m.group.rotation.z = Math.min(1.45, fall * 1.45);
+        // Collapse pose: legs fold, arms drop, head and jaw droop, wings fold as the body falls.
+        const dr = m.refs;
+        if (dr && fall > 0) {
+          for (let k = 0; k < dr.legs.length; k++) dr.legs[k].rotation.x = fall * (k % 2 === 0 ? 0.55 : -0.35);
+          for (let k = 0; k < dr.arms.length; k++) dr.arms[k].rotation.x = fall * 0.5;
+          for (let k = 0; k < dr.wings.length; k++) dr.wings[k].rotation.z = fall * (k % 2 === 0 ? 0.9 : -0.9);
+          if (dr.tail) dr.tail.rotation.x = -fall * 0.5;
+          if (dr.head) dr.head.rotation.x = fall * 0.65;
+          if (dr.jaw) dr.jaw.rotation.x = fall * 0.45;
+          if (dr.body && dr.body !== dr.group) dr.body.rotation.x = fall * 0.45;
+        }
         // Corpse: sinks slowly for a moment, then fades and is removed.
         if (m.deathT > 1.6) m.group.position.y -= dt * 0.45;
         if (m.deathT < 0.9) m.group.scale.setScalar(m.sizeScale * Math.max(0.05, m.deathT / 0.9));
@@ -3006,18 +3023,51 @@ export class Game {
     m.y = inInst ? 0 : groundHeight(m.x, m.z);
     m.group.position.set(m.x, m.y + (m.refs?.floats ? 0 : 0), m.z);
     m.group.rotation.y = m.yaw;
-    // Animation for nearby mobs (cheap sin transforms).
+    // Organic creature animation: breathing idle, diagonal gait walk/run, windup-slam-recover attack, raised-hands cast,
+    // flinch on hit, jaw and wing motion. Runs on half the frames per mob when far away to stay cheap.
     const an = m.refs;
     if (an && d < 80 && ((this.frameNo + m.stagger) & 1) === 0) {
       const run = moving ? 1 : 0;
-      const sw = Math.sin(time * 7 + m.stagger * 1.7) * 0.6 * run;
-      for (let k = 0; k < an.legs.length; k++) an.legs[k].rotation.x = sw * (k % 2 === 0 ? 1 : -1);
+      const ph = time * (moving ? 7.2 : 1.7) + m.stagger * 1.7;
+      const sw = Math.sin(ph) * 0.62 * run;
+      const breath = Math.sin(time * 2.1 + m.stagger) * 0.02;
+      const gait = (k: number, n: number): number => n === 4 ? ((k === 0 || k === 3) ? 1 : -1) : n === 6 ? ((k % 2 === 0) ? 1 : -1) * (k < 2 ? 1 : k < 4 ? -0.85 : 1) : (k % 2 === 0 ? 1 : -1);
+      for (let k = 0; k < an.legs.length; k++) {
+        const g2 = gait(k, an.legs.length);
+        an.legs[k].rotation.x = sw * g2 + (run ? 0 : breath * 0.3);
+        an.legs[k].rotation.z = (run ? 0.03 * g2 * Math.cos(ph) : 0);
+      }
       // Attack: windup raise, fast slam through the active window, ease back (shared with the hero phase model).
       const mobSwing = m.attackAnim >= 0 ? mobSwingAngle(m.attackAnim) * (m.sizeScale > 1.4 ? 0.85 : 1) : 0;
-      for (let k = 0; k < an.arms.length; k++) an.arms[k].rotation.x = -sw * (k % 2 === 0 ? 0.8 : -0.8) + mobSwing;
-      for (let k = 0; k < an.wings.length; k++) an.wings[k].rotation.z = Math.sin(time * 6 + k) * 0.4 + 0.2;
-      if (an.tail) an.tail.rotation.y = Math.sin(time * 3 + m.stagger) * 0.35;
-      if (an.floats) m.group.position.y = m.y + an.floatBase + Math.sin(time * 2 + m.stagger) * 0.22;
+      const atkProg = m.attackAnim >= 0 ? Math.sin(Math.min(1, m.attackAnim / 0.7) * Math.PI) : 0;
+      const castProg = m.castAnim >= 0 ? Math.sin(Math.min(1, m.castAnim) * Math.PI) : 0;
+      for (let k = 0; k < an.arms.length; k++) {
+        const g2 = an.arms.length === 2 ? (k === 0 ? 1 : -1) : 1;
+        const arm = an.arms[k];
+        arm.rotation.x = -sw * g2 * 0.8 + mobSwing * (an.weapon && k === 1 ? 1 : 0.72) - castProg * (an.weapon && k === 1 ? 1.15 : 1.55);
+        arm.rotation.z = (k === 0 ? 1 : -1) * (castProg * 0.5 + (run ? 0.08 : 0.04 + breath));
+      }
+      const flap = moving ? 0.5 : 0.22;
+      for (let k = 0; k < an.wings.length; k++) an.wings[k].rotation.z = (k % 2 === 0 ? 1 : -1) * (Math.sin(time * 6 + k) * flap + 0.2 + castProg * 0.35);
+      if (an.tail) {
+        an.tail.rotation.y = Math.sin(time * 3 + m.stagger) * (an.floats ? 0.3 : 0.38) + sw * 0.25;
+        an.tail.rotation.x = Math.sin(time * 2.4 + m.stagger + 1) * 0.12 - atkProg * 0.18;
+      }
+      if (an.head) {
+        an.head.rotation.x = Math.sin(time * 1.9 + m.stagger) * 0.04 - atkProg * 0.16 + castProg * 0.2 + (run ? 0.06 : 0);
+        an.head.rotation.y = Math.sin(time * 1.3 + m.stagger * 2) * 0.09;
+      }
+      if (an.jaw) {
+        const open = Math.max(atkProg * 0.55, castProg * 0.7, m.hitT > 0 ? 0.35 : 0.04 + Math.max(0, Math.sin(time * 1.7 + m.stagger)) * 0.05);
+        an.jaw.rotation.x = open;
+      }
+      if (an.body) {
+        an.body.rotation.x = (run ? 0.08 : 0) + breath - mobSwing * 0.1 - castProg * 0.12 + (m.hitT > 0 ? -0.18 * (m.hitT / 0.18) : 0);
+        an.body.rotation.z = sw * 0.06 + (an.legs.length === 0 ? Math.sin(time * 1.8 + m.stagger) * 0.06 : 0);
+        an.body.position.y = (run ? Math.abs(Math.sin(ph)) * 0.07 : breath * 0.8) + castProg * 0.16;
+        an.body.rotation.y = Math.sin(time * 1.4 + m.stagger) * 0.03;
+      }
+      if (an.floats) m.group.position.y = m.y + an.floatBase + Math.sin(time * 2 + m.stagger) * 0.22 + castProg * 0.25;
     }
     if (m.attackAnim >= 0) { m.attackAnim += this.animDt / MOB_ATTACK_DUR; if (m.attackAnim >= 1) m.attackAnim = -1; }
     if (m.castAnim >= 0) { m.castAnim += this.animDt / CAST_DUR; if (m.castAnim >= 1) m.castAnim = -1; }
@@ -3025,7 +3075,7 @@ export class Game {
       // Weak point glow: dim by default, bright and pulsing while it is open.
       if ((m.exposed ?? 0) > 0) m.exposed = Math.max(0, (m.exposed ?? 0) - dt);
       const wm = (m.weakMesh as THREE.Mesh | null | undefined)?.material as THREE.MeshStandardMaterial | undefined;
-      if (wm) wm.emissiveIntensity = (m.exposed ?? 0) > 0 ? 3.4 + Math.sin(time * 14) * 1.8 : 1.1;
+      if (wm) wm.emissiveIntensity = (m.exposed ?? 0) > 0 ? 2.6 + Math.sin(time * 14) * 1.1 : 0.8;
     }
     if (!m.aggro) return;
     // Staggered combat decisions.
