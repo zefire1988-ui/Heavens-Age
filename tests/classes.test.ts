@@ -25,7 +25,7 @@ const ctx2d: any = new Proxy({}, {
 (globalThis as any).Image = class { addEventListener() {} removeEventListener() {} };
 
 import * as THREE from 'three';
-import { HeroRig, handFrameFor } from '../src/entities/rig';
+import { HeroRig, handFrameFor, weaponMount, HAND_FRAME, type RigAnim } from '../src/entities/rig';
 import { FACE } from '../src/core/heroTex';
 import { CLASS_LOOKS, ADVENTURER_LOOK, classLookFor, cardBackground, lookById } from '../src/entities/classLook';
 import { JOB_LINES } from '../shared/constants';
@@ -138,7 +138,9 @@ test('every class weapon sits in its fist: the handle runs through the closed ha
         const wDir = new THREE.Vector3(0, 1, 0).transformDirection(w.matrixWorld);
         assert.ok(Math.abs(Math.abs(dirW.dot(wDir)) - 1) < 1e-3, `${look.id} ${tag}: handle is not on the fist grip axis (${dirW.dot(wDir).toFixed(4)})`);
         assert.ok(Math.abs(at.x) < 0.004 && Math.abs(at.z) < 0.004, `${look.id} ${tag}: handle misses the fist centre (${at.x.toFixed(3)}, ${at.z.toFixed(3)})`);
-        assert.ok(at.y > -0.12 && at.y < 0.3, `${look.id} ${tag}: fist grips outside the handle (${at.y.toFixed(3)})`);
+        // Staffs hold the shaft low enough that the butt reaches the ground (the Stormfork is the longest shaft).
+        const maxGripY = look.weapon === 'fork' ? 0.4 : 0.3;
+        assert.ok(at.y > -0.12 && at.y < maxGripY, `${look.id} ${tag}: fist grips outside the handle (${at.y.toFixed(3)})`);
         // The weapon stays on or above the pedestal in the idle pose (no tip through the floor, none lying across the legs).
         let minY = Infinity; const v = new THREE.Vector3();
         w.traverse((o: any) => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); minY = Math.min(minY, v.y); } });
@@ -390,5 +392,216 @@ test('no hair mesh covers the eyes or drops below the brow line from the front, 
         }
       } finally { rig.dispose(); }
     }
+  }
+});
+
+// Weapon grip pass: the advanced-class weapon holds look human.
+// 1. Magician staffs: shaft through the fist, upright in idle and every cast pose, butt on the ground beside the foot at idle.
+// 2. Archer bows: grip in the middle of the palm, limbs vertical in idle, walk, run, aim and shot, string hand clear.
+// 3. BladeMaster and Master Swordsman: one blade in each fist, symmetric in every clip, shield never shares a fist with a blade.
+test('Magician line staffs stand upright through the fist in idle and every cast pose, with the butt on the ground at idle', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  const minWorldY = (w: THREE.Group): { y: number; p: THREE.Vector3 } => {
+    let y = Infinity; const p = new THREE.Vector3(); const v = new THREE.Vector3();
+    w.traverse((o: any) => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return;
+      const pos = o.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); if (v.y < y) { y = v.y; p.copy(v); } }
+    });
+    return { y, p };
+  };
+  for (const id of ['magician', 'elemental_keeper', 'ascended_druid']) {
+    const look = CLASS_LOOKS.find((l) => l.id === id)!;
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      const hf = handFrameFor(look.weapon, 'R');
+      const gripY = weaponMount(look.weapon).gripY;
+      const check = (tag: string, minYLimit: number): void => {
+        rig.root.updateMatrixWorld(true);
+        const dir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld).normalize();
+        const deg = Math.acos(Math.min(1, Math.abs(dir.y))) * 180 / Math.PI;
+        assert.ok(deg < 4, `${id} ${tag}: staff shaft tilts ${deg.toFixed(1)} deg from vertical`);
+        // The shaft centre line (weapon local x = z = 0) passes through the fist pole at the grip height.
+        const poleW = hf.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
+        const inW = poleW.clone().applyMatrix4(rig.weapon.matrixWorld.clone().invert());
+        assert.ok(Math.hypot(inW.x, inW.z) < 0.004, `${id} ${tag}: shaft misses the fist centre (${inW.x.toFixed(3)}, ${inW.z.toFixed(3)})`);
+        assert.ok(Math.abs(inW.y - gripY) < 0.004, `${id} ${tag}: fist is not on the staff grip (${inW.y.toFixed(3)} vs ${gripY.toFixed(3)})`);
+        const low = minWorldY(rig.weapon);
+        assert.ok(low.y > minYLimit, `${id} ${tag}: staff dips to y ${low.y.toFixed(3)}`);
+        return;
+      };
+      // Idle: settle, then check the butt rests on the ground beside the right foot.
+      for (let i = 0; i < 90; i++) rig.update(1 / 60, 0.5 + i / 60, IDLE);
+      check('idle', 0.015);
+      const low = minWorldY(rig.weapon);
+      assert.ok(low.y < 0.07, `${id} idle: staff butt floats ${(low.y).toFixed(3)} m above the ground`);
+      const foot = rig.legR.getWorldPosition(new THREE.Vector3());
+      const xz = Math.hypot(low.p.x - foot.x, low.p.z - foot.z);
+      assert.ok(xz < 0.38, `${id} idle: staff butt is ${xz.toFixed(2)} m from the right foot`);
+      // Walk and run keep the shaft upright and the tip clear of the floor.
+      for (const [name, anim] of [
+        ['walk', { state: 'walk', move: 1, attack: -1, cast: -1, speed: 1.5 }],
+        ['run', { state: 'run', move: 1, attack: -1, cast: -1, speed: 8.6 }]
+      ] as [string, RigAnim][]) {
+        for (let i = 0; i < 90; i++) rig.update(1 / 60, 1 + i / 60, anim);
+        check(name, 0.004);
+      }
+      // Cast: every frame of the cast clip, blended in from idle, keeps the shaft through the fist and upright.
+      for (let i = 0; i < 90; i++) rig.update(1 / 60, 2 + i / 60, IDLE);
+      for (let i = 0; i < 75; i++) {
+        rig.update(1 / 60, 3 + i / 60, { state: 'cast', move: 0, attack: -1, cast: i / 74 });
+        check(`cast frame ${i}`, 0.004);
+      }
+    } finally { rig.dispose(); }
+  }
+});
+
+test('Archer line bows: grip in the middle of the palm, limbs vertical in idle, walk, run, aim and shot, string hand clear', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  // String line in bow-local space: x at the string, y from -half to +half (from the bow limb arcs).
+  const stringLine = (kind: string): { x: number; half: number } => {
+    if (kind === 'eaglebow') { const arc = Math.PI * 1.05, R = 0.86; const tipY = Math.sin(arc / 2) * R; return { x: -R + Math.cos(arc / 2) * R - 0.01, half: tipY + 0.07 }; }
+    if (kind === 'grovebow') { const arc = Math.PI * 1.1, R = 0.82; const tipY = Math.sin(arc / 2) * R; return { x: -R + Math.cos(arc / 2) * R + 0.01, half: tipY + 0.07 }; }
+    const arc = Math.PI * 1.15, R = 0.72; const tipY = Math.sin(arc / 2) * R; return { x: -R + Math.cos(arc / 2) * R + 0.012, half: tipY + 0.07 };
+  };
+  const segDist = (a: THREE.Vector3, b: THREE.Vector3, p: THREE.Vector3): number => {
+    const ab = b.clone().sub(a); const t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / Math.max(1e-9, ab.lengthSq())));
+    return p.distanceTo(a.clone().addScaledVector(ab, t));
+  };
+  for (const id of ['archer', 'ranger', 'grove_keeper']) {
+    const look = CLASS_LOOKS.find((l) => l.id === id)!;
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      const hf = handFrameFor(look.weapon, 'R');
+      const str = stringLine(look.weapon);
+      // Closed right hand mesh bounds in forearm space; the grip point must sit inside the fist.
+      const handBox = new THREE.Box3();
+      rig.foreR.traverse((o: any) => {
+        if (!o.isMesh || o.material !== rig.mats.hand) return;
+        const pos = o.geometry.attributes.position; const v = new THREE.Vector3();
+        for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); handBox.expandByPoint(v); }
+      });
+      assert.ok(!handBox.isEmpty(), `${id}: right hand mesh bounds`);
+      const check = (tag: string): void => {
+        rig.root.updateMatrixWorld(true);
+        // Bow limbs (local +Y) vertical.
+        const limb = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld).normalize();
+        const deg = Math.acos(Math.min(1, Math.abs(limb.y))) * 180 / Math.PI;
+        assert.ok(deg < 4, `${id} ${tag}: bow limbs tilt ${deg.toFixed(1)} deg from vertical`);
+        // Grip point (bow local origin, the middle of the riser) sits on the fist pole, inside the palm / fist mesh.
+        const gripW = new THREE.Vector3(0, 0, 0).applyMatrix4(rig.weapon.matrixWorld);
+        const poleW = hf.pole.clone().applyMatrix4(rig.foreR.matrixWorld);
+        assert.ok(gripW.distanceTo(poleW) < 0.004, `${id} ${tag}: bow grip is ${gripW.distanceTo(poleW).toFixed(3)} m from the fist pole`);
+        const gripFore = rig.foreR.worldToLocal(gripW.clone());
+        assert.ok(handBox.containsPoint(gripFore), `${id} ${tag}: bow grip point is outside the closed hand`);
+        // String hand (relaxed left fist) stays clear of the bow arm and the string.
+        const lh = HAND_FRAME.L.pole.clone().applyMatrix4(rig.foreL.matrixWorld);
+        const shoulder = rig.armR.getWorldPosition(new THREE.Vector3());
+        const elbow = rig.foreR.getWorldPosition(new THREE.Vector3());
+        const wrist = poleW;
+        const dArm = Math.min(segDist(shoulder, elbow, lh), segDist(elbow, wrist, lh));
+        const s0 = new THREE.Vector3(str.x, -str.half, 0).applyMatrix4(rig.weapon.matrixWorld);
+        const s1 = new THREE.Vector3(str.x, str.half, 0).applyMatrix4(rig.weapon.matrixWorld);
+        const dStr = segDist(s0, s1, lh);
+        assert.ok(dArm > 0.12, `${id} ${tag}: string hand passes within ${dArm.toFixed(3)} m of the bow arm`);
+        assert.ok(dStr > 0.12, `${id} ${tag}: string hand passes within ${dStr.toFixed(3)} m of the string`);
+        // The lower limb stays clear of the floor in every pose.
+        let minY = Infinity; const v = new THREE.Vector3();
+        rig.weapon.traverse((o: any) => {
+          if (!o.isMesh || !o.geometry?.attributes?.position) return;
+          const pos = o.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); if (v.y < minY) minY = v.y; }
+        });
+        assert.ok(minY > 0.015, `${id} ${tag}: bow dips to y ${minY.toFixed(3)}`);
+      };
+      const clips: [string, RigAnim, number][] = [
+        ['idle', IDLE, 60],
+        ['walk', { state: 'walk', move: 1, attack: -1, cast: -1, speed: 1.5 }, 90],
+        ['run', { state: 'run', move: 1, attack: -1, cast: -1, speed: 8.6 }, 90]
+      ];
+      for (const [name, anim, frames] of clips) {
+        for (let i = 0; i < frames; i++) { rig.update(1 / 60, 0.5 + i / 60, anim); check(`${name} frame ${i}`); }
+        for (let i = 0; i < 90; i++) rig.update(1 / 60, 2 + i / 60, IDLE);
+      }
+      // Aim and shot: the full ranged attack clip (windup, draw, release, recover).
+      for (let i = 0; i < 75; i++) {
+        rig.update(1 / 60, 3 + i / 60, { state: 'attack', move: 0, attack: i / 74, cast: -1 });
+        check(`aim/shot frame ${i}`);
+      }
+      // Cast clip too, so no pose tilts the bow or swings the string hand into it.
+      for (let i = 0; i < 90; i++) rig.update(1 / 60, 4 + i / 60, IDLE);
+      for (let i = 0; i < 75; i++) {
+        rig.update(1 / 60, 5 + i / 60, { state: 'cast', move: 0, attack: -1, cast: i / 74 });
+        check(`cast frame ${i}`);
+      }
+    } finally { rig.dispose(); }
+  }
+});
+
+test('BladeMaster and Master Swordsman: one blade in each fist in every clip, symmetric carry, shield never shares a fist with a blade', () => {
+  const IDLE = { state: 'idle' as const, move: 0, attack: -1, cast: -1 };
+  const clips: [string, RigAnim][] = [
+    ['idle', IDLE],
+    ['walk', { state: 'walk', move: 1, attack: -1, cast: -1, speed: 1.5 }],
+    ['run', { state: 'run', move: 1, attack: -1, cast: -1, speed: 8.6 }],
+    ['attack', { state: 'attack', move: 0, attack: 0.5, cast: -1 }],
+    ['cast', { state: 'cast', move: 0, attack: -1, cast: 0.6 }]
+  ];
+  for (const id of ['blademaster', 'master_swordsman']) {
+    const look = CLASS_LOOKS.find((l) => l.id === id)!;
+    const rig = new HeroRig(look.lineId, look.tier, null, { detail: 'low' });
+    try {
+      const hfR = handFrameFor(look.weapon, 'R'), hfL = handFrameFor(look.weapon, 'L');
+      const gripY = weaponMount(look.weapon).gripY;
+      for (const [name, anim] of clips) {
+        for (let i = 0; i < 90; i++) rig.update(1 / 60, 0.5 + i / 60, anim);
+        rig.root.updateMatrixWorld(true);
+        // One blade in each fist: right blade in the right fist, off-hand blade in the left fist, never the shield socket.
+        assert.equal(rig.weapon.parent, rig.sockets.handR, `${id} ${name}: right blade in the right fist`);
+        assert.ok(rig.offhand, `${id} ${name}: second blade exists`);
+        assert.equal(rig.offhand!.parent!.parent, rig.foreL, `${id} ${name}: off-hand blade rides the left forearm`);
+        assert.notEqual(rig.offhand!.parent, rig.sockets.handL, `${id} ${name}: off-hand blade is not in the shield socket`);
+        assert.ok(rig.offhand!.visible, `${id} ${name}: off-hand blade is drawn`);
+        const checkGrip = (w: THREE.Group, hf: typeof hfR, tag: string): void => {
+          const poleW = hf.pole.clone().applyMatrix4((tag === 'right' ? rig.foreR : rig.foreL).matrixWorld);
+          const inW = poleW.clone().applyMatrix4(w.matrixWorld.clone().invert());
+          assert.ok(Math.hypot(inW.x, inW.z) < 0.004 && Math.abs(inW.y - gripY) < 0.004, `${id} ${name} ${tag}: blade grip misses the fist (${inW.x.toFixed(3)}, ${inW.y.toFixed(3)}, ${inW.z.toFixed(3)})`);
+        };
+        checkGrip(rig.weapon, hfR, 'right');
+        checkGrip(rig.offhand!, hfL, 'left');
+        // Both blades point the same way in the torso frame: the left blade mirrors the right blade.
+        const invTorso = rig.torso.getWorldQuaternion(new THREE.Quaternion()).invert();
+        const rDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.weapon.matrixWorld).applyQuaternion(invTorso);
+        const lDir = new THREE.Vector3(0, 1, 0).transformDirection(rig.offhand!.matrixWorld).applyQuaternion(invTorso);
+        const rEdge = new THREE.Vector3(1, 0, 0).transformDirection(rig.weapon.matrixWorld).applyQuaternion(invTorso);
+        const lEdge = new THREE.Vector3(1, 0, 0).transformDirection(rig.offhand!.matrixWorld).applyQuaternion(invTorso);
+        const err = Math.max(Math.abs(lDir.x + rDir.x), Math.abs(lDir.y - rDir.y), Math.abs(lDir.z - rDir.z), Math.abs(lEdge.x + rEdge.x), Math.abs(lEdge.y - rEdge.y), Math.abs(lEdge.z - rEdge.z));
+        assert.ok(err < 0.03, `${id} ${name}: left blade is not the mirror of the right blade (${err.toFixed(3)})`);
+        if (name === 'idle') {
+          assert.ok(Math.abs(rDir.y) > 0.95 && Math.abs(lDir.y) > 0.95, `${id} idle: both blades point up (${rDir.y.toFixed(2)}, ${lDir.y.toFixed(2)})`);
+        }
+        if (name === 'attack') {
+          assert.ok(rDir.y > 0.35 && lDir.y > 0.35 && rDir.z > 0.1 && lDir.z > 0.1, `${id} attack: both blades point up and forward (${rDir.toArray().map((v) => v.toFixed(2))}, ${lDir.toArray().map((v) => v.toFixed(2))})`);
+        }
+      }
+    } finally { rig.dispose(); }
+    // Shield equipped: the shield fills the left fist, so no off-hand blade exists or sits in that fist in any clip.
+    const armed = new HeroRig(look.lineId, look.tier, null, { detail: 'low', shield: true });
+    try {
+      assert.ok(armed.shield, `${id} shield: shield mounted`);
+      assert.equal(armed.offhand, null, `${id} shield: no off-hand blade`);
+      assert.equal(armed.shield!.parent, armed.sockets.handL, `${id} shield: shield sits in the left fist socket`);
+      assert.equal(armed.weapon.parent, armed.sockets.handR, `${id} shield: right blade stays in the right fist`);
+      assert.equal(armed.root.getObjectByName('weapon_off'), undefined, `${id} shield: no off-hand weapon group exists`);
+      const bladeMats = new Set<any>([armed.mats.blade, armed.mats.bladeCore, ...Object.values(armed.swordMats ?? {})]);
+      for (const [name, anim] of clips) {
+        for (let i = 0; i < 60; i++) armed.update(1 / 60, 0.5 + i / 60, anim);
+        armed.root.updateMatrixWorld(true);
+        let inLeftFist = 0;
+        armed.sockets.handL.traverse((o: any) => { if (o.isMesh && bladeMats.has(o.material)) inLeftFist++; });
+        assert.equal(inLeftFist, 0, `${id} shield ${name}: a blade mesh shares the left fist with the shield`);
+        assert.equal(armed.offhand, null, `${id} shield ${name}: no off-hand blade during the clip`);
+      }
+    } finally { armed.dispose(); }
   }
 });

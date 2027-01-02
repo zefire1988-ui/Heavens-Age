@@ -98,18 +98,26 @@ names are given for each item. Paths are relative to the repository root.
 - **Hand grip frames** (`HandFrame`, `gripFrameFromAxis`, `mirrorFrame`, `handFrameFor(kind, side)`):
   a hand frame is an orthonormal basis `ex, ey, ez` (thumb side, finger direction, back of hand), an origin
   `O` at the wrist and a `pole` (the grip centre in forearm space) plus the hilt axis `A`. `handFrameFor`
-  returns `BLADE_R` for the right hand of sword weapons (`vow`, `twin`, `sunblade`), the relaxed left hand
-  `HAND_FRAME.L` (`RELAX_L`) otherwise, and mirrored frames for the dual-wield off-hand.
+  returns `BLADE_R` for the right hand of sword weapons (`vow`, `twin`, `sunblade`), the upright carry frame
+  `UPRIGHT_HAND_R` for the Magician staffs (`crook`, `fork`, `sunstaff`) and the bows (`longbow`, `eaglebow`,
+  `grovebow`), the relaxed left hand `HAND_FRAME.L` (`RELAX_L`) otherwise, and mirrored frames for the dual-wield
+  off-hand.
   `BLADE_AXIS`/`BLADE_FINGERS` define the upright sword hilt in forearm space; `O_R` is the cuff mouth.
 - **Weapon mount** (`weaponMount(kind)`): returns the quaternion in the fist frame and the grip height
   `gripY` along the hilt. Swords use `SWORD_MOUNT` (a -90 deg roll about the hilt so the blade flat faces
   sideways and the edge points forward) and grip under the guard (`vow`/`twin` 0.19, `sunblade` 0.29); bows
-  use `BOW_MOUNT` and other weapons `FLIP_MOUNT` with `HAND_GRIP.y`.
+  use `BOW_MOUNT` with `gripY` 0 (the middle of the riser sits in the palm); Magician staffs use `FLIP_MOUNT`
+  with the shaft held low so the butt rests on the ground at idle (`crook`/`sunstaff` 0.135, `fork` 0.365);
+  other weapons use `FLIP_MOUNT` with `HAND_GRIP.y`.
 - **Rest arms** (`restPoseFor(kind, ranged)`): `BLADE_REST` / `SUNBLADE_REST` (shoulder x/z rotation, forearm
-  x) hang the sword hand at the outer right hip; the staff/bow arm hangs straighter.
+  x) hang the sword hand at the outer right hip; the staff/bow arm uses the upright carry rest (`STAFF_REST` /
+  `BOW_REST`).
 - **Two-bone arm IK** (`update`): each arm is solved from a shoulder position toward the hand pole with
-  `armR.rotation.x/z` (shoulder swing and outward angle) and `foreR.rotation.x` (elbow bend). The left arm is
-  relaxed or carries the shield grip bar at `(0, 0, -0.215)` in the shield group.
+  `armR.rotation.x/z` (shoulder swing and outward angle) and `foreR.rotation.x` (elbow bend). For Magician
+  staffs and bows, `update` keeps the shoulder swing `armR.rotation.x` and solves `armR.rotation.z` and
+  `foreR.rotation.x` from the body and torso orientation so the forearm stays vertical and the shaft or bow
+  stands upright in the fist in every pose (the gait adds a shoulder lift so the tip clears the floor). The
+  left arm is relaxed or carries the shield grip bar at `(0, 0, -0.215)` in the shield group.
 - **Legs and ground contact** (`update`): `legL/legR.rotation.x` swing from the hip, `shinL/shinR.rotation.x`
   fold the knee. The whole-body idle breath (torso only) is separate; the body height is computed every frame
   from the four sole corners of both boots (`SOLE_Y = -0.621`, `SOLE_Z = [-0.108, 0.238]`) through the leg,

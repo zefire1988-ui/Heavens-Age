@@ -468,6 +468,11 @@ const O_R = new THREE.Vector3(0.01, -0.40, 0.10), O_L = new THREE.Vector3(-0.01,
 // Grip carry frame (forearm space, arm hanging along -Y, forward +Z, outward +X): thumb side up the handle, fingers wrap
 // forward round the handle, back of the hand outward. This is the natural hammer grip for staffs, bows and the sword base.
 const gripFrame = frameFromBasis(O_R, new THREE.Vector3(0.30, 0.955, -0.18), new THREE.Vector3(0.185, 0.278, 0.944));
+// Upright carry frame for the Magician staffs and the bows: the grip axis is the forearm line (+Y) with the fingers
+// forward (+Z), so when the forearm stands vertical the staff shaft or bow limbs run straight up through the closed
+// fist, with the thumb up the shaft instead of the hand cocked out to the side.
+const UPRIGHT_HAND_R = frameFromBasis(O_R, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1));
+const UPRIGHT_KINDS: readonly WeaponKind[] = ['crook', 'fork', 'sunstaff', 'longbow', 'eaglebow', 'grovebow'];
 // Greatsword hilt axis in forearm space: aimed up along the forearm (the arm hangs down, so the blade stands upright at
 // the right hip, leaning only slightly out and forward). The fingers wrap the vertical hilt with the palm toward the
 // thigh; the crossguard sits just above the fist because weaponMount grips under the guard and the hilt below the fist
@@ -490,6 +495,7 @@ export const HAND_FRAME: { R: HandFrame; L: HandFrame } = { R: gripFrame, L: REL
 const BLADE_KINDS: readonly WeaponKind[] = ['vow', 'twin', 'sunblade'];
 /** Hand frame for a weapon kind and arm side: the cocked blade frame for swords, the base carry frame otherwise. */
 export function handFrameFor(kind: WeaponKind, side: 'R' | 'L' = 'R'): HandFrame {
+  if (UPRIGHT_KINDS.includes(kind)) return side === 'L' ? HAND_FRAME.L : UPRIGHT_HAND_R;
   if (!BLADE_KINDS.includes(kind)) return side === 'L' ? HAND_FRAME.L : HAND_FRAME.R;
   return side === 'L' ? BLADE_L : BLADE_R;
 }
@@ -500,8 +506,16 @@ const BLADE_REST = { ax: 0.19, az: 0.14, fx: -0.3 };
 // Sunblade: same natural arm, a touch more outward so its wide sun-disc guard clears the thigh.
 const SUNBLADE_REST = { ax: 0.17, az: 0.19, fx: -0.3 };
 const RANGED_REST = { ax: -0.06, az: 0.18, fx: -0.16 };
+// Upright carry arms: the shoulder hangs just forward; update() solves the shoulder-out and elbow angles for staffs
+// and bows so the forearm stays vertical and the shaft or bow stands upright in the fist in every pose. The bow
+// shoulder sits a little further forward so the long lower limb clears the floor with the grip at the middle.
+const STAFF_REST = { ax: -0.06, az: 0, fx: 0 };
+const BOW_REST = { ax: -0.45, az: 0, fx: 0 };
+const BOW_KINDS: readonly WeaponKind[] = ['longbow', 'eaglebow', 'grovebow'];
 /** Rest arm pose of the weapon arm for a weapon kind. */
 export function restPoseFor(kind: WeaponKind, ranged: boolean): { ax: number; az: number; fx: number } {
+  if (BOW_KINDS.includes(kind)) return BOW_REST;
+  if (UPRIGHT_KINDS.includes(kind)) return STAFF_REST;
   if (ranged) return RANGED_REST;
   return kind === 'sunblade' ? SUNBLADE_REST : BLADE_REST;
 }
@@ -1250,12 +1264,21 @@ function key(ts: number[], vs: number[], p: number, fastFrom = 99): number {
   return vs[n - 1];
 }
 const IDENTITY_MOUNT = new THREE.Quaternion();
+// Scratch objects for the upright carry solve in update() (no per-frame allocation).
+const _uprightQ1 = new THREE.Quaternion(), _uprightQ2 = new THREE.Quaternion();
+const _uprightV = new THREE.Vector3(), X_AXIS = new THREE.Vector3(1, 0, 0);
 // Swords are carried upright with the flat of the blade facing sideways (out from the body) and the cutting edge
 // forward: a quarter turn about the hilt compared with the fist frame. The fist grips a round handle, so the blade
 // rolls in the hand without twisting the wrist, and the wide flat never faces the camera or crosses the chest.
 const SWORD_MOUNT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+// Staff grip heights up the shaft: the fist holds the same point on the shaft as before, but the staff rides higher in
+// the hand so its butt rests on the ground beside the right foot when the hero stands idle. The bows grip at local
+// y = 0, the middle of the riser, so the grip point lands in the middle of the palm.
+const STAFF_GRIP_Y = 0.135, FORK_GRIP_Y = 0.365;
 export function weaponMount(kind: WeaponKind): { q: THREE.Quaternion; gripY: number } {
-  if (kind === 'longbow' || kind === 'eaglebow' || kind === 'grovebow') return { q: BOW_MOUNT, gripY: -0.09 };  // hand sits just below the bow centre so the lower limb clears the floor
+  if (kind === 'longbow' || kind === 'eaglebow' || kind === 'grovebow') return { q: BOW_MOUNT, gripY: 0 };
+  if (kind === 'crook' || kind === 'sunstaff') return { q: FLIP_MOUNT, gripY: STAFF_GRIP_Y };
+  if (kind === 'fork') return { q: FLIP_MOUNT, gripY: FORK_GRIP_Y };
   if (kind === 'sunblade') return { q: SWORD_MOUNT, gripY: 0.29 };   // gripped just under the sun-disc guard
   if (kind === 'vow' || kind === 'twin') return { q: SWORD_MOUNT, gripY: 0.19 }; // gripped just under the crossguard
   return { q: FLIP_MOUNT, gripY: HAND_GRIP.y };
@@ -1627,6 +1650,8 @@ export class HeroRig {
   gearVisible = true;
   /** True when the weapon slot holds an item; an empty slot draws empty hands, never the class default weapon. */
   weaponEquipped = true;
+  /** Magician staffs and bows keep the forearm vertical so the shaft or bow limbs stand upright in the fist. */
+  private uprightArm = false;
   private headCoreGroup: THREE.Group | null = null;
   shield: THREE.Group | null = null;
   sockets!: HeroSockets;
@@ -1721,6 +1746,7 @@ export class HeroRig {
     const starterBlade = look.id === 'adventurer';
     this.ranged = !(starterBlade || this.lineId === null || this.lineId === 'mercenary');
     this.rest = restPoseFor(look.weapon, this.ranged);
+    this.uprightArm = UPRIGHT_KINDS.includes(look.weapon);
     // A new hero starts with no shield. The shield mesh and its red gem stay in the code behind this option (mercenary and
     // priest lines), so the shield can be equipped later as an item.
     const wantsShield = !!opts.shield && look.shield;
@@ -3094,7 +3120,7 @@ export class HeroRig {
     const rest = this.rest;
     const dual = this.offhand !== null;
     const bladeMelee = !this.ranged && BLADE_KINDS.includes(this.weaponKind);
-    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : 1;
+    const swordGait = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.12 : 0.16) : (this.uprightArm ? 0.22 : 1);
     const leftOut = dual && this.weaponKind === 'sunblade' ? 0.02 : 0;
 
     // Stride phase follows the real ground speed so the stance foot moves at the speed the body travels.
@@ -3253,13 +3279,16 @@ export class HeroRig {
     // bent elbows: the free arm swings the full arc; the weapon arm swings a little less while a melee blade is
     // carried upright (runBlade) and its elbow stays bent, so the blade stays clear of the hip and floor.
     const swingPhase = Math.cos(this.gPhase);
-    const runBlade = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.34 : 0.40) : 1;
+    const runBlade = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.34 : 0.40) : (this.uprightArm ? 0.25 : 1);
     const runElbowR = bladeMelee ? (this.weaponKind === 'sunblade' ? 0.55 : 0.62) : 1;
     const armSwingL = swingPhase * (wW * 0.24 + wR * GAIT_R.armSwing);
     const armSwingR = swingPhase * wW * 0.24 * swordGait + swingPhase * wR * GAIT_R.armSwing * runBlade;
     const fwdL = swingPhase < 0 ? -swingPhase : 0; // left arm is forward
     const fwdR = swingPhase > 0 ? swingPhase : 0;  // right arm is forward
     rx += -armSwingR - wR * 0.1 * runBlade;
+    // Upright carry in motion: lift the shoulder as the gait takes over (walk a little, run more) so the vertical
+    // staff butt or long lower bow limb stays clear of the floor while the legs and body keep the exact same gait.
+    if (this.uprightArm) rx -= wW * 0.55 + wR * (BOW_KINDS.includes(this.weaponKind) ? 1.4 : 1.55);
     fx += -wR * (GAIT_R.elbowR + GAIT_R.elbowPumpR * fwdR) * runElbowR - wW * 0.08 - fwdR * wW * 0.24 * swordGait * 0.9;
     lax += armSwingL + wR * 0.05 + Math.sin(time * 0.65 + 0.4) * 0.03 * idleW;
     laz += -wR * 0.1;
@@ -3535,10 +3564,25 @@ export class HeroRig {
     this.torso.rotation.z = Math.sin(time * 0.65 + 0.6) * 0.014 * idleW + Math.sin(this.gPhase) * (0.025 * wW + 0.045 * wR) + clipRoll;
 
     // ---- arms
-    this.armR.rotation.x = rx; this.armR.rotation.z = rz; this.foreR.rotation.x = fx;
+    // Upright carry (Magician staffs, bows): keep the forearm vertical in root space so the shaft or bow limbs stand
+    // straight up in the fist. The shoulder swing rx is kept; the shoulder-out angle and elbow bend are solved from
+    // the body and torso orientation, so the carry holds in idle, walk, run, aim, shot and cast.
+    let armRz = rz, armFx = fx;
+    if (this.uprightArm) {
+      _uprightQ1.setFromEuler(this.body.rotation);
+      _uprightQ2.setFromEuler(this.torso.rotation);
+      _uprightQ1.multiply(_uprightQ2);
+      _uprightV.set(0, 1, 0).applyQuaternion(_uprightQ1.invert()).applyAxisAngle(X_AXIS, -rx);
+      const dz = Math.max(-1, Math.min(1, _uprightV.z));
+      armFx = Math.asin(dz);
+      armRz = Math.atan2(-_uprightV.x, _uprightV.y);
+    }
+    this.armR.rotation.x = rx; this.armR.rotation.z = armRz; this.foreR.rotation.x = armFx;
     this.armL.rotation.x = dual ? rx : lax;
     this.armL.rotation.z = dual ? -(rz + leftOut) : laz;
+    this.armL.rotation.y = dual ? 0 : this.armL.rotation.y;
     this.foreL.rotation.x = dual ? fx : lfx;
+    this.foreL.rotation.z = dual ? 0 : this.foreL.rotation.z;
 
     // ---- secondary motion: cape, tabard and hair trail the body through critically damped springs (cheap scalars)
     const airK = jumpAir / 0.95;
